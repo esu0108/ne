@@ -1,0 +1,6 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = {{guid:models/cube.gltf}}
+type = model
+scale = 1
+optimize = true
+material.cube = {{guid:models/Materials/cube.nmat}}

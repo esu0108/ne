@@ -1,0 +1,6 @@
+# ThreadSanitizer で報告を止めるもの(tests/CMakeLists.txt が ne_physics_tests の TSAN_OPTIONS に渡す)
+#
+# Jolt 付属のスレッドプール(physics::context が使う)は、ジョブの空きリストとキューの受け渡しを
+# atomic_thread_fence で同期する。TSan はフェンスによる同期を追えないので、ジョブのノードの作成と
+# 他のスレッドの読み出しを競合として報告する。ne の側のコード(接触のイベントの受け取りなど)は対象外
+race:JPH::JobSystemThreadPool

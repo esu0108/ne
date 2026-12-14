@@ -1,0 +1,24 @@
+# {{name}} のレンダーパイプライン(どう描くか)。エディタのレンダーパイプラインのワークスペース(Ctrl+2)で直して保存できる。
+# 1 行に 1 つの機能: <フェーズ> <id> <種類> [<パラメータ>=<値> ...]。書き方と機能の一覧は ne/render/render_pipeline.h
+prepare        scene_upload   ne.scene_upload
+prepare        raytracing     ne.scene_raytracing
+opaque         opaque         ne.gbuffer
+after_opaque   gtao           ne.gtao
+after_opaque   shadows        ne.directional_shadows
+after_opaque   light_clusters ne.light_clusters
+after_opaque   local_shadows  ne.local_shadows
+after_opaque   light_probes   ne.light_probes
+after_opaque   lightmaps      ne.lightmaps
+after_opaque   reflections    ne.reflections
+lighting       lighting       ne.lighting
+after_lighting background     ne.environment_background
+after_lighting atmosphere     ne.atmosphere
+after_lighting taa            ne.taa
+transparent    particles      ne.particles
+post_process   bloom          ne.bloom
+post_process   exposure       ne.exposure
+output         tonemap        ne.tonemap
+output         debug_draw     ne.debug_draw
+output         output         ne.output
+after_output   ui             ne.ui
+compose        compose        ne.compose

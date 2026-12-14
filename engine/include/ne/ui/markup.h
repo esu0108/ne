@@ -1,0 +1,150 @@
+#pragma once
+
+// ui::markup: 要素の木を書いたファイル(.nui)を読み、document に要素を作る。見た目は .nss(クラス)に書き、.nui には構造と名前を書く。
+//
+//   <!-- コメント -->
+//   <panel id="inventory" class="inventory">          知らない名前のタグは box と同じ(名前を先頭のクラスにする)
+//     <box class="header">
+//       <text class="title">インベントリ</text>         文字(空白と改行は1つの空白にまとめる。&lt; &gt; &amp; &quot; &#10;(改行))
+//       <box id="close" class="control close">×</box>  box の中に直接書いた文字は、クラスの無い text の要素になる
+//     </box>
+//     <slot id="search" class="search-slot"/>          アプリが C++ のウィジェット(text_field、virtual_grid、canvas)を置くコンテナ
+//     <rich id="description"><b>説明</b></rich>       リッチテキスト(ne/ui/rich_text.h。中身をそのまま渡す。&#10; は改行)
+//     <image id="coin" image="coin"/>                   画像(document::set_inline_image で登録した名前)
+//     <image src="textures/coin.png"/>                  画像(assets/ からのパス。app::ui_images が読み込む)
+//     <icon name="play" class="icon"/>                  線のアイコン(ne/ui/icons.h。大きさは .nss で、色は文字の色)
+//     <box style="padding: 8px; gap: 4px"/>           その要素だけのスタイル(.nss の宣言と同じ書き方。CSS のインラインの style と同じく
+//                                                       規則より強い: document::set_inline_style。transition・animation は書けない)
+//     <box lang="zh-Hans"><text>简体中文</text></box>   言語(document::set_language。子孫の文字はその言語の字形のフォントで)
+//   </panel>
+//
+//   <stylesheet src="inventory.nss"/>                  使うスタイルシート(一番外にだけ。この .nui からの相対パス。markup::stylesheets()。
+//                                                       読んで document に足すのは呼ぶ側。エディタのプレビューも同じものを当てる)
+//   <template name="card">                             テンプレート(一番外にだけ書ける。instantiate_template で何個でも作る)
+//     <image id="icon"/><text id="name" class="card-name"/>
+//   </template>
+//
+// 属性は id、class、style、lang、image・src(image だけ)、name(template と icon だけ)、src(stylesheet も)。値は "…"、'…'、または空白までの文字。
+// 書き間違いは「ファイル名:行: 理由」をログに出し、その要素(属性ならその属性)だけを飛ばす。
+// id は作った単位(instantiate / instantiate_template の1回)の中で引く(同じ単位で同じ id を2回書くと書き間違い)。
+
+#include "ne/core/types.h"
+#include "ne/ui/document.h"
+#include "ne/ui/style_sheet.h"
+
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ne::ui
+{
+    enum class markup_kind : u8
+    {
+        box,     // ふつうの要素(知らない名前のタグも)
+        text,    // 文字の要素
+        rich,    // リッチテキストの要素
+        image,   // 画像の要素
+        slot,    // アプリがウィジェットを置くコンテナ(要素は box と同じ)
+        icon,    // 線のアイコン(document::create_icon)
+    };
+
+    struct markup_element
+    {
+        markup_kind kind = markup_kind::box;
+        std::string tag;       // 書いたタグの名前
+        std::string id;
+        std::string classes;   // 空白で区切ったクラス(知らない名前のタグなら、その名前が先頭)
+        style_patch style;     // style 属性(document::set_inline_style で付ける)
+        std::string text;      // text / rich のときの中身
+        std::string image;     // image の名前(document::set_inline_image で登録した名前)
+        std::string source;    // image の src(assets/ からのパス。読み込んだ側が同じ名前で set_inline_image する)
+        const std::string& image_name() const noexcept { return source.empty() ? image : source; }
+        std::string icon;      // アイコンの名前(icon 属性)
+        std::string language;  // 言語(lang 属性。BCP 47)
+        u32 line = 0;          // ファイルの中の行
+        std::vector<u32> children;   // 子の要素(markup::elements() の番号)
+    };
+
+    // 作った要素(instantiate の1回分)。要素は document が持ち、ここは id から引く表だけを持つ
+    class markup_instance
+    {
+    public:
+        node find( std::string_view id ) const noexcept;   // id の要素(無ければ無効なハンドル)
+        // 要素の番号(markup::elements())から作った要素、作った要素から番号(エディタの要素の木とプレビューを結ぶ)
+        node node_of( u32 element ) const noexcept;
+        std::optional<u32> element_of( node n ) const noexcept;
+        std::span<const node> roots() const noexcept { return m_roots; }
+        node root() const noexcept { return m_roots.empty() ? node{} : m_roots.front(); }
+        bool empty() const noexcept { return m_roots.empty(); }
+        // 作った要素(一番外の要素とその子孫)を消す
+        void destroy( document& doc );
+
+    private:
+        friend class markup;
+        std::vector<node> m_roots;
+        std::vector<std::pair<std::string, node>> m_ids;
+        std::vector<std::pair<u32, node>> m_elements;   // 要素の番号と作った要素(作った順)
+    };
+
+    class markup
+    {
+    public:
+        // 一番外の要素(テンプレートを除く)を parent の子として作る
+        markup_instance instantiate( document& doc, node parent ) const;
+        // テンプレートの中身を parent の子として作る(無い名前ならログに出して空)
+        markup_instance instantiate_template( std::string_view name, document& doc, node parent ) const;
+        bool has_template( std::string_view name ) const noexcept;
+
+        std::span<const markup_element> elements() const noexcept { return m_elements; }
+        std::span<const u32> roots() const noexcept { return m_roots; }
+        std::span<const std::string> stylesheets() const noexcept { return m_stylesheets; }   // <stylesheet src> に書いたスタイルシートの並び
+        bool empty() const noexcept { return m_roots.empty() && m_templates.empty(); }
+
+    private:
+        friend struct markup_parser;
+        struct template_entry
+        {
+            std::string name;
+            std::vector<u32> roots;
+        };
+
+        node create( u32 index, document& doc, node parent, markup_instance& out ) const;
+        markup_instance create_all( std::span<const u32> root_list, document& doc, node parent ) const;
+
+        std::vector<markup_element> m_elements;
+        std::vector<u32> m_roots;
+        std::vector<template_entry> m_templates;
+        std::vector<std::string> m_stylesheets;
+    };
+
+    // <stylesheet src> の書いてある所(元の文字の中の位置と長さ。引用符の中。エディタが書き換える)
+    struct markup_stylesheet_link
+    {
+        std::string src;           // src に書いた値(&amp; などを戻したもの)
+        std::size_t offset = 0;
+        std::size_t length = 0;
+    };
+
+    struct markup_parse_result
+    {
+        ui::markup markup;
+        std::vector<markup_stylesheet_link> stylesheet_links;   // スタイルシートの参照(markup.stylesheets() と同じ並び)
+        u32 elements = 0;
+        u32 errors = 0;
+        std::vector<std::string> messages;   // 書き間違いのメッセージ(ログに出したものと同じ)
+    };
+    // 書き間違いをログにも出すか(messages にはいつも入れる。エディタがプロジェクトを調べるだけのときは出さない)
+    enum class markup_log : u8
+    {
+        warnings,
+        quiet,
+    };
+    markup_parse_result parse_markup( std::string_view text, std::string_view file_name = "<markup>", markup_log log = markup_log::warnings );
+
+    // <stylesheet src> が指すファイルの名前: .nui の名前(アセットの元のファイルの名前など。区切りは '/')からの相対を解いたもの。
+    // "ui/main.nui" と "main.nss" なら "ui/main.nss"、"../style/a.nss" なら "style/a.nss"
+    std::string resolve_stylesheet( std::string_view markup_name, std::string_view src );
+}

@@ -1,0 +1,18 @@
+# ne_bench Release  warmup 3  iterations 20
+# name median_us min_us allocs bytes [counter=value ...]
+editor/assets_2000_idle 18.5 18.2 20.0 4937 laid_out=0 rows=2001
+editor/nss_commit 101.9 99.4 525.4 59576 laid_out=34 text_bytes=2589
+editor/nss_type_char 18.0 17.5 40.0 5842 laid_out=9
+editor/scene_idle 22.8 22.6 21.0 5055 laid_out=0
+editor/scene_select 110.0 107.1 114.1 15149 laid_out=63
+editor/splitter_drag 581.0 545.9 128.0 14979 laid_out=158
+editor/strings_idle 9.7 9.5 15.2 3423 laid_out=0
+render/gpu_scene_idle_10000 0.2 0.2 0.0 0 upload_bytes=0 updates=0
+render/gpu_scene_move_10000_of_10000 1891.2 1838.6 10009.0 1480316 upload_bytes=1.12e+06 updates=2
+render/gpu_scene_move_1_of_10000 1.7 1.7 10.0 464 upload_bytes=112 updates=2
+render/graph_build_standard 9.8 9.7 5.0 1192 passes=35
+render/renderer_frame_standard 65.4 64.4 177.0 9200 commands=197 constant_bytes=1696 root_constant_bytes=1356 view_bytes=608
+ui/hover_move_2000 75.4 69.5 7.0 1673 laid_out=0 nodes=1999
+ui/idle_2000 13.6 13.5 6.0 1632 laid_out=0
+ui/rebuild_2000 3179.4 2555.6 423.0 76078 laid_out=1978 text_layouts=790
+ui/wrap_long_text 407.9 371.9 10.0 1800 text_layouts=2

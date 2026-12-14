@@ -1,0 +1,5 @@
+# ne のプロジェクト(ne のランチャーが読む)
+name = {{name}}
+engine_version = {{engine_version}}
+languages = {{languages}}
+modules = {{modules}}

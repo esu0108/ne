@@ -1,0 +1,14 @@
+<!-- {{name}} の画面の UI(見た目は main.nss)。エディタの UI レイアウトのワークスペース(Ctrl+3)で開いて見られる。
+     "@キー" の文字は assets/strings/<言語>.ntxt で訳す(エディタの言語のメニューで切り替えて見られる)。
+     C++ は app::ui_screen で読んで画面に出し、id で要素を引く(src/game.cpp の hud。"content" に言語の名前を置き、"spin" が押されたかを聞く)。
+     <slot> は C++ のウィジェットを置く所。エディタからプレイしている間は、保存するとすぐ読み直す。 -->
+
+<stylesheet src="main.nss"/>
+
+<panel id="hud" class="hud">
+  <text id="title" class="title">{{name}}</text>
+  <text class="hint">@hud.edit_hint</text>
+  <text class="hint">@hud.select_hint</text>
+  <slot id="content" class="content"/>
+  <box id="spin" class="button"><text id="spin-label" class="button-label">@hud.stop</text></box>
+</panel>

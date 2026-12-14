@@ -1,0 +1,96 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "windows",
+            "hidden": true,
+            "description": "Windows + MSVC(Visual Studio)。VSLANG=1033 で cl の /showIncludes の行を英語にする(日本語の行は出力のコードページで書かれ、Visual Studio の中で動かす ninja では rules.ninja の接頭辞と一致せず、ヘッダーの依存が記録されなかった)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "installDir": "${sourceDir}/out/install/${presetName}",
+            "architecture": { "value": "x64", "strategy": "external" },
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+            "environment": { "VSLANG": "1033" },
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "cl.exe",
+                "CMAKE_CXX_COMPILER": "cl.exe"
+            },
+            "vendor": { "microsoft.com/VisualStudioSettings/CMake/1.0": { "hostOS": [ "Windows" ] } }
+        },
+        {
+            "name": "windows-debug",
+            "inherits": "windows",
+            "displayName": "Windows: Debug",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+        },
+        {
+            "name": "windows-release",
+            "inherits": "windows",
+            "displayName": "Windows: Release",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "windows-profile",
+            "inherits": "windows",
+            "displayName": "Windows: Profile(最適化 + デバッグ情報)",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile" }
+        },
+        {
+            "name": "linux-tests",
+            "hidden": true,
+            "description": "Linux(WSL など)でテストだけをビルドする。rhi と Win32 の部分は偽物に置き換わる",
+            "binaryDir": "${sourceDir}/build/${presetName}",
+            "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "NE_BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "linux-asan",
+            "inherits": "linux-tests",
+            "displayName": "Linux: テスト(AddressSanitizer + UndefinedBehaviorSanitizer)",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+            }
+        },
+        {
+            "name": "linux-tsan",
+            "inherits": "linux-tests",
+            "displayName": "Linux: テスト(ThreadSanitizer)",
+            "cacheVariables": {
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "windows-debug", "displayName": "Windows: Debug", "configurePreset": "windows-debug" },
+        { "name": "windows-release", "displayName": "Windows: Release", "configurePreset": "windows-release" },
+        { "name": "windows-profile", "displayName": "Windows: Profile", "configurePreset": "windows-profile" },
+        { "name": "linux-asan", "configurePreset": "linux-asan" },
+        { "name": "linux-tsan", "configurePreset": "linux-tsan" }
+    ],
+    "testPresets": [
+        { "name": "linux-asan", "configurePreset": "linux-asan", "output": { "outputOnFailure": true } },
+        { "name": "linux-tsan", "configurePreset": "linux-tsan", "output": { "outputOnFailure": true } }
+    ],
+    "workflowPresets": [
+        {
+            "name": "linux-asan",
+            "steps": [
+                { "type": "configure", "name": "linux-asan" },
+                { "type": "build", "name": "linux-asan" },
+                { "type": "test", "name": "linux-asan" }
+            ]
+        },
+        {
+            "name": "linux-tsan",
+            "steps": [
+                { "type": "configure", "name": "linux-tsan" },
+                { "type": "build", "name": "linux-tsan" },
+                { "type": "test", "name": "linux-tsan" }
+            ]
+        }
+    ]
+}

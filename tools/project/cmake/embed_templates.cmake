@@ -1,0 +1,28 @@
+# 雛形のフォルダのファイルを、C++ のバイトの配列にして 1 つの .cpp に書く(ne::project::templates())。
+#   cmake -DTEMPLATE_DIR=<雛形のフォルダ> -DOUTPUT=<出力の .cpp> -P embed_templates.cmake
+file( GLOB_RECURSE files LIST_DIRECTORIES false RELATIVE "${TEMPLATE_DIR}" "${TEMPLATE_DIR}/*" )
+list( SORT files )
+
+set( body "// 生成したファイル(tools/project/cmake/embed_templates.cmake)。手で直さない\n#include \"ne/project/project.h\"\n\nnamespace ne::project\n{\n    namespace\n    {\n" )
+set( entries "" )
+set( index 0 )
+foreach( file IN LISTS files )
+    file( READ "${TEMPLATE_DIR}/${file}" hex HEX )
+    string( LENGTH "${hex}" hex_length )
+    math( EXPR size "${hex_length} / 2" )
+    string( REGEX REPLACE "([0-9a-f][0-9a-f])" "'\\\\x\\1'," bytes "${hex}" )
+    string( APPEND body "        constexpr char file_${index}[] = { ${bytes} '\\0' };\n" )
+    string( APPEND entries "            template_file{ \"${file}\", std::string_view( file_${index}, ${size} ) },\n" )
+    math( EXPR index "${index} + 1" )
+endforeach()
+string( APPEND body "\n        constexpr template_file files[] = {\n${entries}        };\n    }\n\n" )
+string( APPEND body "    std::span<const template_file> templates() noexcept\n    {\n        return files;\n    }\n}\n" )
+
+# 中身が同じなら書かない(それを読む .cpp をコンパイルし直さない)
+if( EXISTS "${OUTPUT}" )
+    file( READ "${OUTPUT}" current )
+    if( current STREQUAL body )
+        return()
+    endif()
+endif()
+file( WRITE "${OUTPUT}" "${body}" )

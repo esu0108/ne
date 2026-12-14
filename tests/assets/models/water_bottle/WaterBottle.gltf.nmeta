@@ -1,0 +1,8 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = 19e10fd11c77a1b4ad3ea2a194fb0bef
+type = model
+scale = 1
+optimize = true
+lod_count = 4
+lod_reduction = 0.5
+material.BottleMat = d3a8e82b4a3e85665fab7c250c217661

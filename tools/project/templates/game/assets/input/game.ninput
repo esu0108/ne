@@ -1,0 +1,13 @@
+# {{name}} の入力の割り当て(アクション)。ゲームは名前で聞く(src/game.cpp)。
+# 1 行に 1 つ: <アクション> <入力> [<修飾> ...]。書き方は ne/platform/input_map.h。
+# エディタから遊んでいる間は、保存するとすぐ読み直す。
+
+quit      key.escape        # 終わる(エディタでは停止)
+menu      key.tab           # キー・十字キーで UI を選び始める
+menu      pad.start
+language  key.l             # 言語を切り替える
+language  pad.y
+
+camera_look  mouse.delta        # 三人称のカメラ(third_person_camera)を回す
+camera_turn  pad.right_stick
+camera_zoom  mouse.wheel        # 前で寄る

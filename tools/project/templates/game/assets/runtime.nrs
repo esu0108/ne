@@ -1,0 +1,3 @@
+# ne runtime settings
+pipeline = {{guid:pipelines/game.nrp}}
+input = {{guid:input/game.ninput}}

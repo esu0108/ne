@@ -1,0 +1,4 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = 379e1595d163fd878a4ef7526f61f2aa
+type = texture
+usage = emissive

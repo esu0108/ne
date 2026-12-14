@@ -1,0 +1,30 @@
+# path を std::string にするのは ne/core/utf8.h の path_to_utf8() / path_to_generic_utf8() だけにする。
+# path::string() / generic_string() は Windows では ANSI になり、日本語のパスが化ける(CP932 に無い字だと例外で落ちる)。
+# cmake -DNE_SOURCE_DIR=<ne> -P で動かす
+cmake_minimum_required( VERSION 3.25 )
+set( folders engine tools tests )
+set( sources )
+foreach( folder ${folders} )
+    file( GLOB_RECURSE found "${NE_SOURCE_DIR}/${folder}/*.cpp" "${NE_SOURCE_DIR}/${folder}/*.h" )
+    list( APPEND sources ${found} )
+endforeach()
+
+set( problems )
+foreach( source ${sources} )
+    file( READ "${source}" text )
+    string( REGEX MATCHALL "\\.(generic_)?string\\(\\)" found "${text}" )
+    if( found )
+        file( RELATIVE_PATH relative "${NE_SOURCE_DIR}" "${source}" )
+        list( LENGTH found count )
+        list( APPEND problems "  ${relative}(${count} か所)" )
+    endif()
+endforeach()
+
+list( LENGTH sources source_count )
+if( source_count EQUAL 0 )
+    message( FATAL_ERROR "ソースが見つかりません: ${NE_SOURCE_DIR}" )
+endif()
+if( problems )
+    list( JOIN problems "\n" text )
+    message( FATAL_ERROR "path::string() / generic_string() の代わりに path_to_utf8() / path_to_generic_utf8()(ne/core/utf8.h)を使う:\n${text}" )
+endif()

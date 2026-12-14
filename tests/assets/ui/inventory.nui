@@ -1,0 +1,66 @@
+<!-- ui_sandbox の左のパネル(インベントリ)の要素の木。見た目は inventory.nss。
+     ui_sandbox を動かしたままこのファイルを保存すると、作り直す(ホットリロード)。
+     C++ は id で要素を引いて動きを付ける。slot には C++ のウィジェット(検索フィールド、アイテムの格子)を置く。 -->
+
+<panel id="panel" class="inventory">
+  <box class="header">
+    <text class="title">インベントリ</text>
+    <text id="count" class="count"/>
+    <box id="close" class="control close"><text class="close-mark">×</text></box>
+  </box>
+
+  <!-- 分類の札(C++ が名前の数だけ template "chip" で作る) -->
+  <box id="tabs" class="tabs"/>
+
+  <slot id="search" class="search-slot"/>
+  <slot id="items" class="items"/>
+
+  <rich id="description" class="description"/>
+  <!-- 選んだアイテムのステータス(template "stat"。グリッド: 幅に合わせて列の数が変わる) -->
+  <box id="stats" class="stats"/>
+
+  <!-- 捨てたときの通知(template "toast") -->
+  <box id="toasts" class="toasts"/>
+
+  <box class="footer">
+    <box id="sort" class="control button outline"><text class="button-label">並べ替え</text></box>
+    <box id="discard" class="control button danger"><text class="button-label">捨てる</text></box>
+  </box>
+</panel>
+
+<!-- 続けて選んだ数(パネルの右) -->
+<rich id="combo" class="combo idle"/>
+
+<!-- 右下のログ。項目は ui::virtual_list が作る(.message、中身は template "message")。高さは項目ごとに違う -->
+<panel id="log" class="log">
+  <box class="log-header">
+    <text class="log-title">ログ</text>
+    <text id="log-count" class="count"/>
+  </box>
+  <slot id="log-items" class="log-items"/>
+  <box id="latest" class="control latest"><text class="latest-label">↓ 新しいメッセージ</text></box>
+  <slot id="log-input" class="log-input"/>
+</panel>
+
+<template name="chip">
+  <box id="chip" class="control chip"><text id="label" class="label"/></box>
+</template>
+
+<!-- アイテムのセルの中身(セルは ui::virtual_grid が作る。.card) -->
+<template name="card">
+  <image id="icon"/>
+  <text id="name" class="card-name"/>
+</template>
+
+<template name="stat">
+  <box class="stat"><text id="label" class="stat-label"/><rich id="value" class="stat-value"/></box>
+</template>
+
+<template name="toast">
+  <box class="toast"><text id="message" class="toast-text"/></box>
+</template>
+
+<template name="message">
+  <rich id="author" class="author"/>
+  <rich id="body" class="body"/>
+</template>

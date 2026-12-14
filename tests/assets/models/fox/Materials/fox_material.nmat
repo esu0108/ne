@@ -1,0 +1,11 @@
+# ne material
+base_color = 1 1 1 1
+base_color_texture = 27f5c300721453d41f2c8a2bb8495c2c
+metallic = 0
+roughness = 0.58
+emissive = 0 0 0
+normal_scale = 1
+occlusion_strength = 1
+alpha = opaque
+alpha_cutoff = 0.5
+double_sided = false

@@ -1,0 +1,8 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = b6fdca6d731a42888fbead2468953c0a
+type = model
+scale = 1
+optimize = true
+lod_count = 4
+lod_reduction = 0.5
+material.cube = c8908b1a11d5897ce1286995d24effe5

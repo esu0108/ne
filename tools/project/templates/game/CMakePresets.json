@@ -1,0 +1,23 @@
+{
+    "version": 6,
+    "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "windows",
+            "hidden": true,
+            "description": "Windows + MSVC(Ninja)。VSLANG=1033 で cl の出力を英語にする(日本語の Visual Studio でもヘッダーの依存が記録されるように)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "architecture": { "value": "x64", "strategy": "external" },
+            "environment": { "VSLANG": "1033" },
+            "cacheVariables": { "CMAKE_C_COMPILER": "cl.exe", "CMAKE_CXX_COMPILER": "cl.exe" },
+            "vendor": { "microsoft.com/VisualStudioSettings/CMake/1.0": { "hostOS": [ "Windows" ] } }
+        },
+        { "name": "windows-debug", "inherits": "windows", "displayName": "Windows: Debug", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
+        { "name": "windows-release", "inherits": "windows", "displayName": "Windows: Release", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" } }
+    ],
+    "buildPresets": [
+        { "name": "windows-debug", "configurePreset": "windows-debug" },
+        { "name": "windows-release", "configurePreset": "windows-release" }
+    ]
+}

@@ -1,0 +1,5 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = ae634b237ea74b0c97ab2c08ef36822e
+type = sound
+stream = true
+quality = 0.4

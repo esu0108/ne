@@ -1,0 +1,6 @@
+# {{name}} の UI の文字(日本語)。assets/ui/main.nui の "@キー" を訳す。キー = 文字(\n は改行)
+hud.edit_hint = UI は assets/ui/main.nui と main.nss で直せます
+hud.select_hint = Tab / Start: キーで選ぶ
+hud.stop = 止める
+hud.spin = 回す
+hud.language = {native}\n{english}({index} / {count})- L: 次の言語

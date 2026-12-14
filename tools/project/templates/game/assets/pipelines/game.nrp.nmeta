@@ -1,0 +1,3 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = {{guid:pipelines/game.nrp}}
+type = render_pipeline

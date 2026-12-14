@@ -1,0 +1,4 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = 27f5c300721453d41f2c8a2bb8495c2c
+type = texture
+usage = base_color

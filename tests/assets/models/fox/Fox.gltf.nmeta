@@ -1,0 +1,8 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = ecdaf361bef745f3b195802600e2e04c
+type = model
+scale = 0.01
+optimize = true
+lod_count = 4
+lod_reduction = 0.5
+material.fox_material = 16221eeca8b0a9fb5300c76c62a49c64

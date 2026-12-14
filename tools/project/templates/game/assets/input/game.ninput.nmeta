@@ -1,0 +1,3 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = {{guid:input/game.ninput}}
+type = input

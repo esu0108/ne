@@ -1,0 +1,174 @@
+; FBX 7.4.0 project file
+; ne のテスト用に手で書いたもの
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+	Creator: "ne tests"
+}
+GlobalSettings:  {
+	Version: 1000
+	Properties70:  {
+		P: "UpAxis", "int", "Integer", "",1
+		P: "UpAxisSign", "int", "Integer", "",1
+		P: "FrontAxis", "int", "Integer", "",2
+		P: "FrontAxisSign", "int", "Integer", "",1
+		P: "CoordAxis", "int", "Integer", "",0
+		P: "CoordAxisSign", "int", "Integer", "",1
+		P: "OriginalUpAxis", "int", "Integer", "",1
+		P: "OriginalUpAxisSign", "int", "Integer", "",1
+		P: "UnitScaleFactor", "double", "Number", "",1
+		P: "OriginalUnitScaleFactor", "double", "Number", "",1
+	}
+}
+Objects:  {
+	Geometry: 1000, "Geometry::Strip", "Mesh" {
+		Vertices: *18 {
+			a: -10,0,0,10,0,0,-10,100,0,10,100,0,-10,200,0,10,200,0
+		}
+		PolygonVertexIndex: *8 {
+			a: 0,1,3,-3,2,3,5,-5
+		}
+		GeometryVersion: 124
+	}
+	Model: 2000, "Model::Strip", "Mesh" {
+		Version: 232
+		Properties70:  {
+		}
+	}
+	NodeAttribute: 5001, "NodeAttribute::root", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	NodeAttribute: 5002, "NodeAttribute::tip", "LimbNode" {
+		TypeFlags: "Skeleton"
+	}
+	Model: 2001, "Model::root", "LimbNode" {
+		Version: 232
+		Properties70:  {
+		}
+	}
+	Model: 2002, "Model::tip", "LimbNode" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,100,0
+		}
+	}
+	Deformer: 6000, "Deformer::Skin", "Skin" {
+		Version: 101
+		Link_DeformAcuracy: 50
+	}
+	; Transform はメッシュの空間 → 骨の空間(バインド時)、TransformLink は骨のワールド変換(バインド時)
+	Deformer: 6001, "SubDeformer::root", "Cluster" {
+		Version: 100
+		UserData: "", ""
+		Indexes: *4 {
+			a: 0,1,2,3
+		}
+		Weights: *4 {
+			a: 1,1,0.5,0.5
+		}
+		Transform: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+		}
+		TransformLink: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1
+		}
+	}
+	Deformer: 6002, "SubDeformer::tip", "Cluster" {
+		Version: 100
+		UserData: "", ""
+		Indexes: *4 {
+			a: 2,3,4,5
+		}
+		Weights: *4 {
+			a: 0.5,0.5,1,1
+		}
+		Transform: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,-100,0,1
+		}
+		TransformLink: *16 {
+			a: 1,0,0,0,0,1,0,0,0,0,1,0,0,100,0,1
+		}
+	}
+	AnimationStack: 7000, "AnimStack::bend", "" {
+		Properties70:  {
+			P: "LocalStart", "KTime", "Time", "",0
+			P: "LocalStop", "KTime", "Time", "",46186158000
+			P: "ReferenceStart", "KTime", "Time", "",0
+			P: "ReferenceStop", "KTime", "Time", "",46186158000
+		}
+	}
+	AnimationLayer: 7001, "AnimLayer::BaseLayer", "" {
+	}
+	AnimationCurveNode: 7002, "AnimCurveNode::R", "" {
+		Properties70:  {
+			P: "d|X", "Number", "", "A",0
+			P: "d|Y", "Number", "", "A",0
+			P: "d|Z", "Number", "", "A",0
+		}
+	}
+	AnimationCurve: 7003, "AnimCurve::", "" {
+		Default: 0
+		KeyVer: 4009
+		KeyTime: *2 {
+			a: 0,46186158000
+		}
+		KeyValueFloat: *2 {
+			a: 0,90
+		}
+		KeyAttrFlags: *1 {
+			a: 4
+		}
+		KeyAttrDataFloat: *4 {
+			a: 0,0,0,0
+		}
+		KeyAttrRefCount: *1 {
+			a: 2
+		}
+	}
+	AnimationCurveNode: 7004, "AnimCurveNode::T", "" {
+		Properties70:  {
+			P: "d|X", "Number", "", "A",0
+			P: "d|Y", "Number", "", "A",0
+			P: "d|Z", "Number", "", "A",0
+		}
+	}
+	AnimationCurve: 7005, "AnimCurve::", "" {
+		Default: 0
+		KeyVer: 4009
+		KeyTime: *2 {
+			a: 0,46186158000
+		}
+		KeyValueFloat: *2 {
+			a: 0,100
+		}
+		KeyAttrFlags: *1 {
+			a: 4
+		}
+		KeyAttrDataFloat: *4 {
+			a: 0,0,0,0
+		}
+		KeyAttrRefCount: *1 {
+			a: 2
+		}
+	}
+}
+Connections:  {
+	C: "OO",2000,0
+	C: "OO",1000,2000
+	C: "OO",2001,0
+	C: "OO",2002,2001
+	C: "OO",5001,2001
+	C: "OO",5002,2002
+	C: "OO",6000,1000
+	C: "OO",6001,6000
+	C: "OO",6002,6000
+	C: "OO",2001,6001
+	C: "OO",2002,6002
+	C: "OO",7001,7000
+	C: "OO",7002,7001
+	C: "OO",7004,7001
+	C: "OP",7003,7002, "d|Z"
+	C: "OP",7005,7004, "d|X"
+	C: "OP",7002,2002, "Lcl Rotation"
+	C: "OP",7004,2001, "Lcl Translation"
+}

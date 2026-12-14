@@ -1,0 +1,4 @@
+# ne asset meta (元ファイルと一緒にバージョン管理してください)
+guid = c3189f66767ff301d8bfef341393b42e
+type = texture
+usage = orm
