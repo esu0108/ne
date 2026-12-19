@@ -380,6 +380,31 @@ TEST_CASE_FIXTURE( fixture, "文字: 親の幅で折り返し、親の幅が変�
     CHECK( list.atlas() == &text.atlas() );
 }
 
+TEST_CASE_FIXTURE( fixture, "文字: 倍率が変わると、折り返さない文字も新しい大きさで並べ直す" )
+{
+    auto f = font::from_font_file( read_file( std::filesystem::path( NE_TEST_ASSETS ) / "fonts/NotoSansJP.ttf" ), { .weight = 400.0f } );
+    REQUIRE( f.has_value() );
+    fonts.add( "body", f.value() );
+    doc.set_fonts( fonts );
+
+    // 中身の幅になる文字(折り返さず、左寄せ): 幅のキーが変わらないので、倍率で見分ける
+    const node label = doc.create_text( doc.root(), "RAW", { .size = 10.0f, .wrap = false } );
+    update();
+    const float width_1x = at( label ).width();
+    REQUIRE( width_1x > 0.0f );
+    REQUIRE( doc.text_layout_of( label ) != nullptr );
+    const float glyphs = doc.text_layout_of( label )->size().x;
+
+    update( glm::vec2( 1000 ), 2.0f );
+    CHECK( at( label ).width() == doctest::Approx( width_1x * 2.0f ).epsilon( 0.05 ) );
+    CHECK( doc.text_layout_of( label )->size().x == doctest::Approx( glyphs * 2.0f ).epsilon( 0.05 ) );   // 字も 2 倍で描く
+
+    update( glm::vec2( 1000 ), 1.0f );   // 戻すと、前の大きさの並びを使い回す
+    CHECK( doc.statistics().text_layouts == 0 );
+    CHECK( at( label ).width() == doctest::Approx( width_1x ).epsilon( 0.05 ) );
+    CHECK( doc.text_layout_of( label )->size().x == doctest::Approx( glyphs ).epsilon( 0.05 ) );
+}
+
 TEST_CASE_FIXTURE( fixture, "文字の要素も overflow が visible でなければ枠の内側で切り抜く(CSS と同じ)" )
 {
     layout_style narrow = sized( 20, 12 );

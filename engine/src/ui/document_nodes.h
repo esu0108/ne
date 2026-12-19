@@ -72,6 +72,7 @@ namespace ne::ui
         struct entry
         {
             float width = undefined;   // 並べた幅(unbounded は折り返しなし)
+            float scale = 0.0f;        // そのときの倍率(字の大きさに掛ける。倍率が変わったら並べ直す)
             u64 version = 0;           // そのときの要素のバージョン
             text_layout layout;
         };

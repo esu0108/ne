@@ -14,7 +14,7 @@ ne is a game engine built around three ideas:
 - **A scene driven by ECS.** Scenes are an [EnTT](https://github.com/skypjack/entt) registry with plain components. Game logic, animation, physics, audio and navigation all work on the same entities.
 - **An editor built with the engine's own UI.** The editor does not use Dear ImGui or another UI library. Its docking panels, inspector and every tab are built with the same retained UI that games use, with Flexbox and Grid layout and `.nss` style sheets. The same UI that is enough to build a full editor is there for your game.
 
-> ne is at an early version (v0.1.0). APIs and file formats may still change between versions.
+> ne is at an early version (v0.2.0). APIs and file formats may still change between versions.
 
 ## Features
 
@@ -87,7 +87,7 @@ In the launcher, create a project and build it. The first build downloads ne's d
 
 ```cmake
 include( FetchContent )
-FetchContent_Declare( ne GIT_REPOSITORY https://github.com/esu0108/ne.git GIT_TAG v0.1.0 GIT_SHALLOW TRUE )
+FetchContent_Declare( ne GIT_REPOSITORY https://github.com/esu0108/ne.git GIT_TAG v0.2.0 GIT_SHALLOW TRUE )
 FetchContent_MakeAvailable( ne )
 
 ne_add_assets( my_game_assets SOURCE_ROOT assets DIRECTORY )   # cook everything under assets/

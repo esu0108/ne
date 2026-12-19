@@ -22,7 +22,7 @@ namespace ne::ui
         const float key = wraps || ( n.text_format.align != text_align::start && defined( width ) && width != unbounded ) ? std::max( width, 0.0f ) : unbounded;
         for( u32 i = 0; i < t.entries.size(); ++i )
         {
-            if( t.entries[ i ].version == n.version && t.entries[ i ].width == key )
+            if( t.entries[ i ].version == n.version && t.entries[ i ].width == key && t.entries[ i ].scale == m_scale )
             {
                 use_entry( i );
                 return t.entries[ i ].layout;
@@ -33,6 +33,7 @@ namespace ne::ui
         m_doc.touch_paint( index );   // 同じ場所に並べ直す
         t.next_entry = ( t.next_entry + 1 ) % static_cast<u32>( t.entries.size() );
         e.width = key;
+        e.scale = m_scale;
         e.version = n.version;
         const std::string_view language = m_doc.effective_language( n );   // 漢字の字形を選ぶ言語(先祖の lang)
         // リッチテキストの範囲(スタイルの番号は範囲の番号 + 1。0 番は要素のスタイル)
