@@ -389,7 +389,7 @@ One asset reference in game code
 Split-sum BRDF table (ambient specular; Karis 2013). Determined only by GGX and the Smith height-correlated visibility term (ne/brdf.hlsli) and independent of the environment, so the engine keeps one as shared data.
 
 - Source: engine/data/brdf_lut.bin (can be rebuilt on the GPU with ne_cook_cli --brdf-lut <output>). The build copies it to <shader folder>/ne.brdf_lut.bin
-- Contents: size × size R16G16_FLOAT packed row by row (no header). Pixel (x, y) centers at n·v = ( x + 0.5 ) ÷ size, roughness (perceptual roughness; α = r²) = ( y + 0.5 ) ÷ size. R = F0 scale, G = bias
+- Contents: size × size R16G16_FLOAT packed row by row (no header). Pixel (x, y) centers at n·v = ( x + 0.5 ) ÷ size, roughness (perceptual roughness; α = r²) = ( y + 0.5 ) ÷ size. R = F0 scale, G = F90 scale (specular = F0 × R + F90 × G; F90 drops for surfaces with lowered reflectance: saturate( 50 × F0 ), ne_surface_f90())
 - Shaders read it with ne_environment_brdf_lut() (shaders/ne/environment.hlsli)
 
 ### Functions, constants, type aliases and macros
