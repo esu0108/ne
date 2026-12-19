@@ -5,7 +5,7 @@
 //
 // - 元: engine/data/brdf_lut.bin(ne_cook_cli --brdf-lut <出力> で GPU で作り直せる)。ビルドで <シェーダーのフォルダ>/ne.brdf_lut.bin にコピーする
 // - 中身: size × size の R16G16_FLOAT を行ごとに詰めたもの(ヘッダー無し)。画素 (x, y) の中心は n·v = ( x + 0.5 ) ÷ size、
-//   粗さ(見た目の roughness。α = r²)= ( y + 0.5 ) ÷ size。R = F0 の係数、G = 加算
+//   粗さ(見た目の roughness。α = r²)= ( y + 0.5 ) ÷ size。R = F0 の係数、G = F90 の係数(ne_surface_f90。反射率の低い面ほど下がる)
 // - シェーダーは ne_environment_brdf_lut()(shaders/ne/environment.hlsli)で読む
 
 #include "ne/core/types.h"

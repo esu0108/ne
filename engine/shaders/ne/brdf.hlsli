@@ -29,12 +29,6 @@ float ne_v_smith_ggx_correlated( float n_dot_v, float n_dot_l, float alpha )
     return 0.5f / ( ggx_v + ggx_l );
 }
 
-float3 ne_f_schlick( float3 f0, float v_dot_h )
-{
-    const float f = pow( 1.0f - v_dot_h, 5.0f );
-    return f + f0 * ( 1.0f - f );
-}
-
 float3 ne_surface_f0( ne_surface s )
 {
     const float dielectric = 0.16f * s.specular * s.specular;
@@ -55,6 +49,21 @@ float ne_f_schlick_scalar( float f0, float v_dot_h )
 float ne_max3( float3 v )
 {
     return max( v.x, max( v.y, v.z ) );
+}
+
+// 真横から見たときの反射率(F90)。F0 が 2% より低い面(反射率を下げたマテリアル)ほど下げる(saturate( 50 × F0 )。Unreal と同じ)。
+// 低い反射率は、細かい凹凸が自分を隠して光らない面(苔・落ち葉・布など)を表すので、斜めの照り返しも同じだけ弱める。
+// specular 0.354 以上(F0 2% 以上)と金属は 1(Schlick のまま)
+float ne_surface_f90( ne_surface s )
+{
+    return saturate( 50.0f * ne_max3( ne_surface_f0( s ) ) );
+}
+
+// F90 を持つ Schlick の近似
+float3 ne_f_schlick_f90( float3 f0, float f90, float v_dot_h )
+{
+    const float f = pow( 1.0f - v_dot_h, 5.0f );
+    return f0 + ( f90 - f0 ) * f;
 }
 
 // --- sheen ---
@@ -130,7 +139,7 @@ float3 ne_evaluate_light( ne_surface s, float3 v, float3 l, float3 illuminance )
 
     const float roughness = max( s.roughness, ne_min_roughness );
     const float alpha = roughness * roughness;
-    const float3 f = ne_f_schlick( ne_surface_f0( s ), v_dot_h );
+    const float3 f = ne_f_schlick_f90( ne_surface_f0( s ), ne_surface_f90( s ), v_dot_h );
     const float3 specular = ne_d_ggx( n_dot_h, alpha ) * ne_v_smith_ggx_correlated( n_dot_v, n_dot_l, alpha ) * f;
     float3 color = diffuse * ( 1.0f - f ) * diffuse_cos + specular * n_dot_l;
 

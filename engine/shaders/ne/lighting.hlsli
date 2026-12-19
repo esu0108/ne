@@ -59,7 +59,8 @@ float3 ne_environment_ambient_traced( ne_surface s, float3 v, float3 irradiance,
     const float3 r = reflect( -v, s.normal );
     const float2 brdf = ne_environment_brdf_lut( g_textures[ e.brdf_lut ], g_linear_clamp, roughness, n_dot_v );
     const float3 radiance = lerp( ne_environment_radiance( e, r, roughness ) * ao, traced.rgb, saturate( traced.a ) );
-    float3 color = ne_surface_diffuse( s ) * irradiance + radiance * ( ne_surface_f0( s ) * brdf.x + brdf.y );
+    // 表の y は F90 の分(反射率を下げた面は斜めの照り返しも弱める。ne_surface_f90)
+    float3 color = ne_surface_diffuse( s ) * irradiance + radiance * ( ne_surface_f0( s ) * brdf.x + ne_surface_f90( s ) * brdf.y );
 
     if( s.shading_model == ne_shading_model_sheen )
     {
