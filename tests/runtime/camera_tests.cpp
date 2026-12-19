@@ -338,3 +338,116 @@ TEST_CASE( "third_person_camera: 設定はシーンのファイルに保存し�
     CHECK( back.target == read->entities[ 0 ] );
     CHECK_FALSE( back.tracking );
 }
+
+TEST_CASE( "strategy_camera: 見る点を斜め上から見下ろし、動かす・回す・近づける" )
+{
+    scene::strategy_camera view;
+    view.focus = glm::vec3( 100.0f, 0.0f, 200.0f );
+    view.yaw = 0.0f;
+    view.pitch = glm::radians( -45.0f );
+    view.distance = 100.0f;
+    view.sharpness = 0.0f;   // すぐ追いつく
+    scene::transform t;
+    CHECK( scene::move_strategy_camera( view, t, {}, 0.016f, glm::radians( 60.0f ) ) );
+    // yaw 0 で -Z を向くので、カメラは見る点の +Z 側の上
+    CHECK( near( t.position, glm::vec3( 100.0f, 100.0f * std::sin( glm::radians( 45.0f ) ), 200.0f + 100.0f * std::cos( glm::radians( 45.0f ) ) ), 1e-3f ) );
+    CHECK( near( t.rotation * glm::vec3( 0.0f, 0.0f, -1.0f ), glm::normalize( view.focus - t.position ), 1e-4f ) );   // 見る点を向く
+
+    // 奥へ動かす: 距離 × pan_speed × 秒 だけ -Z へ
+    scene::move_strategy_camera( view, t, { .pan = glm::vec2( 0.0f, 1.0f ) }, 0.5f, glm::radians( 60.0f ) );
+    CHECK( view.focus.z == doctest::Approx( 200.0f - 100.0f * view.pan_speed * 0.5f ) );
+    CHECK( view.focus.x == doctest::Approx( 100.0f ) );
+
+    // 寄る(段数ぶん zoom_step で割る)。範囲に収める
+    scene::move_strategy_camera( view, t, { .zoom = 2.0f }, 0.016f, glm::radians( 60.0f ) );
+    CHECK( view.distance == doctest::Approx( 100.0f / ( view.zoom_step * view.zoom_step ) ) );
+    scene::move_strategy_camera( view, t, { .zoom = -100.0f }, 0.016f, glm::radians( 60.0f ) );
+    CHECK( view.distance == doctest::Approx( view.max_distance ) );
+
+    // 回す(キーで正なら右回り = yaw が減る)。pitch は範囲に収める
+    const float yaw = view.yaw;
+    scene::move_strategy_camera( view, t, { .rotate = 1.0f }, 0.5f, glm::radians( 60.0f ) );
+    CHECK( view.yaw == doctest::Approx( yaw - view.rotate_speed * 0.5f ) );
+    scene::move_strategy_camera( view, t, { .look = glm::vec2( 0.0f, -100000.0f ) }, 0.016f, glm::radians( 60.0f ) );
+    CHECK( view.pitch == doctest::Approx( view.max_pitch ) );
+}
+
+TEST_CASE( "strategy_camera: 地面をつかんで動かす量は見えている広さに合い、見る点は範囲と地面の高さに合う" )
+{
+    scene::strategy_camera view;
+    view.pitch = glm::radians( -90.0f + 1e-3f );   // ほぼ真上から
+    view.min_pitch = glm::radians( -90.0f );
+    view.distance = 100.0f;
+    view.sharpness = 0.0f;
+    scene::transform t;
+    // 画面の高さ(1000 ピクセル)分を右へドラッグ: 見えている高さ(2 × 100 × tan 30°)分、見る点は左(-X)へ
+    scene::move_strategy_camera( view, t, { .drag = glm::vec2( 1000.0f, 0.0f ), .viewport_height = 1000.0f }, 0.016f, glm::radians( 60.0f ) );
+    CHECK( view.focus.x == doctest::Approx( -2.0f * 100.0f * std::tan( glm::radians( 30.0f ) ) ).epsilon( 1e-3 ) );
+
+    // 範囲の外へは出ない。見る点の高さは地面に合い、カメラは地面より clearance 上
+    view.bounds_min = glm::vec2( -50.0f );
+    view.bounds_max = glm::vec2( 50.0f );
+    view.pitch = glm::radians( -10.0f );
+    const scene::strategy_camera_ground hill = []( glm::vec2 xz ) { return xz.y > 0.0f ? 300.0f : 20.0f; };   // 手前(+Z)は高い崖
+    scene::move_strategy_camera( view, t, { .pan = glm::vec2( -1.0f, 0.0f ) }, 10.0f, glm::radians( 60.0f ), hill );
+    CHECK( view.focus.x == doctest::Approx( -50.0f ) );
+    CHECK( view.focus.y == doctest::Approx( 20.0f ) );
+    CHECK( t.position.y >= doctest::Approx( 300.0f + view.clearance ) );   // カメラの下は崖
+    CHECK( near( t.rotation * glm::vec3( 0.0f, 0.0f, -1.0f ), glm::normalize( view.focus - t.position ), 1e-4f ) );
+}
+
+TEST_CASE( "strategy_camera: 滑らかに追いつき、エンティティを動かし、設定はシーンのファイルに保存する" )
+{
+    entt::registry registry;
+    const entt::entity eye = registry.create();
+    registry.emplace<scene::transform>( eye );
+    registry.emplace<scene::camera>( eye );
+    scene::strategy_camera view;
+    view.distance = 200.0f;
+    registry.emplace<scene::strategy_camera>( eye, view );
+    scene::update_strategy_cameras( registry, {}, 0.016f );
+    CHECK( registry.get<scene::strategy_camera>( eye ).tracking );
+    const glm::vec3 first = registry.get<scene::transform>( eye ).position;
+    CHECK( glm::length( first ) == doctest::Approx( 200.0f ) );
+    // 寄る: 距離の目標はすぐ変わり、カメラは少しずつ寄る
+    scene::update_strategy_cameras( registry, { .zoom = 1.0f }, 0.016f );
+    const auto& moved = registry.get<scene::strategy_camera>( eye );
+    CHECK( moved.distance == doctest::Approx( 200.0f / moved.zoom_step ) );
+    CHECK( moved.current_distance < 200.0f );
+    CHECK( moved.current_distance > moved.distance );
+
+    scene::component_registry components;
+    scene::register_components( components );
+    const std::string text = scene::save_scene( registry, components );
+    CHECK( text.find( "\"strategy_camera\"" ) != std::string::npos );
+    CHECK( text.find( "\"current_distance\"" ) == std::string::npos );
+}
+
+TEST_CASE( "strategy_camera_input_from: 押している間だけマウスで回す・地面をつかむ" )
+{
+    platform::input_actions actions;
+    actions.set_bindings( platform::parse_input_map( "camera_pan key.d +x\ncamera_pan key.w +y\ncamera_rotate key.e\ncamera_look mouse.delta\n"
+                                                     "camera_orbit mouse.right\ncamera_drag mouse.middle\ncamera_zoom mouse.wheel\n" )
+                              .bindings );
+    platform::input_state input = keys( { key::d, key::w, key::e } );
+    input.mouse_delta = glm::vec2( 4.0f, 2.0f );
+    input.wheel = -1.0f;
+    actions.update( input, {} );
+    scene::strategy_camera_input made = app::strategy_camera_input_from( actions, 720.0f );
+    CHECK( made.pan == glm::vec2( 1.0f, 1.0f ) * ( 1.0f / std::sqrt( 2.0f ) ) );
+    CHECK( made.rotate == doctest::Approx( 1.0f ) );
+    CHECK( made.zoom == doctest::Approx( -1.0f ) );
+    CHECK( made.look == glm::vec2( 0.0f ) );   // どのボタンも押していない
+    CHECK( made.drag == glm::vec2( 0.0f ) );
+    CHECK( made.viewport_height == 720.0f );
+
+    input.buttons_down[ static_cast<u8>( platform::mouse_button::right ) ] = true;
+    actions.update( input, {} );
+    made = app::strategy_camera_input_from( actions, 720.0f );
+    CHECK( made.look == glm::vec2( 4.0f, 2.0f ) );
+    input.buttons_down[ static_cast<u8>( platform::mouse_button::middle ) ] = true;
+    actions.update( input, {} );
+    made = app::strategy_camera_input_from( actions, 720.0f );
+    CHECK( made.drag == glm::vec2( 4.0f, 2.0f ) );   // つかむほうが先
+    CHECK( made.look == glm::vec2( 0.0f ) );
+}

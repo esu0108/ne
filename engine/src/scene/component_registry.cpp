@@ -94,5 +94,23 @@ namespace ne::scene
             .field<&third_person_camera::follow_sharpness>( "follow_sharpness" )
             .field<&third_person_camera::collision_radius>( "collision_radius" )
             .field<&third_person_camera::avoid_obstacles>( "avoid_obstacles" );
+        components.component<strategy_camera>( "strategy_camera" )
+            .field<&strategy_camera::focus>( "focus" )
+            .field<&strategy_camera::yaw>( "yaw" )
+            .field<&strategy_camera::pitch>( "pitch" )
+            .field<&strategy_camera::min_pitch>( "min_pitch" )
+            .field<&strategy_camera::max_pitch>( "max_pitch" )
+            .field<&strategy_camera::distance>( "distance" )
+            .field<&strategy_camera::min_distance>( "min_distance" )
+            .field<&strategy_camera::max_distance>( "max_distance" )
+            .field<&strategy_camera::zoom_step>( "zoom_step" )
+            .field<&strategy_camera::pan_speed>( "pan_speed" )
+            .field<&strategy_camera::drag_scale>( "drag_scale" )
+            .field<&strategy_camera::rotate_speed>( "rotate_speed" )
+            .field<&strategy_camera::look_sensitivity>( "look_sensitivity" )
+            .field<&strategy_camera::sharpness>( "sharpness" )
+            .field<&strategy_camera::clearance>( "clearance" )
+            .field<&strategy_camera::bounds_min>( "bounds_min" )
+            .field<&strategy_camera::bounds_max>( "bounds_max" );
     }
 }

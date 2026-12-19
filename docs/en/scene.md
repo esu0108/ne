@@ -11,7 +11,7 @@ The scene (EnTT's `entt::registry`), standard components, the stages of a frame,
 
 ## Headers
 
-- [`ne/scene/camera.h`](#ne-scene-camera-h) — Cameras and camera controls (fly camera, third-person camera)
+- [`ne/scene/camera.h`](#ne-scene-camera-h) — Cameras and camera controls (fly camera, third-person camera, top-down camera)
 - [`ne/scene/component_changes.h`](#ne-scene-component_changes-h) — Records entities whose components changed
 - [`ne/scene/component_key.h`](#ne-scene-component_key-h) — Key for creating components owned by scene
 - [`ne/scene/component_registry.h`](#ne-scene-component_registry-h) — Registry of components saved in scene files
@@ -32,7 +32,9 @@ The scene (EnTT's `entt::registry`), standard components, the stages of a frame,
 
 ## `ne/scene/camera.h`
 
-Camera component, free-flying camera control (fly_camera), and a third-person camera that follows and orbits an object (third_person_camera).
+Camera component, free-flying camera control (fly_camera), and a third-person camera that follows and orbits an object (third_person_camera), and a camera that looks down at a point on the ground (strategy_camera).
+
+- `screen_ray( lens, transform, point, viewport )`: the ray through a screen point (physical pixels, top-left origin) (`camera_ray`; starts at the camera position, unit direction). Used to point at objects or the ground with the mouse
 
 A camera is an entity with a transform (position and orientation; scale unused) and camera (lens). It faces -Z with +Y up. For rendering, the game thread extracts the view matrix and lens and passes them in the frame packet (not included in GPU scene deltas).
 
@@ -122,6 +124,50 @@ Control amounts that move a third_person_camera (one frame's worth)
 - `glm::vec2 turn = glm::vec2( 0.0f )` — Amount to turn with the stick (right and up positive; -1–1; multiplied by stick_speed × seconds)
 - `float zoom = 0.0f` — Number of zoom steps (positive zooms in; rolling the wheel away is positive)
 
+### `ne::scene::strategy_camera`(struct)
+
+```cpp
+struct strategy_camera
+```
+
+A camera that looks down at a point on the ground (the look point) from above at an angle. Attach it to a camera entity (transform + camera) and move it with update_strategy_cameras(). It pans the look point horizontally (along the screen's facing), orbits around it and zooms in and out. The look point's height smoothly follows the ground (strategy_camera_ground), and the camera stays at least clearance above the ground. Orientation is kept as yaw (around the world Y axis) and pitch (negative looks down); no roll
+
+- `glm::vec3 focus = glm::vec3( 0.0f )` — Look point (world; y follows the ground)
+- `float yaw = 0.0f` — Radians. 0 faces -Z (the camera is on the look point's +Z side)
+- `float pitch = glm::radians( -50.0f )` — Up/down angle (radians; negative looks down)
+- `float min_pitch = glm::radians( -88.0f )` — Lower limit of the looking-down angle (radians)
+- `float max_pitch = glm::radians( -10.0f )` — Upper limit when tilting toward the horizon (radians)
+- `float distance = 600.0f` — Distance from the look point to the camera (meters; changed by zoom)
+- `float min_distance = 30.0f` — Lower limit of the distance (m)
+- `float max_distance = 6000.0f` — Upper limit of the distance (m)
+- `float zoom_step = 1.2f` — Factor that divides (zoom in) or multiplies (zoom out) the distance per zoom step
+- `float pan_speed = 1.0f` — Panning speed (distance × this meters per second; faster when farther)
+- `float drag_scale = 1.0f` — Drag amount (dragging one screen height moves by the visible ground height × this)
+- `float rotate_speed = glm::radians( 90.0f )` — Rotation speed with keys (radians per second)
+- `float look_sensitivity = 0.004f` — Rotation per unit of mouse movement (radians)
+- `float sharpness = 12.0f` — How fast the distance and the look point's height catch up with their targets (1 / second; 0 is immediate)
+- `float clearance = 5.0f` — Keeps the camera this far above the ground (meters)
+- `glm::vec2 bounds_min = glm::vec2( -1.0e9f )` — Range the look point can move in (world x, z)
+- `glm::vec2 bounds_max = glm::vec2( 1.0e9f )`
+- `float current_distance = 0.0f` — State while moving (not saved). The distance that is smoothly catching up
+- `bool tracking = false` — current_distance and the look point's height are set (set false after repositioning)
+- `glm::quat rotation() const` — Current orientation (from yaw and pitch)
+
+### `ne::scene::strategy_camera_input`(struct)
+
+```cpp
+struct strategy_camera_input
+```
+
+Control amounts that move a strategy_camera (one frame's worth)
+
+- `glm::vec2 pan = glm::vec2( 0.0f )` — Direction to move the look point (x: right, y: away; -1–1; multiplied by pan_speed × distance × seconds)
+- `glm::vec2 drag = glm::vec2( 0.0f )` — Mouse movement that grabs and drags the ground (physical pixels; right and down positive; the ground follows the mouse)
+- `glm::vec2 look = glm::vec2( 0.0f )` — Amount to turn with the mouse (right and down positive; scaled by look_sensitivity)
+- `float rotate = 0.0f` — Direction to rotate with keys (positive turns right; multiplied by rotate_speed × seconds)
+- `float zoom = 0.0f` — Number of zoom steps (positive zooms in)
+- `float viewport_height = 0.0f` — Screen height (physical pixels; used by drag; drag has no effect when 0)
+
 ### Functions, constants, type aliases and macros
 
 - `glm::mat4 view_matrix( const transform& t )` — World → view (inverse of the transform's position and rotation; scale ignored)
@@ -131,6 +177,9 @@ Control amounts that move a third_person_camera (one frame's worth)
 - `bool move_third_person_camera( third_person_camera& orbit, transform& t, const glm::vec3& target_position, const third_person_camera_input& input, float delta_time, const camera_obstruction& obstruction = {} )` — Moves one camera (target_position is the world position the look point derives from). Writes the world position and orientation into t. true if changed
 - `void update_third_person_cameras( entt::registry& registry, const third_person_camera_input& input, float delta_time, const camera_obstruction& obstruction = {} )` — Moves cameras with third_person_camera (move_third_person_camera()) and patches transform only for those that changed. Cameras with nothing to follow or no transform are not moved. If the camera has a parent, position and orientation are made relative to the parent
 - `glm::vec3 camera_relative_move( const third_person_camera& orbit, const glm::vec2& move )` — Converts movement input (x: right, y: forward; -1–1) to a world direction using the camera's horizontal orientation (length up to 1). Multiply by character speed for physics::character_input::move_velocity
+- `using strategy_camera_ground = std::function<float( glm::vec2 world_xz )>` — Ground height at world x, z (for the look point's height and keeping the camera above ground). scene does not know the shape of the ground, so the game passes a function. Flat ground at height 0 when empty
+- `bool move_strategy_camera( strategy_camera& view, transform& t, const strategy_camera_input& input, float delta_time, float vertical_fov, const strategy_camera_ground& ground = {} )` — Moves one camera. Writes the world position and orientation to t. vertical_fov is the camera's vertical field of view that sets the drag amount. Returns true if it changed
+- `void update_strategy_cameras( entt::registry& registry, const strategy_camera_input& input, float delta_time, const strategy_camera_ground& ground = {} )` — Moves cameras with strategy_camera (move_strategy_camera()) and patches transform only for those that changed (only cameras without a parent)
 
 <a id="ne-scene-component_changes-h"></a>
 

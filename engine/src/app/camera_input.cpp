@@ -23,4 +23,23 @@ namespace ne::app
     {
         return { .look = actions.axis2( "camera_look" ), .turn = actions.axis2( "camera_turn" ), .zoom = actions.axis( "camera_zoom" ) };
     }
+
+    scene::strategy_camera_input strategy_camera_input_from( const platform::input_actions& actions, float viewport_height ) noexcept
+    {
+        scene::strategy_camera_input input;
+        input.pan = actions.axis2( "camera_pan" );
+        input.rotate = actions.axis( "camera_rotate" ) + actions.axis2( "camera_turn" ).x;
+        input.zoom = actions.axis( "camera_zoom" );
+        input.viewport_height = viewport_height;
+        const glm::vec2 mouse = actions.axis2( "camera_look" );
+        if( actions.down( "camera_drag" ) )
+        {
+            input.drag = mouse;
+        }
+        else if( actions.down( "camera_orbit" ) )
+        {
+            input.look = mouse;
+        }
+        return input;
+    }
 }

@@ -25,7 +25,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/application.h`](#ne-app-application-h) — The application's per-frame flow (app::run())
 - [`ne/app/asset_reloader.h`](#ne-app-asset_reloader-h) — Asset hot reloading (only when playing from the editor)
 - [`ne/app/audio_module.h`](#ne-app-audio_module-h) — Audio module
-- [`ne/app/camera_input.h`](#ne-app-camera_input-h) — Fly camera controls from keyboard and mouse
+- [`ne/app/camera_input.h`](#ne-app-camera_input-h) — Builds camera control amounts from input
 - [`ne/app/environment_module.h`](#ne-app-environment_module-h) — Environment lighting (IBL) and background module
 - [`ne/app/frame_pipeline.h`](#ne-app-frame_pipeline-h) — Three-stage frame pipeline (game, render, GPU)
 - [`ne/app/game_input.h`](#ne-app-game_input-h) — Builds actions from the game's input bindings (.ninput)
@@ -359,31 +359,31 @@ Audio module
 
 ## `ne/app/camera_input.h`
 
-Builds free-flying camera (scene::fly_camera) control amounts from keys and mouse. Bindings are written in this one place only (controls close to Unreal Engine's viewport):
+Builds camera control amounts (scene's *_camera_input) from input. There is one *_camera_input_from() per kind of camera.
 
 ```cpp
-Right drag: look around / W A S D: forward, back, left, right / E Q: up, down (world vertical) / Shift: faster / Wheel: change movement speed
-
-scene::update_fly_cameras( registry, app::fly_camera_input_from( frame.input ), frame.delta_time );
-```
-
-While UI uses keys, an input_state with keys removed is passed (mouse and wheel still work).
-
-The third-person camera (scene::third_person_camera) is built from the game's input bindings (.ninput actions):
-
-```cpp
-camera_look  2-axis (mouse movement)   e.g. camera_look mouse.delta
-camera_turn  2-axis (stick)            e.g. camera_turn pad.right_stick
-camera_zoom  1-axis (positive zooms in)  e.g. camera_zoom mouse.wheel
-
 scene::update_third_person_cameras( registry, app::third_person_camera_input_from( input.actions() ), frame.delta_time,
                                     rt.module<app::physics_module>().camera_obstruction() );
 ```
 
+- The free-flying camera (for the editor and debugging) is built from the keyboard and mouse state (its bindings are fixed in fly_camera_input_from())
+- Game cameras are built from the game's input bindings (actions in .ninput). Action names are the same for every camera, and each camera reads only the ones it uses (each *_camera_input_from() lists them):
+
+| Action | Kind | Meaning | Example |
+| --- | --- | --- | --- |
+| camera_look | 2 axes | Rotate by mouse movement | `camera_look mouse.delta` |
+| camera_turn | 2 axes | Rotate with a stick | `camera_turn pad.right_stick` |
+| camera_zoom | 1 axis | Zoom in and out (positive zooms in) | `camera_zoom mouse.wheel` |
+| camera_pan | 2 axes | Move the look point (right and forward are positive) | `camera_pan pad.left_stick` |
+| camera_rotate | 1 axis | Rotate with keys (positive turns right) | `camera_rotate key.e` / `camera_rotate key.q -` |
+| camera_orbit | Button | Rotate with camera_look only while held | `camera_orbit mouse.right` |
+| camera_drag | Button | While held, grab and move the ground with camera_look | `camera_drag mouse.middle` |
+
 ### Functions, constants, type aliases and macros
 
-- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — Builds free-flying camera control amounts from keys and mouse
-- `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — Builds third-person camera control amounts from actions
+- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — The free-flying camera (scene::fly_camera). Its bindings are fixed here (close to the Unreal Engine viewport): right-drag to rotate, W A S D to move, E Q to move down and up (world up), Shift to go faster, and the wheel to change the speed. While the UI uses the keys, pass an input_state with the keys cleared (the mouse and wheel still work)
+- `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — The third-person camera (scene::third_person_camera). Reads camera_look, camera_turn and camera_zoom
+- `scene::strategy_camera_input strategy_camera_input_from( const platform::input_actions& actions, float viewport_height ) noexcept` — The camera that looks down at the ground (scene::strategy_camera). Reads camera_pan, camera_rotate, camera_turn (x rotates) and camera_zoom, and camera_look while camera_orbit or camera_drag is held. viewport_height is the screen height (physical pixels; used for the amount of ground dragging)
 
 <a id="ne-app-environment_module-h"></a>
 
@@ -500,7 +500,7 @@ Reads the game's input bindings (.ninput) and builds actions from input remainin
 - `static result<std::unique_ptr<game_input>> create( runtime& rt, std::string_view source )` — Reads bindings by source file name and creates it
 - `static result<std::unique_ptr<game_input>> create( runtime& rt )` — From input in runtime settings. Error if settings or bindings are missing
 - `void update( frame_context& frame )` — Reloads (if changed) → builds actions from input remaining after UI takes its share
-- `platform::input_actions& actions() noexcept` — Actions
+- `platform::input_actions& actions() noexcept` — Actions (a const overload is also available)
 - `bool down( std::string_view action ) const noexcept` — The action's input is held
 - `bool pressed( std::string_view action ) const noexcept` — The action's input was pressed this frame
 - `bool released( std::string_view action ) const noexcept` — The action's input was released this frame
@@ -1267,7 +1267,7 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. lay out and draw (puts u
 ```
 
 - Input: holds a ui::interaction. Hovered and pressed elements get :hover and :pressed (change appearance in .nss), and clicked() tells whether something was clicked. Asking by id means no re-lookup is needed after a reload rebuilds elements. The pointer over UI and keys while typing in an input field do not reach the game (input_focus; game controls read frame.focus.game_input()). Empty space (the root) passes through to the game
-- Keyboard and gamepad selection (set_navigation( true, "start" ) etc.; off by default): arrow keys, D-pad and left stick move between focusable elements (focusable: true in .nss; style with :focus), and Enter, Space and A press them (delivered to clicked()). While enabled, the UI takes keyboard and gamepad (they do not reach the game). Esc and B are reported via cancelled() (the game decides whether to close)
+- Keyboard and gamepad selection (set_navigation( true, "start" ) etc.; off by default): arrow keys, D-pad and left stick move between focusable elements (focusable: true in .nss; style with :focus), and Enter, Space and A press them (delivered to clicked()). While enabled, the UI takes keyboard and gamepad (they do not reach the game). Esc and B are reported via cancelled() (the game decides whether to close). Clicking empty space with the mouse drops the focus and ends selection
 - To overlay other UI on the same screen, draw into the same target via draw()'s extra (one ui::ui_overlay per packet)
 - <stylesheet src> is relative to the .nui source file name and looked up in the asset list (found by name even after conversion)
 - <image src> is a path from assets/; images appear in process() once textures finish loading (app::ui_images)

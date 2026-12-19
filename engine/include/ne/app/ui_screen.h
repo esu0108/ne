@@ -16,7 +16,8 @@
 //   (input_focus。ゲームの操作は frame.focus.game_input() で読む)。何も無い所(ルート)はゲームに渡る
 // - キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで
 //   focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。
-//   有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)
+//   有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。
+//   マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(navigation() が false になり、キーとゲームパッドはゲームへ)
 // - ほかの UI を同じ画面に重ねるなら、draw() の extra で同じ描く物に描き足す(ui::ui_overlay はパケットに 1 つ)
 // - <stylesheet src> は .nui の元のファイルの名前からの相対で、アセットの一覧から引く(変換しても名前で見つかる)
 // - <image src> は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)
@@ -148,6 +149,7 @@ namespace ne::app
         ui::document m_doc;
         ui::interaction m_input;
         bool m_navigation = false;
+        bool m_navigation_focused = false;   // 選んでいる間にフォーカスがあった(外れたら選ぶのをやめる)
         focus_layer m_layer{ this };
         ui::markup m_markup;
         ui::markup_instance m_instance;

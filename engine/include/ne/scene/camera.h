@@ -1,6 +1,7 @@
 #pragma once
 
-// カメラのコンポーネントと、自由に飛べるカメラの操作(fly_camera)、物を追って周りを回る三人称のカメラ(third_person_camera)。
+// カメラのコンポーネントと、自由に飛べるカメラの操作(fly_camera)、物を追って周りを回る三人称のカメラ(third_person_camera)、
+// 地面の上の点を見下ろして動かすカメラ(strategy_camera)。
 //
 // カメラは transform(位置と向き。スケールは使わない)と camera(レンズ)を持つエンティティ。-Z 方向を向き、+Y が上。
 // 描画には、ゲームスレッドでビュー行列とレンズを取り出してフレームパケットで渡す(常駐描画シーンの差分には入らない)。
@@ -30,6 +31,17 @@ namespace ne::scene
 
     // ワールド → ビュー(transform の位置と回転の逆。スケールは無視する)
     glm::mat4 view_matrix( const transform& t );
+
+    // 光線(direction は長さ 1)
+    struct camera_ray
+    {
+        glm::vec3 origin = glm::vec3( 0.0f );
+        glm::vec3 direction = glm::vec3( 0.0f, 0.0f, -1.0f );
+    };
+
+    // 画面の点 point(物理ピクセル。左上が原点)を通る光線。viewport は画面の大きさ、t はカメラのワールドの位置と向き
+    // (マウスで物や地面を指す。始まりはカメラの位置)
+    camera_ray screen_ray( const camera& lens, const transform& t, glm::vec2 point, glm::vec2 viewport );
 
     // 自由に飛べるカメラ。操作の量(fly_camera_input)で動かす。キーとマウスの割り当ては scene の外
     // (app::fly_camera_input_from(): 右ドラッグで視点、W A S D / E Q で移動、Shift で速く、ホイールで速さ)。
@@ -119,4 +131,58 @@ namespace ne::scene
     // 移動の入力(x: 右、y: 前。-1〜1)を、カメラの水平の向きでのワールドの向きにする(長さは 1 まで)。
     // キャラクターの速さを掛けて physics::character_input::move_velocity に使う
     glm::vec3 camera_relative_move( const third_person_camera& orbit, const glm::vec2& move );
+
+    // 地面の上の点(見る点)を斜め上から見下ろすカメラ。カメラのエンティティ(transform + camera)に付け、
+    // update_strategy_cameras() で動かす。見る点を水平に動かし(画面の向きで)、見る点の周りを回し、近づける・離す。
+    // 見る点の高さは地面(strategy_camera_ground)に滑らかに合わせ、カメラは地面より clearance 以上高くする。
+    // 向きは yaw(ワールドの Y 軸まわり)と pitch(負で見下ろす)で持ち、ロールは無い
+    struct strategy_camera
+    {
+        glm::vec3 focus = glm::vec3( 0.0f );               // 見る点(ワールド。y は地面に合わせる)
+        float yaw = 0.0f;                                  // ラジアン。0 で -Z を向く(カメラは見る点の +Z 側)
+        float pitch = glm::radians( -50.0f );              // 上下の向き(ラジアン。負で見下ろす)
+        float min_pitch = glm::radians( -88.0f );
+        float max_pitch = glm::radians( -10.0f );
+        float distance = 600.0f;                           // 見る点からカメラまでの距離(メートル。ズームで変わる)
+        float min_distance = 30.0f;
+        float max_distance = 6000.0f;
+        float zoom_step = 1.2f;                            // ズーム 1 段で距離を割る(寄る)・掛ける(引く)倍率
+        float pan_speed = 1.0f;                            // 見る点を動かす速さ(距離 × これ メートル / 秒。遠いほど速い)
+        float drag_scale = 1.0f;                           // ドラッグで動かす量(画面の高さ分のドラッグで、見えている地面の高さ分 × これ)
+        float rotate_speed = glm::radians( 90.0f );        // キーで回す速さ(ラジアン / 秒)
+        float look_sensitivity = 0.004f;                   // マウスの移動量 1 あたりの回転(ラジアン)
+        float sharpness = 12.0f;                           // 距離と見る点の高さが目標に追いつく速さ(1 / 秒。0 ならすぐ)
+        float clearance = 5.0f;                            // カメラを地面からこれだけ上に保つ(メートル)
+        glm::vec2 bounds_min = glm::vec2( -1.0e9f );       // 見る点を動かせる範囲(ワールドの x, z)
+        glm::vec2 bounds_max = glm::vec2( 1.0e9f );
+
+        // 動かしている間の状態(保存しない)
+        float current_distance = 0.0f;   // 滑らかに追いついている距離
+        bool tracking = false;           // current_distance と focus の高さが決まっている(置き直したら false にする)
+
+        glm::quat rotation() const;
+    };
+
+    // strategy_camera を動かす操作の量(1 フレーム分)
+    struct strategy_camera_input
+    {
+        glm::vec2 pan = glm::vec2( 0.0f );    // 見る点を動かす向き(x: 右、y: 奥。-1〜1。pan_speed × 距離 × 秒を掛ける)
+        glm::vec2 drag = glm::vec2( 0.0f );   // 地面をつかんで動かすマウスの移動量(物理ピクセル。右・下が正。地面がマウスについてくる向き)
+        glm::vec2 look = glm::vec2( 0.0f );   // マウスで回す量(右・下が正。look_sensitivity を掛ける)
+        float rotate = 0.0f;                  // キーで回す向き(正で右回り。rotate_speed × 秒を掛ける)
+        float zoom = 0.0f;                    // ズームの段数(正で寄る)
+        float viewport_height = 0.0f;         // 画面の高さ(物理ピクセル。drag に使う。0 なら drag は効かない)
+    };
+
+    // ワールドの x, z の地面の高さ(見る点の高さとカメラが潜らないことに使う)。scene は地面の形を知らないので、
+    // ゲームが関数で渡す。空なら高さ 0 の平らな地面
+    using strategy_camera_ground = std::function<float( glm::vec2 world_xz )>;
+
+    // 1 つのカメラを動かす。t はワールドの位置と向きを書く。vertical_fov は drag の量を決めるカメラの縦の画角。変われば true
+    bool move_strategy_camera( strategy_camera& view, transform& t, const strategy_camera_input& input, float delta_time, float vertical_fov,
+                               const strategy_camera_ground& ground = {} );
+
+    // strategy_camera を持つカメラを動かし(move_strategy_camera())、変わったものだけ transform を patch する(親の無いカメラだけ)
+    void update_strategy_cameras( entt::registry& registry, const strategy_camera_input& input, float delta_time,
+                                  const strategy_camera_ground& ground = {} );
 }

@@ -54,6 +54,7 @@ namespace ne::app
         void update( frame_context& frame );
 
         platform::input_actions& actions() noexcept { return m_actions; }
+        const platform::input_actions& actions() const noexcept { return m_actions; }
         bool down( std::string_view action ) const noexcept { return m_actions.down( action ); }
         bool pressed( std::string_view action ) const noexcept { return m_actions.pressed( action ); }
         bool released( std::string_view action ) const noexcept { return m_actions.released( action ); }

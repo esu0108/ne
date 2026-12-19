@@ -11,7 +11,7 @@
 
 ## ヘッダー
 
-- [`ne/scene/camera.h`](#ne-scene-camera-h) — カメラと、カメラの操作(飛べるカメラ・三人称のカメラ)
+- [`ne/scene/camera.h`](#ne-scene-camera-h) — カメラと、カメラの操作(飛べるカメラ・三人称のカメラ・見下ろすカメラ)
 - [`ne/scene/component_changes.h`](#ne-scene-component_changes-h) — コンポーネントが変わったエンティティを記録する
 - [`ne/scene/component_key.h`](#ne-scene-component_key-h) — scene が持つコンポーネントを作る鍵
 - [`ne/scene/component_registry.h`](#ne-scene-component_registry-h) — シーンのファイルに保存するコンポーネントの一覧
@@ -32,7 +32,9 @@
 
 ## `ne/scene/camera.h`
 
-カメラのコンポーネントと、自由に飛べるカメラの操作(fly_camera)、物を追って周りを回る三人称のカメラ(third_person_camera)。
+カメラのコンポーネントと、自由に飛べるカメラの操作(fly_camera)、物を追って周りを回る三人称のカメラ(third_person_camera)、地面の上の点を見下ろして動かすカメラ(strategy_camera)。
+
+- `screen_ray( lens, transform, point, viewport )`: 画面の点(物理ピクセル。左上が原点)を通る光線(`camera_ray`。始まりはカメラの位置、向きは長さ 1)。マウスで物や地面を指すのに使う
 
 カメラは transform(位置と向き。スケールは使わない)と camera(レンズ)を持つエンティティ。-Z 方向を向き、+Y が上。描画には、ゲームスレッドでビュー行列とレンズを取り出してフレームパケットで渡す(常駐描画シーンの差分には入らない)。
 
@@ -122,6 +124,50 @@ third_person_camera を動かす操作の量(1 フレーム分)
 - `glm::vec2 turn = glm::vec2( 0.0f )` — スティックで回す量(右・上が正。-1〜1。stick_speed × 秒を掛ける)
 - `float zoom = 0.0f` — ズームの段数(正で寄る。ホイールを奥へ回すと正)
 
+### `ne::scene::strategy_camera`(構造体)
+
+```cpp
+struct strategy_camera
+```
+
+地面の上の点(見る点)を斜め上から見下ろすカメラ。カメラのエンティティ(transform + camera)に付け、update_strategy_cameras() で動かす。見る点を水平に動かし(画面の向きで)、見る点の周りを回し、近づける・離す。見る点の高さは地面(strategy_camera_ground)に滑らかに合わせ、カメラは地面より clearance 以上高くする。向きは yaw(ワールドの Y 軸まわり)と pitch(負で見下ろす)で持ち、ロールは無い
+
+- `glm::vec3 focus = glm::vec3( 0.0f )` — 見る点(ワールド。y は地面に合わせる)
+- `float yaw = 0.0f` — ラジアン。0 で -Z を向く(カメラは見る点の +Z 側)
+- `float pitch = glm::radians( -50.0f )` — 上下の向き(ラジアン。負で見下ろす)
+- `float min_pitch = glm::radians( -88.0f )` — 見下ろす角度の下限(ラジアン)
+- `float max_pitch = glm::radians( -10.0f )` — 寝かせる角度の上限(ラジアン)
+- `float distance = 600.0f` — 見る点からカメラまでの距離(メートル。ズームで変わる)
+- `float min_distance = 30.0f` — 近づける距離の下限(m)
+- `float max_distance = 6000.0f` — 離れる距離の上限(m)
+- `float zoom_step = 1.2f` — ズーム 1 段で距離を割る(寄る)・掛ける(引く)倍率
+- `float pan_speed = 1.0f` — 見る点を動かす速さ(距離 × これ メートル / 秒。遠いほど速い)
+- `float drag_scale = 1.0f` — ドラッグで動かす量(画面の高さ分のドラッグで、見えている地面の高さ分 × これ)
+- `float rotate_speed = glm::radians( 90.0f )` — キーで回す速さ(ラジアン / 秒)
+- `float look_sensitivity = 0.004f` — マウスの移動量 1 あたりの回転(ラジアン)
+- `float sharpness = 12.0f` — 距離と見る点の高さが目標に追いつく速さ(1 / 秒。0 ならすぐ)
+- `float clearance = 5.0f` — カメラを地面からこれだけ上に保つ(メートル)
+- `glm::vec2 bounds_min = glm::vec2( -1.0e9f )` — 見る点を動かせる範囲(ワールドの x, z)
+- `glm::vec2 bounds_max = glm::vec2( 1.0e9f )`
+- `float current_distance = 0.0f` — 動かしている間の状態(保存しない) 滑らかに追いついている距離
+- `bool tracking = false` — current_distance と focus の高さが決まっている(置き直したら false にする)
+- `glm::quat rotation() const` — 今の向き(ヨーとピッチから)
+
+### `ne::scene::strategy_camera_input`(構造体)
+
+```cpp
+struct strategy_camera_input
+```
+
+strategy_camera を動かす操作の量(1 フレーム分)
+
+- `glm::vec2 pan = glm::vec2( 0.0f )` — 見る点を動かす向き(x: 右、y: 奥。-1〜1。pan_speed × 距離 × 秒を掛ける)
+- `glm::vec2 drag = glm::vec2( 0.0f )` — 地面をつかんで動かすマウスの移動量(物理ピクセル。右・下が正。地面がマウスについてくる向き)
+- `glm::vec2 look = glm::vec2( 0.0f )` — マウスで回す量(右・下が正。look_sensitivity を掛ける)
+- `float rotate = 0.0f` — キーで回す向き(正で右回り。rotate_speed × 秒を掛ける)
+- `float zoom = 0.0f` — ズームの段数(正で寄る)
+- `float viewport_height = 0.0f` — 画面の高さ(物理ピクセル。drag に使う。0 なら drag は効かない)
+
 ### 関数・定数・型の別名・マクロ
 
 - `glm::mat4 view_matrix( const transform& t )` — ワールド → ビュー(transform の位置と回転の逆。スケールは無視する)
@@ -131,6 +177,9 @@ third_person_camera を動かす操作の量(1 フレーム分)
 - `bool move_third_person_camera( third_person_camera& orbit, transform& t, const glm::vec3& target_position, const third_person_camera_input& input, float delta_time, const camera_obstruction& obstruction = {} )` — 1 つのカメラを動かす(target_position は見る点の元になるワールドの位置)。t はワールドの位置と向きを書く。変われば true
 - `void update_third_person_cameras( entt::registry& registry, const third_person_camera_input& input, float delta_time, const camera_obstruction& obstruction = {} )` — third_person_camera を持つカメラを動かし(move_third_person_camera())、変わったものだけ transform を patch する。追うものがいない・transform を持たないカメラは動かさない。カメラに親があれば、親から見た位置と向きにする
 - `glm::vec3 camera_relative_move( const third_person_camera& orbit, const glm::vec2& move )` — 移動の入力(x: 右、y: 前。-1〜1)を、カメラの水平の向きでのワールドの向きにする(長さは 1 まで)。キャラクターの速さを掛けて physics::character_input::move_velocity に使う
+- `using strategy_camera_ground = std::function<float( glm::vec2 world_xz )>` — ワールドの x, z の地面の高さ(見る点の高さとカメラが潜らないことに使う)。scene は地面の形を知らないので、ゲームが関数で渡す。空なら高さ 0 の平らな地面
+- `bool move_strategy_camera( strategy_camera& view, transform& t, const strategy_camera_input& input, float delta_time, float vertical_fov, const strategy_camera_ground& ground = {} )` — 1 つのカメラを動かす。t はワールドの位置と向きを書く。vertical_fov は drag の量を決めるカメラの縦の画角。変われば true
+- `void update_strategy_cameras( entt::registry& registry, const strategy_camera_input& input, float delta_time, const strategy_camera_ground& ground = {} )` — strategy_camera を持つカメラを動かし(move_strategy_camera())、変わったものだけ transform を patch する(親の無いカメラだけ)
 
 <a id="ne-scene-component_changes-h"></a>
 

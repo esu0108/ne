@@ -230,6 +230,7 @@ namespace ne::app
     void ui_screen::set_navigation( bool on, std::string_view first )
     {
         m_navigation = on;
+        m_navigation_focused = false;
         m_input.set_navigation( on, on );
         if( !on )
         {
@@ -258,6 +259,13 @@ namespace ne::app
             m_localizer->refresh();   // 言語・表が変わったら "@キー" を書き直す
         }
         m_input.process( frame.input, frame.gamepads, frame.delta_time );
+        // 選んでいる間にマウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(キーとゲームパッドをゲームへ返す)
+        const bool has_focus = m_input.focus().valid();
+        if( m_navigation && m_navigation_focused && !has_focus )
+        {
+            set_navigation( false );
+        }
+        m_navigation_focused = m_navigation && has_focus;
         frame.focus.add( m_layer );
     }
 

@@ -25,7 +25,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/application.h`](#ne-app-application-h) — アプリの 1 フレームの流れ(app::run())
 - [`ne/app/asset_reloader.h`](#ne-app-asset_reloader-h) — アセットのホットリロード(エディタからのプレイだけ)
 - [`ne/app/audio_module.h`](#ne-app-audio_module-h) — 音のモジュール
-- [`ne/app/camera_input.h`](#ne-app-camera_input-h) — キーとマウスで飛べるカメラを操作する
+- [`ne/app/camera_input.h`](#ne-app-camera_input-h) — 入力からカメラの操作の量を作る
 - [`ne/app/environment_module.h`](#ne-app-environment_module-h) — 環境光(IBL)と背景のモジュール
 - [`ne/app/frame_pipeline.h`](#ne-app-frame_pipeline-h) — 3 段のフレームパイプライン(ゲーム・描画・GPU)
 - [`ne/app/game_input.h`](#ne-app-game_input-h) — ゲームの入力の割り当て(.ninput)からアクションを作る
@@ -359,31 +359,31 @@ class audio_module final : public runtime_module
 
 ## `ne/app/camera_input.h`
 
-キーとマウスから、自由に飛べるカメラ(scene::fly_camera)の操作の量を作る。割り当てはここに1か所だけ書く(Unreal Engine のビューポートに近い操作):
+カメラの操作の量(scene の *_camera_input)を入力から作る。カメラの種類ごとに *_camera_input_from() が 1 つある。
 
 ```cpp
-右ドラッグ: 視点を回す / W A S D: 前後左右 / E Q: 上下(ワールドの上下) / Shift: 速く / ホイール: 移動の速さを変える
-
-scene::update_fly_cameras( registry, app::fly_camera_input_from( frame.input ), frame.delta_time );
-```
-
-UI がキーを使っている間は、キーを消した input_state を渡す(マウスとホイールは効く)。
-
-三人称のカメラ(scene::third_person_camera)は、ゲームの入力の割り当て(.ninput のアクション)から作る:
-
-```cpp
-camera_look  2 軸(マウスの移動量)   例: camera_look mouse.delta
-camera_turn  2 軸(スティック)       例: camera_turn pad.right_stick
-camera_zoom  1 軸(正で寄る)         例: camera_zoom mouse.wheel
-
 scene::update_third_person_cameras( registry, app::third_person_camera_input_from( input.actions() ), frame.delta_time,
                                     rt.module<app::physics_module>().camera_obstruction() );
 ```
 
+- 自由に飛べるカメラ(エディタとデバッグ用)は、キーとマウスの状態から作る(割り当ては fly_camera_input_from() に固定)
+- ゲームのカメラは、ゲームの入力の割り当て(.ninput のアクション)から作る。アクションの名前はどのカメラでも同じで、カメラは使うものだけを読む(どれを読むかは、それぞれの *_camera_input_from() に書く):
+
+| アクション | 種類 | 意味 | 例 |
+| --- | --- | --- | --- |
+| camera_look | 2 軸 | マウスの移動量で回す | `camera_look mouse.delta` |
+| camera_turn | 2 軸 | スティックで回す | `camera_turn pad.right_stick` |
+| camera_zoom | 1 軸 | 寄る・引く(正で寄る) | `camera_zoom mouse.wheel` |
+| camera_pan | 2 軸 | 見る点を動かす(右・奥が正) | `camera_pan pad.left_stick` |
+| camera_rotate | 1 軸 | キーで回す(正で右回り) | `camera_rotate key.e` / `camera_rotate key.q -` |
+| camera_orbit | ボタン | 押している間だけ camera_look で回す | `camera_orbit mouse.right` |
+| camera_drag | ボタン | 押している間、camera_look で地面をつかんで動かす | `camera_drag mouse.middle` |
+
 ### 関数・定数・型の別名・マクロ
 
-- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — キーとマウスから自由に飛べるカメラの操作の量を作る
-- `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — アクションから三人称のカメラの操作の量を作る
+- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — 自由に飛べるカメラ(scene::fly_camera)。割り当てはここに固定する(Unreal Engine のビューポートに近い): 右ドラッグで回す、W A S D で前後左右、E Q で上下(ワールドの上下)、Shift で速く、ホイールで移動の速さを変える。UI がキーを使っている間は、キーを消した input_state を渡す(マウスとホイールは効く)
+- `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — 三人称のカメラ(scene::third_person_camera)。読むアクション: camera_look・camera_turn・camera_zoom
+- `scene::strategy_camera_input strategy_camera_input_from( const platform::input_actions& actions, float viewport_height ) noexcept` — 地面を見下ろすカメラ(scene::strategy_camera)。読むアクション: camera_pan・camera_rotate・camera_turn(x で回す)・camera_zoom と、camera_orbit・camera_drag を押している間の camera_look。viewport_height は画面の高さ(物理ピクセル。地面をつかんで動かす量に使う)
 
 <a id="ne-app-environment_module-h"></a>
 
@@ -500,7 +500,7 @@ class game_input final : non_copyable
 - `static result<std::unique_ptr<game_input>> create( runtime& rt, std::string_view source )` — 元のファイルの名前で割り当てを読んで作る
 - `static result<std::unique_ptr<game_input>> create( runtime& rt )` — ランタイム設定の input で。設定・割り当てが無ければエラー
 - `void update( frame_context& frame )` — 読み直し(変わっていれば)→ UI が取った分を除いた入力からアクションを作る
-- `platform::input_actions& actions() noexcept` — アクション
+- `platform::input_actions& actions() noexcept` — アクション(const の版もある)
 - `bool down( std::string_view action ) const noexcept` — アクションの入力を押している
 - `bool pressed( std::string_view action ) const noexcept` — このフレームにアクションの入力を押した
 - `bool released( std::string_view action ) const noexcept` — このフレームにアクションの入力を離した
@@ -1267,7 +1267,7 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. 並べて描く(frame.pa
 ```
 
 - 入力: ui::interaction を持つ。乗っている・押している要素に :hover・:pressed が付き(.nss で見た目を変える)、clicked() で押されたかを聞く。id で聞けば、読み直して要素を作り直しても引き直さなくてよい。UI の上のポインタと、入力フィールドに打っている間のキーはゲームに渡らない(input_focus。ゲームの操作は frame.focus.game_input() で読む)。何も無い所(ルート)はゲームに渡る
-- キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)
+- キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる
 - ほかの UI を同じ画面に重ねるなら、draw() の extra で同じ描く物に描き足す(ui::ui_overlay はパケットに 1 つ)
 - <stylesheet src> は .nui の元のファイルの名前からの相対で、アセットの一覧から引く(変換しても名前で見つかる)
 - <image src> は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)

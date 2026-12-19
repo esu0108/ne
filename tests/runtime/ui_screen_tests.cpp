@@ -264,6 +264,21 @@ TEST_CASE( "ui_screen: set_navigation() でキー・ゲームパッドで選ぶ�
     frame( test::at( glm::vec2( 700.0f ) ) );
     CHECK_FALSE( s.focus().valid() );
     CHECK( focus.keyboard_free() );
+
+    // 選んでいる間にマウスで何も無い所を押すと、フォーカスが外れて選ぶのをやめる(キーはゲームへ)
+    s.set_navigation( true, "left" );
+    frame( test::at( glm::vec2( 700.0f ) ) );
+    CHECK_FALSE( focus.keyboard_free() );
+    frame( test::click_at( glm::vec2( 700.0f, 500.0f ) ) );
+    CHECK_FALSE( s.navigation() );
+    CHECK_FALSE( s.focus().valid() );
+    CHECK( focus.keyboard_free() );
+    CHECK( focus.gamepad_free() );
+    // 何も選んでいない所から始めた(first が無い)ときは、まだフォーカスが無くても続ける
+    s.set_navigation( true );
+    frame( test::at( glm::vec2( 700.0f ) ) );
+    CHECK( s.navigation() );
+    s.set_navigation( false );
 }
 
 TEST_CASE( "ui_screen: <image src> はアセットのテクスチャを読み、読み終わった process() で絵が付く(大きさはテクスチャ)。アセットに無い src は場所だけ" )
