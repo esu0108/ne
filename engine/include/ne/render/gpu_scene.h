@@ -43,9 +43,9 @@ namespace ne::render
     //   instance_deforms  : shader::instance_deform × インスタンス数(変形済みの頂点の場所。スキンが無ければ base が無効)
     //   instance_lightmaps: shader::instance_lightmap × インスタンス数(ライトマップの割り当てと、メッシュのライトマップの UV)
     //   mesh_draws      : shader::mesh_draws × メッシュ数
-    //   groups          : shader::draw_group × 描画グループ数((メッシュ, LOD の段, サブメッシュ) ごと。[0, normal_group_count())
+    //   groups          : shader::draw_group × 描画グループ数((メッシュ, LOD, サブメッシュ) ごと。[0, normal_group_count())
     //                     が普通の組、その後ろに同じ並びの LOD の切り替え中の組(fade_group)。group_count() は両方の合計)
-    //   lod_states      : u32 × インスタンス数 × 2 組 × LOD の状態の枠(前のフレームの LOD の段。カリングが読み、メインのパスが
+    //   lod_states      : u32 × インスタンス数 × 2 組 × LOD の状態の枠(前のフレームの LOD。カリングが読み、メインのパスが
     //                     次の組に書く。apply() ごとに組を入れ替える)。枠はビューごと(lod_slot_for( ビューの番号 ) が返す番号を
     //                     scene_source::lod_slot に入れる。カメラの違うビューが同じ状態を取り合わない)。しばらく使わない枠は捨てる
     //                     (0 番はビューの番号 0 のもので残す)
@@ -87,7 +87,7 @@ namespace ne::render
             std::vector<material_asset> defaults;    // 空のフィールドのメッシュの既定のマテリアル(gpu_mesh::default_materials。読めたメッシュの分)
             std::optional<u64> defaults_for;         // defaults を求めたメッシュの content_hash(求めていなければ無し)
             u32 instance_count = 0;
-            u32 first_group = 0;      // 描画グループの番号(LOD の段ごとに、サブメッシュの順に並ぶ。1 段目が先頭)。ready のときだけ有効
+            u32 first_group = 0;      // 描画グループの番号(LOD ごとに、サブメッシュの順に並ぶ。LOD 0 が先頭)。ready のときだけ有効
             bool ready = false;       // 描画グループの表に入っている(読み終わり、描ける)
             u64 material_hash = 0;    // 表を作ったときのマテリアルの中身(変われば作り直す。静的な物の変化にも使う)
         };
@@ -113,8 +113,8 @@ namespace ne::render
             rhi::buffer_handle groups;
             rhi::buffer_handle instance_deforms;
             rhi::buffer_handle instance_lightmaps;
-            rhi::buffer_handle lod_states;                // 前のフレームに選んだ LOD の段のバッファ(読む)
-            rhi::buffer_handle next_lod_states;           // このフレームに選ぶ LOD の段のバッファ(メインのパスが書く)
+            rhi::buffer_handle lod_states;                // 前のフレームに選んだ LOD のバッファ(読む)
+            rhi::buffer_handle next_lod_states;           // このフレームに選ぶ LOD のバッファ(メインのパスが書く)
             rhi::buffer_handle deformed_positions;            // 変形済みの頂点の位置のバッファ(変形するものが無ければ無効)
             rhi::buffer_handle deformed_previous_positions;
             rhi::buffer_handle deformed_attributes;

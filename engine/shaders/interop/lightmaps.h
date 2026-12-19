@@ -37,7 +37,7 @@ namespace ne
             uint attributes;              // vertex_attributes × 頂点
             uint lightmap_uvs;            // float2 × 頂点
             uint indices;                 // u32
-            uint triangle_count;          // 1 段目(LOD 0)の三角形
+            uint triangle_count;          // LOD 0 の三角形
             uint padding0;
             uint padding1;
             uint padding2;

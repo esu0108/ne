@@ -520,7 +520,7 @@ namespace ne::app
             }
 
             // ビューが描くシーン: ビュー(view_key。スワップチェーンは 0)ごとの LOD の状態の枠を用意する(カメラの違うビューが
-            // LOD の段とフェードを取り合わない)。deform はこのビューで変形を計算するか
+            // LOD とフェードを取り合わない)。deform はこのビューで変形を計算するか
             render::scene_source view_scene( u64 view_key, bool deform )
             {
                 return { .scene = &m_runtime.gpu_scene(),

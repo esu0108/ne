@@ -14,7 +14,7 @@ struct depth_output
 {
     float4 position : SV_Position;
     float2 uv       : TEXCOORD0;
-    nointerpolation float fade : FADE0;   // LOD の切り替え中: 0〜1 なら入ってくる段の割合、-2〜-1 なら出ていく段(-1 - 割合)。普通は 1
+    nointerpolation float fade : FADE0;   // LOD の切り替え中: 0〜1 なら入ってくる LOD の割合、-2〜-1 なら出ていく LOD(-1 - 割合)。普通は 1
 };
 
 depth_output gbuffer_depth_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID )
@@ -29,7 +29,7 @@ depth_output gbuffer_depth_vs( uint vertex_id : SV_VertexID, uint instance_id : 
     output.uv = vertex.attributes.uv;
     bool fade_in;
     const float fade = ne_resolve_fade( g_draw, group, instance_id, fade_in );
-    output.fade = fade_in ? fade : -1.0f - fade;   // -fade だと割合 0 のとき -0 になり、入ってくる段と見分けられない
+    output.fade = fade_in ? fade : -1.0f - fade;   // -fade だと割合 0 のとき -0 になり、入ってくる LOD と見分けられない
     return output;
 }
 
@@ -40,8 +40,8 @@ void gbuffer_depth_mask_ps( depth_output input )
     ne_material_alpha_test( group, input.uv );
 }
 
-// LOD の切り替え中の組(ne.gbuffer_depth_fade.ps): 入ってくる段は「ノイズ < 割合」、出ていく段は残りのピクセルだけを描く
-// (2 つの段で互いに補い、隙間も重なりもない)。ノイズはフレームごとにずらすので、TAA が混ぜて滑らかに切り替わる。
+// LOD の切り替え中の組(ne.gbuffer_depth_fade.ps): 入ってくる LOD は「ノイズ < 割合」、出ていく LOD は残りのピクセルだけを描く
+// (2 つの LOD で互いに補い、隙間も重なりもない)。ノイズはフレームごとにずらすので、TAA が混ぜて滑らかに切り替わる。
 // アルファで抜く組もここで抜く
 void gbuffer_depth_fade_ps( depth_output input )
 {

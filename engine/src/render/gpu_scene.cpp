@@ -475,7 +475,7 @@ namespace ne::render
     {
         m_meshes->upload( context );   // 描画グループの表
         m_deformer->upload( context );
-        m_lod->upload( context );      // 作ったばかりの LOD の段は 0(1 段目)
+        m_lod->upload( context );      // 作ったばかりの LOD は 0(LOD 0)
 
         const auto clear_dirty = [ & ] {
             for( u32 slot : m_dirty_slots )

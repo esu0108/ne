@@ -87,7 +87,7 @@ namespace ne::render
             return upload.chunk( mf::chunk_morph_deltas, rhi::buffer_usage::shader_resource, "morph_deltas", mesh.morph_deltas );
         }
 
-        // サブメッシュ・マテリアルのスロット・LOD の段(1 段目は元のメッシュ)
+        // サブメッシュ・マテリアルのスロット・LOD(LOD 0 は元のメッシュ)
         void read_submeshes( const asset::mesh_file_view& file, gpu_mesh& mesh )
         {
             u32 base_index_count = 0;

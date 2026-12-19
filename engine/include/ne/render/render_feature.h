@@ -139,15 +139,15 @@ namespace ne::render
         output_mode mode = output_mode::sdr;
     };
 
-    // LOD の選び方(GPU のカリングがインスタンスごとに段を選ぶ。ne/render/indirect_renderer.h の lod_selection)
+    // LOD の選び方(GPU のカリングがインスタンスごとに LOD を選ぶ。ne/render/indirect_renderer.h の lod_selection)
     struct lod_settings
     {
-        float pixel_error = 1.0f;   // 画面上で許す形の差(物理ピクセル)。大きいほど粗い段を使う
-        i32 forced = -1;            // 0 以上ならすべてこの段に固定する(デバッグ。段の数 - 1 で抑える)
-        u32 shadow_offset = 1;      // 影のパスは、メインのカメラで選んだ段にこれを足す(影は粗くてよい)
-        float fade_time = 0.25f;    // 段を切り替えるとき、この秒数だけ前の段とディザで混ぜる(0 ならすぐ切り替える。影は混ぜない)
-        // 選んだ段とフェードの進み具合を常駐描画シーンに残す。同じシーンを複数のビューで描くときは、1 つのビュー以外を false にする
-        // (残すのは 1 組だけなので。false のビューは自分のカメラで段を選び、フェードしない)
+        float pixel_error = 1.0f;   // 画面上で許す形の差(物理ピクセル)。大きいほど粗い LOD を使う
+        i32 forced = -1;            // 0 以上ならすべてこの LOD に固定する(デバッグ。LOD の数 - 1 で抑える)
+        u32 shadow_offset = 1;      // 影のパスは、メインのカメラで選んだ LOD にこれを足す(影は粗くてよい)
+        float fade_time = 0.25f;    // LOD を切り替えるとき、この秒数だけ前の LOD とディザで混ぜる(0 ならすぐ切り替える。影は混ぜない)
+        // 選んだ LOD とフェードの進み具合を常駐描画シーンに残す。同じシーンを複数のビューで描くときは、1 つのビュー以外を false にする
+        // (残すのは 1 組だけなので。false のビューは自分のカメラで LOD を選び、フェードしない)
         bool keep_state = true;
     };
 

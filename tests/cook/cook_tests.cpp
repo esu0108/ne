@@ -108,7 +108,7 @@ TEST_CASE( "サンプルの glTF を変換し、マニフェストから読め�
         check_mesh( *mesh, true );
     }
 
-    SUBCASE( "LOD の段を作る(既定は 4 段まで)。段ごとに三角形が減り、誤差が増える" )
+    SUBCASE( "LOD を作る(既定は 4 つまで)。LOD ごとに三角形が減り、誤差が増える" )
     {
         for( const std::string source : { "models/torus.gltf", "models/water_bottle/WaterBottle.gltf" } )
         {
@@ -125,7 +125,7 @@ TEST_CASE( "サンプルの glTF を変換し、マニフェストから読め�
                 CHECK( lods[ l ].error >= lods[ l - 1 ].error );
             }
             CHECK( lods.back().error < mesh->info().mesh_bounds.radius * 0.5f );
-            MESSAGE( source, ": ", lods.size(), " 段、三角形 ", lods[ 0 ].index_count / 3, " → ", lods.back().index_count / 3, "、誤差 ",
+            MESSAGE( source, ": ", lods.size(), " 個の LOD、三角形 ", lods[ 0 ].index_count / 3, " → ", lods.back().index_count / 3, "、誤差 ",
                      lods.back().error, " m" );
         }
     }

@@ -73,7 +73,7 @@ namespace ne::asset
             return std::string_view( m_file.chunk<char>( mesh_format::chunk_material_names ).data() + s.name_offset, s.name_length );
         }
 
-        // LOD(無ければ lods は空。そのときは 1 段だけ)。lod_ranges は 2 段目から、段ごとにサブメッシュの順
+        // LOD(無ければ lods は空。そのときは LOD 0 だけ)。lod_ranges は LOD 1 から、LOD ごとにサブメッシュの順
         std::span<const mesh_format::lod> lods() const noexcept { return m_file.chunk<mesh_format::lod>( mesh_format::chunk_lods ); }
         std::span<const mesh_format::lod_range> lod_ranges() const noexcept { return m_file.chunk<mesh_format::lod_range>( mesh_format::chunk_lod_ranges ); }
 

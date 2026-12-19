@@ -106,7 +106,7 @@ namespace ne::editor
 
         const asset::mesh_file_view& file() const noexcept { return m_view; }
         u32 vertex_count() const noexcept { return m_view.info().vertex_count; }
-        u32 triangle_count() const noexcept;   // 1 段目
+        u32 triangle_count() const noexcept;   // LOD 0
         const asset::mesh_format::bounds& bounds() const noexcept { return m_view.info().mesh_bounds; }
         std::span<const mesh_buffer_size> buffers() const noexcept { return m_buffers; }
         u64 gpu_bytes() const noexcept;
@@ -124,7 +124,7 @@ namespace ne::editor
         const std::string& skeleton_problem() const noexcept { return m_skeleton_problem; }   // unreadable の理由
         i32 bone_of_skin( i32 skin_index ) const noexcept;   // スキンのジョイントの番号 → ジョイントの番号(無ければ -1)
 
-        // LOD の段のサブメッシュ submesh のインデックス(段の数・サブメッシュの数を超えれば空)
+        // LOD のサブメッシュ submesh のインデックス(LOD の数・サブメッシュの数を超えれば空)
         std::span<const u32> lod_indices( u32 lod, u32 submesh ) const noexcept;
         // マテリアルのスロットの名前(サブメッシュの material_index の番号。名前の無いスロットは空)
         std::span<const std::string> material_slots() const noexcept { return m_slots; }

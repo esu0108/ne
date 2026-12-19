@@ -120,14 +120,14 @@ namespace ne::cook
 
         struct lod_result
         {
-            std::vector<mf::lod> levels;          // 1 段目(元のメッシュ)を含む
-            std::vector<mf::lod_range> ranges;    // 2 段目から、段ごとにサブメッシュの順
+            std::vector<mf::lod> levels;          // LOD 0(元のメッシュ)を含む
+            std::vector<mf::lod_range> ranges;    // LOD 1 から、LOD ごとにサブメッシュの順
         };
 
-        // LOD の段を作る: 元のサブメッシュのインデックスから、三角形を reduction^段 の数まで減らす(段ごとに元から減らすので、
+        // LOD を作る: 元のサブメッシュのインデックスから、三角形を reduction^( LOD の番号 ) の数まで減らす(LOD ごとに元から減らすので、
         // 誤差は元のメッシュとの差)。法線と UV の変化も見る(meshopt_simplifyWithAttributes)。サブメッシュの境目の頂点は
-        // 動かさない(つなぎ目に隙間ができないように)。前の段より 15% 以上減らせなくなったら止める。
-        // 減らしたインデックスは mesh.indices の続きに足す(頂点は全段で共有する)
+        // 動かさない(つなぎ目に隙間ができないように)。前の LOD より 15% 以上減らせなくなったら止める。
+        // 減らしたインデックスは mesh.indices の続きに足す(頂点はすべての LOD で共有する)
         // 形を減らすときに守る頂点の値: 法線と UV、ライトマップの UV(形が同じでも、光り方や模様が崩れないように)。
         // ライトマップの UV が無ければ 0 にしておく(どの頂点も同じなので効かない)
         constexpr std::size_t simplify_attribute_count = 7;
@@ -178,7 +178,7 @@ namespace ne::cook
             return locked;
         }
 
-        // LOD の1段: サブメッシュごとに三角形を ratio まで減らす
+        // LOD の 1 つ: サブメッシュごとに三角形を ratio まで減らす
         struct lod_level
         {
             std::vector<mf::lod_range> ranges;
@@ -217,7 +217,7 @@ namespace ne::cook
             }
         };
 
-        // 段ごとに三角形の数を reduction 倍にした LOD を作り、インデックスの後ろに足す。もう減らせなければそこで止める
+        // LOD ごとに三角形の数を reduction 倍にした LOD を作り、インデックスの後ろに足す。もう減らせなければそこで止める
         lod_result build_lods( mesh_data& mesh, u32 lod_count, float reduction )
         {
             lod_result out;
@@ -238,7 +238,7 @@ namespace ne::cook
                 {
                     break;   // もう減らせない
                 }
-                const float error = std::max( made.error, out.levels.back().error );   // 段が進むほど粗い(選ぶときに前提にする)
+                const float error = std::max( made.error, out.levels.back().error );   // LOD が進むほど粗い(選ぶときに前提にする)
                 mesh.indices.insert( mesh.indices.end(), made.indices.begin(), made.indices.end() );
                 out.levels.push_back( { .error = error, .index_count = level_count, .padding = {} } );
                 out.ranges.insert( out.ranges.end(), made.ranges.begin(), made.ranges.end() );

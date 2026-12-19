@@ -43,8 +43,8 @@ namespace ne::cook::detail
         constexpr std::pair<std::string_view, std::string_view> mesh_defaults[] = {
             { "scale", "1" },
             { "optimize", "true" },
-            { "lod_count", "4" },        // LOD の段の数(1 なら作らない)
-            { "lod_reduction", "0.5" },  // 段ごとに三角形の数をこの割合にする
+            { "lod_count", "4" },        // LOD の数(1 なら作らない)
+            { "lod_reduction", "0.5" },  // LOD ごとに三角形の数をこの割合にする
         };
 
         // 変更検出のキー: 変換処理・形式のバージョン、メタファイル、元ファイルと参照先

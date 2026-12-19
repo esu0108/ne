@@ -91,7 +91,7 @@ namespace ne::test
         struct mesh_extras
         {
             const skin_data* skin = nullptr;
-            u32 lod_count = 1;                             // 2 以上なら、段ごとに元のインデックスをコピーする(誤差は 0.1 × 段)
+            u32 lod_count = 1;                             // 2 以上なら、LOD ごとに元のインデックスをコピーする(誤差は 0.1 × LOD の番号)
             const morph_data* morph = nullptr;
             std::span<const std::string_view> slots;        // マテリアルのスロットの名前(空なら名前の無いスロット 1 つ)
             std::span<const guid> slot_materials;           // スロットの既定のマテリアル(足りない分は無し)
@@ -103,7 +103,7 @@ namespace ne::test
                                                 const std::vector<mf::submesh>& submeshes, const mesh_extras& extras = {} )
         {
             const u32 vertex_count = static_cast<u32>( positions.size() / 3 );
-            // LOD: 段ごとに元のインデックスをコピーして続きに置く
+            // LOD ごとに元のインデックスをコピーして続きに置く
             std::vector<u32> all_indices = indices;
             std::vector<mf::lod> lods;
             std::vector<mf::lod_range> ranges;

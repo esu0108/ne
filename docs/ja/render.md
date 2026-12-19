@@ -135,6 +135,8 @@ CPU の透過率・多重散乱の表(GPU の表と同じ大きさ・割り付�
 
 ブラックボード: render_feature どうしがリソースを受け渡すための、名前付きの型付きスロット。
 
+- CPU の値のスロット(`rg_value_slot<T>`): GPU のリソースではなく、後の機能が CPU で使う値(影のカスケードの行列など)を渡す。`set( slot, value )` で書き、`find( slot )` で読む(無いか型が違えば nullptr)。フレームの終わりまで有効
+
 スロットの「名前・形式・意味」は公開の仕様(ne/render/slots.h)。組み込みの機能を置き換えるときは、元と同じスロットに同じ仕様のリソースを書けば、前後の機能はそのまま動く。
 
 - set():  書く。形式が仕様と違えばエラー(どの機能かはグラフのスコープで分かる)
@@ -289,6 +291,10 @@ struct circle_of_confusion
 - `float largest_radius() const noexcept` — 近い面から無限遠までで一番大きい |半径|
 
 <a id="ne-render-environment-h"></a>
+
+## `ne/render/environment_light.h`
+
+- `ne/render/environment_light.h`: `environment_light_of( view, brdf_lut )` はビューの環境光の定数(`shader::environment_light`。シェーダーは `ne/environment.hlsli`)。自分で光を求める機能(水面のように、独自のシェーディングをするもの)が使う
 
 ## `ne/render/environment.h`
 
@@ -511,11 +517,11 @@ GPU のサブメッシュ
 struct gpu_lod
 ```
 
-LOD の1段(サブメッシュの順に、その段のインデックスの範囲。マテリアルと境界は 1 段目と同じ)
+LOD の 1 つ(サブメッシュの順に、その LOD のインデックスの範囲。マテリアルと境界は LOD 0 と同じ)
 
-- `float error = 0.0f` — 元のメッシュとの形の差(メッシュ空間の距離)。画面でこれが小さければ、この段を使える
-- `u32 index_count = 0` — この段のインデックスの数(三角形の数 × 3)
-- `std::vector<gpu_submesh> submeshes` — この段のサブメッシュごとのインデックスの範囲
+- `float error = 0.0f` — 元のメッシュとの形の差(メッシュ空間の距離)。画面でこれが小さければ、この LOD を使える
+- `u32 index_count = 0` — この LOD のインデックスの数(三角形の数 × 3)
+- `std::vector<gpu_submesh> submeshes` — この LOD のサブメッシュごとのインデックスの範囲
 
 ### `ne::render::gpu_mesh`(構造体)
 
@@ -543,9 +549,9 @@ lightmap_uvs : float2 × vertex_count(ライトマップの UV のあるメッ�
 - `rhi::buffer_handle attributes` — 位置以外の頂点属性のバッファ
 - `rhi::buffer_handle indices` — インデックスのバッファ
 - `u32 vertex_count = 0` — 頂点の数
-- `u32 index_count = 0` — インデックスの数(1 段目=元のメッシュ)
-- `std::vector<gpu_submesh> submeshes` — サブメッシュ(1 段目=元のメッシュ)
-- `std::vector<gpu_lod> lods` — LOD の段(1 段目を含む。少なくとも 1 段。頂点とインデックスのバッファは共有する)
+- `u32 index_count = 0` — インデックスの数(LOD 0 = 元のメッシュ)
+- `std::vector<gpu_submesh> submeshes` — サブメッシュ(LOD 0 = 元のメッシュ)
+- `std::vector<gpu_lod> lods` — LOD(LOD 0 を含む。少なくとも 1 つ。頂点とインデックスのバッファは共有する)
 - `asset::mesh_format::bounds bounds = {}` — メッシュ全体の境界(球と AABB)
 - `std::vector<std::string> material_slots` — マテリアルのスロットの名前(サブメッシュの material_index の番号)
 - `std::vector<guid> default_materials` — スロットの既定のマテリアル(.nmat の GUID。無効なら既定のマテリアル)
@@ -602,9 +608,9 @@ instance_meshes : u32 × インスタンス数(下位 24bit がメッシュ番�
 instance_deforms  : shader::instance_deform × インスタンス数(変形済みの頂点の場所。スキンが無ければ base が無効)
 instance_lightmaps: shader::instance_lightmap × インスタンス数(ライトマップの割り当てと、メッシュのライトマップの UV)
 mesh_draws      : shader::mesh_draws × メッシュ数
-groups          : shader::draw_group × 描画グループ数((メッシュ, LOD の段, サブメッシュ) ごと。[0, normal_group_count())
+groups          : shader::draw_group × 描画グループ数((メッシュ, LOD, サブメッシュ) ごと。[0, normal_group_count())
                   が普通の組、その後ろに同じ並びの LOD の切り替え中の組(fade_group)。group_count() は両方の合計)
-lod_states      : u32 × インスタンス数 × 2 組 × LOD の状態の枠(前のフレームの LOD の段。カリングが読み、メインのパスが
+lod_states      : u32 × インスタンス数 × 2 組 × LOD の状態の枠(前のフレームの LOD。カリングが読み、メインのパスが
                   次の組に書く。apply() ごとに組を入れ替える)。枠はビューごと(lod_slot_for( ビューの番号 ) が返す番号を
                   scene_source::lod_slot に入れる。カメラの違うビューが同じ状態を取り合わない)。しばらく使わない枠は捨てる
                   (0 番はビューの番号 0 のもので残す)
@@ -643,7 +649,7 @@ struct mesh_record
 - `std::vector<material_asset> defaults` — 空のフィールドのメッシュの既定のマテリアル(gpu_mesh::default_materials。読めたメッシュの分)
 - `std::optional<u64> defaults_for` — defaults を求めたメッシュの content_hash(求めていなければ無し)
 - `u32 instance_count = 0` — このメッシュのインスタンスの数
-- `u32 first_group = 0` — 描画グループの番号(LOD の段ごとに、サブメッシュの順に並ぶ。1 段目が先頭)。ready のときだけ有効
+- `u32 first_group = 0` — 描画グループの番号(LOD ごとに、サブメッシュの順に並ぶ。LOD 0 が先頭)。ready のときだけ有効
 - `bool ready = false` — 描画グループの表に入っている(読み終わり、描ける)
 - `u64 material_hash = 0` — 表を作ったときのマテリアルの中身(変われば作り直す。静的な物の変化にも使う)
 
@@ -675,8 +681,8 @@ GPU 駆動描画に渡すもの
 - `rhi::buffer_handle groups` — 描画グループのバッファ
 - `rhi::buffer_handle instance_deforms` — インスタンスの変形のバッファ
 - `rhi::buffer_handle instance_lightmaps` — インスタンスのライトマップのバッファ
-- `rhi::buffer_handle lod_states` — 前のフレームに選んだ LOD の段のバッファ(読む)
-- `rhi::buffer_handle next_lod_states` — このフレームに選ぶ LOD の段のバッファ(メインのパスが書く)
+- `rhi::buffer_handle lod_states` — 前のフレームに選んだ LOD のバッファ(読む)
+- `rhi::buffer_handle next_lod_states` — このフレームに選ぶ LOD のバッファ(メインのパスが書く)
 - `rhi::buffer_handle deformed_positions` — 変形済みの頂点の位置のバッファ(変形するものが無ければ無効)
 - `rhi::buffer_handle deformed_previous_positions` — 変形した前のフレームの位置のバッファ
 - `rhi::buffer_handle deformed_attributes` — 変形した頂点属性のバッファ
@@ -839,13 +845,13 @@ struct indirect_draw_list
 struct lod_selection
 ```
 
-LOD の段の選び方(カリングの compute shader がインスタンスごとに選ぶ)。段 l は「誤差(メッシュ空間)× インスタンスの倍率 × factor ≤ カメラから境界球までの距離」なら使え、使える中で一番粗い段を描く。前のフレームの段より粗くするときは距離に 0.8 を掛ける(境目で行き来しない)。前のフレームの段は gpu_scene が2組持ち、write のパス(メインのカメラ)が次の組に書く。どのパスも前のフレームの段を読むので、同じフレームのパスは同じ段を選ぶ
+LOD の選び方(カリングの compute shader がインスタンスごとに選ぶ)。LOD l は「誤差(メッシュ空間)× インスタンスの倍率 × factor ≤ カメラから境界球までの距離」なら使え、使える中で一番粗い LOD を描く。前のフレームの LOD より粗くするときは距離に 0.8 を掛ける(境目で行き来しない)。前のフレームの LOD は gpu_scene が2組持ち、write のパス(メインのカメラ)が次の組に書く。どのパスも前のフレームの LOD を読むので、同じフレームのパスは同じ LOD を選ぶ
 
 - `glm::vec3 camera = glm::vec3( 0.0f )` — LOD を選ぶ基準の位置(影のパスでもメインのカメラの位置)
-- `float factor = 0.0f` — 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。0 なら 1 段目だけ
-- `u32 forced = ~0u` — ~0u でなければ、この段に固定する
-- `u32 offset = 0` — 選んだ段に足す数(粗くする)
-- `bool write = false` — 選んだ段を GPU に残す(メインのパスだけ true にする)
+- `float factor = 0.0f` — 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。0 なら LOD 0 だけ
+- `u32 forced = ~0u` — ~0u でなければ、この LOD に固定する
+- `u32 offset = 0` — 選んだ LOD に足す数(粗くする)
+- `bool write = false` — 選んだ LOD を GPU に残す(メインのパスだけ true にする)
 - `float fade_step = 0.0f` — write のとき、切り替えのフェードを 1 フレームに進める割合(0 ならすぐ切り替える)
 - `u32 slot = 0` — LOD の状態の枠(scene_source::lod_slot。ビューごと)
 - `static lod_selection from( const render_view& view, u32 byte_offset = 0, bool writable = false ) noexcept` — ビューのメインのカメラ(ジッターなし)と lod_settings(render_view::parameters)から作る(write なら fade_time と delta_time から fade_step も)
@@ -861,7 +867,7 @@ struct cull_options
 - `u32 required_flags = 0` — このフラグ(shader::instance_flag_*)をすべて持つインスタンスだけを描く
 - `u32 excluded_flags = 0` — このフラグをどれか持つインスタンスは描かない(shader::instance_flag_*)
 - `bool ignore_near_plane = false` — 近平面で切らない(シャドウマップ: 光源の手前にある遮蔽物も描く)
-- `lod_selection lod` — LOD の選び方(既定は 1 段目だけ)
+- `lod_selection lod` — LOD の選び方(既定は LOD 0 だけ)
 
 ### `ne::render::cull_view_desc`(構造体)
 
@@ -901,8 +907,8 @@ graph.add_pass<...>( "opaque", ..., [ & ]( rg_builder& builder, ... ) {
 - `static constexpr u32 command_stride = 40` — 間接描画のコマンドの大きさ(バイト)
 - `static constexpr u32 max_views = 256` — 1 回のカリングで扱える視点の数の上限
 - `static result<std::unique_ptr<indirect_renderer>> create( rhi::device& device, const std::filesystem::path& shader_directory )` — shader_directory: ne.instance_cull.*.cso のあるフォルダ(通常は <実行ファイルのフォルダ>/shaders)
-- `indirect_draw_list add_cull_passes( render_graph& graph, const gpu_scene& gpu, const math::frustum& frustum, std::string_view name, const cull_options& options = {}, std::optional<std::span<const u32>> instances = std::nullopt )` — コマンドの作成(reset)とカリング(cull)のパスを追加する。描くものが無ければ空の一覧を返す。instances を渡すと、そのインスタンス(gpu_scene::instances() の番号)だけをカリングする(選んだ物の輪郭線など。範囲の外の番号は捨てる。空なら描くものは無い)。絞ったカリングは LOD の段を書かない(lod.write はアサート)
-- `std::vector<indirect_draw_list> add_cull_passes( render_graph& graph, const gpu_scene& gpu, std::span<const cull_view_desc> views, std::string_view name, std::optional<std::span<const u32>> instances = std::nullopt )` — 複数の視点(点光源の 6 面、カスケードなど)を、まとめて同じ 3 パスでカリングする(dispatch の y が視点)。返す一覧は views と同じ順で、バッファを共有し先頭(command_offset など)だけが違う。視点ごとに条件(フラグ・LOD)を変えられる。LOD の段を書く(lod.write)のは視点が1つのときだけ。視点は max_views まで
+- `indirect_draw_list add_cull_passes( render_graph& graph, const gpu_scene& gpu, const math::frustum& frustum, std::string_view name, const cull_options& options = {}, std::optional<std::span<const u32>> instances = std::nullopt )` — コマンドの作成(reset)とカリング(cull)のパスを追加する。描くものが無ければ空の一覧を返す。instances を渡すと、そのインスタンス(gpu_scene::instances() の番号)だけをカリングする(選んだ物の輪郭線など。範囲の外の番号は捨てる。空なら描くものは無い)。絞ったカリングは LOD を書かない(lod.write はアサート)
+- `std::vector<indirect_draw_list> add_cull_passes( render_graph& graph, const gpu_scene& gpu, std::span<const cull_view_desc> views, std::string_view name, std::optional<std::span<const u32>> instances = std::nullopt )` — 複数の視点(点光源の 6 面、カスケードなど)を、まとめて同じ 3 パスでカリングする(dispatch の y が視点)。返す一覧は views と同じ順で、バッファを共有し先頭(command_offset など)だけが違う。視点ごとに条件(フラグ・LOD)を変えられる。LOD を書く(lod.write)のは視点が1つのときだけ。視点は max_views まで
 - `void read( rg_builder& builder, const indirect_draw_list& list ) const` — 描くパスの setup で呼ぶ(コマンド・可視リスト・シーンのバッファの読み取りを宣言する)
 - `using draw_set = indirect_draw_set` — 描く組
 - `void draw( rg_context& context, const indirect_draw_list& list, draw_set set = {} ) const` — 描くパスの execute で呼ぶ。パイプラインと b1 の定数は呼ぶ側で設定しておく。組の種類ごとに別のパイプライン(両面なら裏面を捨てない、抜くならピクセルを捨てる、など)で描くなら、set でその種類を選んで呼ぶ(無い種類は何もしない)。set を省くと全部を同じパイプラインで描く
@@ -1996,7 +2002,7 @@ enum class mesh_preview_mode : u32
 - `tangents` — 接線を色で見せる
 - `uv_checker` — UV を市松模様で見せる
 - `submeshes` — サブメッシュごとに色を分ける
-- `lods` — LOD の段ごとに色を分ける
+- `lods` — LOD ごとに色を分ける
 - `bone_weights` — ボーンの重み(selected_joint。無ければ影響するボーンの数)
 
 ### `ne::render::mesh_preview`(構造体)
@@ -2009,7 +2015,7 @@ struct mesh_preview
 
 - `mesh_asset mesh` — メッシュ
 - `std::vector<material_asset> materials` — 描くマテリアル(マテリアルのスロットの順)
-- `u32 lod = 0` — 描く LOD の段(段の数を超えれば最後の段)
+- `u32 lod = 0` — 描く LOD(LOD の数を超えれば最後の LOD)
 - `mesh_preview_mode mode = mesh_preview_mode::material` — 見せ方
 - `i32 selected_joint = -1` — ボーンの重みで見るボーン(スキンのジョイントの番号)。-1 なら無し
 - `std::vector<float> morph_weights` — ブレンドシェイプの重み(ターゲットの順)
@@ -2444,13 +2450,13 @@ HDR10 で出すときの明るさ(nit)。0 ならモニターの値(renderer::re
 struct lod_settings
 ```
 
-LOD の選び方(GPU のカリングがインスタンスごとに段を選ぶ。ne/render/indirect_renderer.h の lod_selection)
+LOD の選び方(GPU のカリングがインスタンスごとに LOD を選ぶ。ne/render/indirect_renderer.h の lod_selection)
 
-- `float pixel_error = 1.0f` — 画面上で許す形の差(物理ピクセル)。大きいほど粗い段を使う
-- `i32 forced = -1` — 0 以上ならすべてこの段に固定する(デバッグ。段の数 - 1 で抑える)
-- `u32 shadow_offset = 1` — 影のパスは、メインのカメラで選んだ段にこれを足す(影は粗くてよい)
-- `float fade_time = 0.25f` — 段を切り替えるとき、この秒数だけ前の段とディザで混ぜる(0 ならすぐ切り替える。影は混ぜない)
-- `bool keep_state = true` — 選んだ段とフェードの進み具合を常駐描画シーンに残す。同じシーンを複数のビューで描くときは、1 つのビュー以外を false にする(残すのは 1 組だけなので。false のビューは自分のカメラで段を選び、フェードしない)
+- `float pixel_error = 1.0f` — 画面上で許す形の差(物理ピクセル)。大きいほど粗い LOD を使う
+- `i32 forced = -1` — 0 以上ならすべてこの LOD に固定する(デバッグ。LOD の数 - 1 で抑える)
+- `u32 shadow_offset = 1` — 影のパスは、メインのカメラで選んだ LOD にこれを足す(影は粗くてよい)
+- `float fade_time = 0.25f` — LOD を切り替えるとき、この秒数だけ前の LOD とディザで混ぜる(0 ならすぐ切り替える。影は混ぜない)
+- `bool keep_state = true` — 選んだ LOD とフェードの進み具合を常駐描画シーンに残す。同じシーンを複数のビューで描くときは、1 つのビュー以外を false にする(残すのは 1 組だけなので。false のビューは自分のカメラで LOD を選び、フェードしない)
 
 ### `ne::render::view_parameters`(クラス)
 
@@ -3192,7 +3198,7 @@ class renderer final : non_copyable
 シーンのレイトレーシングの加速構造(DXR 1.1 のインライン。device_caps::inline_raytracing())。
 
 - TLAS には静的なインスタンス(shader::instance_flag_static。マスク raytracing_mask_static)と、settings の dynamic_objects なら静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(ライトプローブ・ライトマップ)は静的な物のマスクだけでレイを飛ばす。番号(InstanceID())は常駐描画シーンのインスタンスの番号(gpu_scene::instances() の番号)、行列は instance_data() のワールド行列。すべて不透明(force_opaque)。
-- BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。1 段目(LOD 0)の位置(float3)とインデックスで、三角形の組はサブメッシュの順(GeometryIndex() がサブメッシュの番号)。
+- BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。LOD 0 の位置(float3)とインデックスで、三角形の組はサブメッシュの順(GeometryIndex() がサブメッシュの番号)。
 - 変形するインスタンス(スキン・ブレンドシェイプ。deformed_objects)は、変形済みの頂点の領域からインスタンスごとに BLAS を作り(allow_update)、変形したフレームは合わせ直し(refit)、deformed_rebuild_frames ごとと変形済みの頂点の場所が変わったときに作り直す。マスクは静的でない物と同じ(ベイクは当てない)。当たった面は ne_hit_surface() が変形済みの頂点を読む。
 - 入れるインスタンスを集め直すのは、入れる物が替わったときだけ: gpu_scene::changes() に、TLAS に入れる物が増えた・TLAS に入っている物のメッシュか静的かどうかが変わった・入れられなくなった、インスタンスの数が変わった(消すと番号が動く)、apply() を読まなかったフレームがあった、dynamic_objects が変わった。動いただけの物は集め直さない。TLAS は、入れる物が替わったとき・BLAS ができたときと、動く物を入れているあいだは毎フレーム、すべて作り直す。BLAS は 1 フレームに settings の数まで少しずつ作る。
 - 作る・作り直すことにしたのは、パスが実際に動いたとき(compile() に失敗したフレームは次のフレームにもう一度)。
@@ -3369,6 +3375,9 @@ class shared_resources final : non_copyable
 
 組み込みのブラックボードのスロット(公開の仕様)。render_feature を置き換えるときは、同じスロットに同じ仕様のリソースを書く。任意のスロットのうち、既定値で意味が合わないもの(シャドウ、露出、ブルーム)は、読む側が rg_blackboard::find() で読み、無ければその機能なしで描く。
 
+- 描き足し: 常駐描画シーンに入れない不透明な物(機能が自分で描く物)は、opaque のフェーズで `ne.gbuffer` より後の機能が、scene_depth・gbuffer_a〜d・scene_color・motion_vectors を load で描く先にして描き足し、同じスロットに書き直してよい
+- `directional_shadow_views`(CPU の値): `ne.directional_shadows` が書くカスケードの行列・解像度・深度バイアス。後の機能が `directional_shadow` のスライスに load で深度を描き足すときに使う
+
 ### 関数・定数・型の別名・マクロ
 
 - `inline constexpr rg_slot<rg_texture> final_output{ .name = "final_output" }` — 最終的な出力先(ビューのバックバッファ)。renderer がフレームの最初に書く。形式はスワップチェーンによる
@@ -3400,7 +3409,7 @@ class shared_resources final : non_copyable
 - `inline constexpr rg_slot<rg_texture> local_shadow_atlas{ .name = "local_shadow_atlas", .formats = { rhi::format::d32_float }, .optional = true }` — 点光源・スポットライトの影のアトラス
 - `inline constexpr rg_slot<rg_buffer> light_probes{ .name = "light_probes", .optional = true }` — ライトプローブ(任意。ne.light_probes が書く。無ければディフューズの環境光は環境マップか半球の色だけ)。light_probes: プローブ(DDGI。64 個ずつのスロット)、light_probe_index: インデックス(ボリューム・スロット・格子・ブリックの表・粗い代わり。ne/interop/light_probes.h、シェーダーは ne/light_probes.hlsli で読む)
 - `inline constexpr rg_slot<rg_buffer> light_probe_index{ .name = "light_probe_index", .optional = true }` — ライトプローブのインデックス
-- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、三角形の組の番号(GeometryIndex())は 1 段目のサブメッシュの番号。すべて不透明。シェーダーは ne/raytracing.hlsli の NE_ACCELERATION_STRUCTURE( 番号 ) で読む。scene_tlas: メッシュの BLAS を作っている途中なら、作り終えた物だけの TLAS(見た目に使うもの向け)。scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(ライトプローブのベイクのように、入っていない物があると結果が残ってしまうもの向け)
+- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、三角形の組の番号(GeometryIndex())は LOD 0 のサブメッシュの番号。すべて不透明。シェーダーは ne/raytracing.hlsli の NE_ACCELERATION_STRUCTURE( 番号 ) で読む。scene_tlas: メッシュの BLAS を作っている途中なら、作り終えた物だけの TLAS(見た目に使うもの向け)。scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(ライトプローブのベイクのように、入っていない物があると結果が残ってしまうもの向け)
 - `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas_complete{ .name = "scene_tlas_complete", .optional = true }` — 作り終わった TLAS
 - `inline constexpr rg_slot<rg_buffer> exposure{ .name = "exposure", .optional = true }` — ポストエフェクト(任意) exposure: 露出の状態(ne/interop/exposure_state.h の shader::exposure_state)。無ければ倍率 1 bloom: ブルーム(scene_color の半分の解像度、線形 HDR、露出をかける前)。トーンマッピングが scene_color と混ぜる
 - `inline constexpr rg_slot<rg_texture> bloom{ .name = "bloom", .optional = true }` — ブルーム

@@ -28,7 +28,7 @@ namespace ne::render
         tangents,       // 接線を色で見せる
         uv_checker,     // UV を市松模様で見せる
         submeshes,      // サブメッシュごとに色を分ける
-        lods,           // LOD の段ごとに色を分ける
+        lods,           // LOD ごとに色を分ける
         bone_weights,   // ボーンの重み(selected_joint。無ければ影響するボーンの数)
     };
 
@@ -36,7 +36,7 @@ namespace ne::render
     {
         mesh_asset mesh;
         std::vector<material_asset> materials;            // 描くマテリアル(マテリアルのスロットの順)
-        u32 lod = 0;                                      // 描く LOD の段(段の数を超えれば最後の段)
+        u32 lod = 0;                                      // 描く LOD(LOD の数を超えれば最後の LOD)
         mesh_preview_mode mode = mesh_preview_mode::material;
         i32 selected_joint = -1;                          // ボーンの重みで見るボーン(スキンのジョイントの番号)。-1 なら無し
         std::vector<float> morph_weights;                 // ブレンドシェイプの重み(ターゲットの順)

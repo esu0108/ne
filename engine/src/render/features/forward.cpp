@@ -113,7 +113,7 @@ namespace ne::render::features
                 indirect_draw_list list;
                 if( source.scene && source.indirect )
                 {
-                    // メインのカメラなので、選んだ LOD の段を残す(次のフレームと影のパスが読む)
+                    // メインのカメラなので、選んだ LOD を残す(次のフレームと影のパスが読む)
                     list = source.indirect->add_cull_passes( graph, *source.scene, math::extract_frustum( view.camera.view_projection ), "forward",
                                                            { .lod = lod_selection::from( view, 0, true ) } );
                 }

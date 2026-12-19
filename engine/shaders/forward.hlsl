@@ -26,7 +26,7 @@ struct vs_output
     float2 uv       : TEXCOORD0;
     float4 current_clip  : MOTION0;   // ジッターなしのこのフレームと前のフレームのクリップ空間の位置
     float4 previous_clip : MOTION1;
-    nointerpolation float fade : FADE0;   // LOD の切り替え中: 0〜1 なら入ってくる段の割合、-2〜-1 なら出ていく段(-1 - 割合)。普通は 1
+    nointerpolation float fade : FADE0;   // LOD の切り替え中: 0〜1 なら入ってくる LOD の割合、-2〜-1 なら出ていく LOD(-1 - 割合)。普通は 1
 };
 
 struct ps_output
@@ -57,7 +57,7 @@ vs_output forward_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_Instan
     output.uv = v.uv;
     bool fade_in;
     const float fade = ne_resolve_fade( g_draw, group, instance_id, fade_in );
-    output.fade = fade_in ? fade : -1.0f - fade;   // -fade だと割合 0 のとき -0 になり、入ってくる段と見分けられない
+    output.fade = fade_in ? fade : -1.0f - fade;   // -fade だと割合 0 のとき -0 になり、入ってくる LOD と見分けられない
     return output;
 }
 
@@ -93,7 +93,7 @@ ps_output forward_ps( vs_output input, bool front_face : SV_IsFrontFace )
     return shade( input, front_face );
 }
 
-// アルファで抜く組と LOD の切り替え中の組: 入ってくる段は「ノイズ < 割合」、出ていく段は残りのピクセルだけを描き、アルファで抜く
+// アルファで抜く組と LOD の切り替え中の組: 入ってくる LOD は「ノイズ < 割合」、出ていく LOD は残りのピクセルだけを描き、アルファで抜く
 // (切り替え中でない組の fade は 1 なので、ディザでは捨てない)
 ps_output forward_clip_ps( vs_output input, bool front_face : SV_IsFrontFace )
 {

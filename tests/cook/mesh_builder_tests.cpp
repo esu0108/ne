@@ -1,4 +1,4 @@
-// メッシュの変換(mesh_builder): LOD の段を作る(段ごとに三角形が減り、誤差が増える。頂点は共有する)。ライトマップの UV
+// メッシュの変換(mesh_builder): LOD を作る(LOD ごとに三角形が減り、誤差が増える。頂点は共有する)。ライトマップの UV
 
 #include "mesh_builder.h"
 #include "uv_transform.h"
@@ -145,7 +145,7 @@ namespace
     }
 }
 
-TEST_CASE( "mesh_builder: LOD の段は三角形が減り誤差が増え、2 段目からの範囲は元のインデックスの続き。lod_count = 1 なら作らない" )
+TEST_CASE( "mesh_builder: LOD は三角形が減り誤差が増え、LOD 1 からの範囲は元のインデックスの続き。lod_count = 1 なら作らない" )
 {
     const auto bytes = cook::build_mesh_file( wavy_grid( 64 ), guid{ 1, 2 }, { .lod_count = 4, .lod_reduction = 0.5f } );
     REQUIRE( bytes );
@@ -173,7 +173,7 @@ TEST_CASE( "mesh_builder: LOD の段は三角形が減り誤差が増え、2 段
         for( u32 s = 0; s < 2; ++s )
         {
             const mf::lod_range& r = ranges[ ( l - 1 ) * 2 + s ];
-            CHECK( r.index_offset == end );   // 段ごとにサブメッシュの順に続く
+            CHECK( r.index_offset == end );   // LOD ごとにサブメッシュの順に続く
             CHECK( r.index_count % 3 == 0 );
             CHECK( r.index_count > 0 );
             end += r.index_count;
@@ -235,7 +235,7 @@ TEST_CASE( "mesh_builder: ライトマップの UV(auto)は xatlas で重なら�
         CHECK( std::fabs( p[ 0 ] ) == doctest::Approx( 0.5f ) );   // 角だけ
     }
 
-    // 曲がった面と LOD: UV は全段で共有する
+    // 曲がった面と LOD: UV はすべての LOD で共有する
     const auto grid_bytes = cook::build_mesh_file( wavy_grid( 32 ), guid{ 2, 2 }, { .lod_count = 3, .lightmap_uv = cook::lightmap_uv_mode::automatic } );
     REQUIRE( grid_bytes );
     const auto grid = asset::mesh_file_view::open( grid_bytes.value() );

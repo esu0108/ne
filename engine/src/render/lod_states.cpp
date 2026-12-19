@@ -42,7 +42,7 @@ namespace ne::render::detail
 
     void lod_states::next_frame( u64 revision )
     {
-        m_parity ^= 1u;   // 前のフレームに書いた LOD の段を、このフレームは読む
+        m_parity ^= 1u;   // 前のフレームに書いた LOD を、このフレームは読む
         constexpr u64 unused_frames = 600;
         for( std::size_t i = 1; i < m_slots.size(); ++i )
         {
@@ -125,7 +125,7 @@ namespace ne::render::detail
 
     void lod_states::upload( rhi::command_context& context )
     {
-        for( slot& s : m_slots )   // 作ったばかりの枠は 0(1 段目)にする
+        for( slot& s : m_slots )   // 作ったばかりの枠は 0(LOD 0)にする
         {
             if( s.clear && s.states[ 0 ] )
             {

@@ -6,7 +6,7 @@
 //   静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(ライトプローブ・ライトマップ)は静的な物のマスクだけで
 //   レイを飛ばす。番号(InstanceID())は常駐描画シーンのインスタンスの番号(gpu_scene::instances() の番号)、行列は instance_data() の
 //   ワールド行列。すべて不透明(force_opaque)。
-// - BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。1 段目(LOD 0)の位置(float3)とインデックスで、
+// - BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。LOD 0 の位置(float3)とインデックスで、
 //   三角形の組はサブメッシュの順(GeometryIndex() がサブメッシュの番号)。
 // - 変形するインスタンス(スキン・ブレンドシェイプ。deformed_objects)は、変形済みの頂点の領域からインスタンスごとに BLAS を作り
 //   (allow_update)、変形したフレームは合わせ直し(refit)、deformed_rebuild_frames ごとと変形済みの頂点の場所が変わったときに

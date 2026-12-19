@@ -75,17 +75,17 @@ namespace ne::render
         }
     };
 
-    // LOD の段の選び方(カリングの compute shader がインスタンスごとに選ぶ)。
-    // 段 l は「誤差(メッシュ空間)× インスタンスの倍率 × factor ≤ カメラから境界球までの距離」なら使え、使える中で一番粗い段を描く。
-    // 前のフレームの段より粗くするときは距離に 0.8 を掛ける(境目で行き来しない)。前のフレームの段は gpu_scene が2組持ち、
-    // write のパス(メインのカメラ)が次の組に書く。どのパスも前のフレームの段を読むので、同じフレームのパスは同じ段を選ぶ
+    // LOD の選び方(カリングの compute shader がインスタンスごとに選ぶ)。
+    // LOD l は「誤差(メッシュ空間)× インスタンスの倍率 × factor ≤ カメラから境界球までの距離」なら使え、使える中で一番粗い LOD を描く。
+    // 前のフレームの LOD より粗くするときは距離に 0.8 を掛ける(境目で行き来しない)。前のフレームの LOD は gpu_scene が2組持ち、
+    // write のパス(メインのカメラ)が次の組に書く。どのパスも前のフレームの LOD を読むので、同じフレームのパスは同じ LOD を選ぶ
     struct lod_selection
     {
         glm::vec3 camera = glm::vec3( 0.0f );   // LOD を選ぶ基準の位置(影のパスでもメインのカメラの位置)
-        float factor = 0.0f;                     // 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。0 なら 1 段目だけ
-        u32 forced = ~0u;                        // ~0u でなければ、この段に固定する
-        u32 offset = 0;                          // 選んだ段に足す数(粗くする)
-        bool write = false;                      // 選んだ段を GPU に残す(メインのパスだけ true にする)
+        float factor = 0.0f;                     // 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。0 なら LOD 0 だけ
+        u32 forced = ~0u;                        // ~0u でなければ、この LOD に固定する
+        u32 offset = 0;                          // 選んだ LOD に足す数(粗くする)
+        bool write = false;                      // 選んだ LOD を GPU に残す(メインのパスだけ true にする)
         float fade_step = 0.0f;                  // write のとき、切り替えのフェードを 1 フレームに進める割合(0 ならすぐ切り替える)
         u32 slot = 0;                            // LOD の状態の枠(scene_source::lod_slot。ビューごと)
 
@@ -99,7 +99,7 @@ namespace ne::render
         u32 required_flags = 0;           // このフラグ(shader::instance_flag_*)をすべて持つインスタンスだけを描く
         u32 excluded_flags = 0;           // このフラグをどれか持つインスタンスは描かない(shader::instance_flag_*)
         bool ignore_near_plane = false;   // 近平面で切らない(シャドウマップ: 光源の手前にある遮蔽物も描く)
-        lod_selection lod;                // LOD の選び方(既定は 1 段目だけ)
+        lod_selection lod;                // LOD の選び方(既定は LOD 0 だけ)
     };
 
     // 1 つの視点(複数の視点をまとめてカリングするときの1つ)
@@ -138,14 +138,14 @@ namespace ne::render
 
         // コマンドの作成(reset)とカリング(cull)のパスを追加する。描くものが無ければ空の一覧を返す。
         // instances を渡すと、そのインスタンス(gpu_scene::instances() の番号)だけをカリングする(選んだ物の輪郭線など。
-        // 範囲の外の番号は捨てる。空なら描くものは無い)。絞ったカリングは LOD の段を書かない(lod.write はアサート)
+        // 範囲の外の番号は捨てる。空なら描くものは無い)。絞ったカリングは LOD を書かない(lod.write はアサート)
         indirect_draw_list add_cull_passes( render_graph& graph, const gpu_scene& gpu, const math::frustum& frustum,
                                             std::string_view name, const cull_options& options = {},
                                             std::optional<std::span<const u32>> instances = std::nullopt );
 
         // 複数の視点(点光源の 6 面、カスケードなど)を、まとめて同じ 3 パスでカリングする(dispatch の y が視点)。
         // 返す一覧は views と同じ順で、バッファを共有し先頭(command_offset など)だけが違う。
-        // 視点ごとに条件(フラグ・LOD)を変えられる。LOD の段を書く(lod.write)のは視点が1つのときだけ。視点は max_views まで
+        // 視点ごとに条件(フラグ・LOD)を変えられる。LOD を書く(lod.write)のは視点が1つのときだけ。視点は max_views まで
         std::vector<indirect_draw_list> add_cull_passes( render_graph& graph, const gpu_scene& gpu, std::span<const cull_view_desc> views,
                                                          std::string_view name, std::optional<std::span<const u32>> instances = std::nullopt );
 

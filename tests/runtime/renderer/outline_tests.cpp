@@ -53,7 +53,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.outline は選んだインスタンス�
     CHECK( fake.count( "resolve " ) == 1 );
     CHECK( fake.errors.empty() );
     CHECK( fake.count( "dispatch 40 23 1" ) == plain_full );         // 全画面の dispatch は無い(長方形だけ)
-    CHECK( fake.count( "execute_indirect" ) > plain_indirect );       // マスクは間接描画(LOD の段はメインのパスと同じ選び方)
+    CHECK( fake.count( "execute_indirect" ) > plain_indirect );       // マスクは間接描画(LOD はメインのパスと同じ選び方)
     CHECK( fake.count( "viewport " ) == 1 );                          // 重ねるのは長方形だけ
     CHECK( fake.count( "viewport 0 0 320 180" ) == 0 );
     // マスクは長方形の大きさの 4x MSAA(覆う見本の割合で線と物の境目をなめらかにする)。resolve した覆う割合とずれは見本の数 1

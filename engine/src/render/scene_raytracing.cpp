@@ -94,7 +94,7 @@ namespace ne::render
         constexpr rhi::acceleration_structure_flags deformed_flags =
             rhi::acceleration_structure_flags::prefer_fast_build | rhi::acceleration_structure_flags::allow_update;
 
-        // 1 段目のサブメッシュ submesh が、アルファで抜くマテリアルか(描画グループの draw_group_flag_alpha_mask。
+        // LOD 0 のサブメッシュ submesh が、アルファで抜くマテリアルか(描画グループの draw_group_flag_alpha_mask。
         // gpu_scene::mesh_record::first_group から並ぶ。表に入っていなければ抜かない)
         bool submesh_masked( const gpu_scene& gpu, const gpu_scene::mesh_record& record, std::size_t submesh )
         {
@@ -135,7 +135,7 @@ namespace ne::render
             return true;
         }
 
-        // 1 段目のサブメッシュの順(GeometryIndex() がサブメッシュの番号)。アルファで抜くサブメッシュ(masked)は不透明にしない
+        // LOD 0 のサブメッシュの順(GeometryIndex() がサブメッシュの番号)。アルファで抜くサブメッシュ(masked)は不透明にしない
         // (RayQuery の候補になり、シェーダーがアルファを調べる)。頂点は vertices の first_vertex から
         // (変形しなければメッシュの位置、変形すれば変形済みの頂点の領域)
         void write_geometries( const gpu_mesh& mesh, std::span<const u8> masked, std::vector<rhi::blas_geometry>& out, rhi::buffer_handle vertices = {},

@@ -1,12 +1,18 @@
 #include "render/features/lighting_common.h"
 
 #include "ne/render/environment.h"
+#include "ne/render/environment_light.h"
 
 #include <cmath>
 
 namespace ne::render::features
 {
-    shader::environment_light make_environment_light( const render_view& view, u32 brdf_lut )
+    shader::environment_light make_environment_light( const render_view& view, u32 brdf_lut ) { return environment_light_of( view, brdf_lut ); }
+}
+
+namespace ne::render
+{
+    shader::environment_light environment_light_of( const render_view& view, u32 brdf_lut )
     {
         shader::environment_light light = {};
         light.sky_ambient = view.light.sky_ambient;

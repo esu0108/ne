@@ -109,7 +109,7 @@ ps_output gbuffer_ps( vs_output input, bool front_face : SV_IsFrontFace )
     }
     if( g_frame.show_lod != 0 )
     {
-        // LOD の段ごとの色: 白、緑、黄、橙、赤、紫、青、水色
+        // LOD ごとの色: 白、緑、黄、橙、赤、紫、青、水色
         static const float3 colors[ 8 ] = { float3( 0.9f, 0.9f, 0.9f ), float3( 0.2f, 0.8f, 0.2f ), float3( 0.9f, 0.85f, 0.1f ), float3( 1.0f, 0.5f, 0.1f ),
                                             float3( 0.9f, 0.15f, 0.1f ), float3( 0.6f, 0.2f, 0.9f ), float3( 0.2f, 0.3f, 1.0f ), float3( 0.2f, 0.9f, 0.9f ) };
         s.base_color = colors[ min( group.lod, 7u ) ];

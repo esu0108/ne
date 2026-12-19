@@ -3,14 +3,14 @@
 // 視点ごとに並ぶ(cull_constants の group_count / visible_stride / cull_range_count 個ずつ)
 //
 // 1. reset_cs   : 描画グループごとに、インスタンス数 0 のコマンドを書く。範囲ごとの数(u2)を 0 にする
-// 2. cull_cs    : インスタンスごと(instance_list があれば、その番号のものだけ)に LOD の段を選び(画面上の誤差。cull_view)、視錐台と境界球を判定し、
-//                 見えるものをその段の各描画グループの可視リストに追加して、コマンドのインスタンス数を数える。
+// 2. cull_cs    : インスタンスごと(instance_list があれば、その番号のものだけ)に LOD を選び(画面上の誤差。cull_view)、視錐台と境界球を判定し、
+//                 見えるものをその LOD の各描画グループの可視リストに追加して、コマンドのインスタンス数を数える。
 // 3. compact_cs : インスタンス数が 1 以上のコマンドだけを、範囲(普通の組 / フェード中の組)ごとに前へ詰めてコピー、
 //                 範囲ごとの数を数える(ExecuteIndirect のカウントバッファ。空の描画コマンドを GPU に処理させない)
 //
 // u0: コマンド(reset が書き、cull が数え、compact が読む)
 // u1: cull は可視リスト、compact は詰めたコマンド
-// u2: cull はこのフレームの LOD の段(lod_write のときだけ)、reset・compact は範囲ごとの数(u32 × cull_range_count)
+// u2: cull はこのフレームの LOD(lod_write のときだけ)、reset・compact は範囲ごとの数(u32 × cull_range_count)
 
 #include "ne/gpu_scene.hlsli"
 
@@ -21,7 +21,7 @@ ConstantBuffer<ne::shader::cull_views> g_views : register( b1, space0 );
 
 RWByteAddressBuffer g_commands : register( u0, space0 );
 RWByteAddressBuffer g_output : register( u1, space0 );   // cull: 可視リスト / compact: 詰めたコマンド
-RWByteAddressBuffer g_aux : register( u2, space0 );      // cull: このフレームの段 / reset・compact: 範囲ごとの数
+RWByteAddressBuffer g_aux : register( u2, space0 );      // cull: このフレームの LOD / reset・compact: 範囲ごとの数
 
 [numthreads( ne::shader::cull_group_size, 1, 1 )]
 void reset_cs( uint3 thread : SV_DispatchThreadID )
@@ -70,7 +70,7 @@ float instance_scale( ne::shader::instance instance )
                 max( length( float3( m[ 0 ][ 1 ], m[ 1 ][ 1 ], m[ 2 ][ 1 ] ) ), length( float3( m[ 0 ][ 2 ], m[ 1 ][ 2 ], m[ 2 ][ 2 ] ) ) ) );
 }
 
-// インスタンスの段(lod_offset を足す前)。previous は前のフレームの今の段(行き来しない幅に使う)
+// インスタンスの LOD(lod_offset を足す前)。previous は前のフレームの今の LOD(行き来しない幅に使う)
 uint select_lod( ne::shader::cull_view frustum, ne::shader::instance instance, ne::shader::mesh_draws range, uint previous )
 {
     if( range.lod_count <= 1 )
@@ -92,7 +92,7 @@ uint select_lod( ne::shader::cull_view frustum, ne::shader::instance instance, n
         const float allowed = l > previous ? distance * 0.8f : distance;
         if( error > allowed )
         {
-            break;   // 段が進むほど誤差は大きい
+            break;   // LOD が進むほど誤差は大きい
         }
         lod = l;
     }
@@ -121,26 +121,26 @@ void cull_cs( uint3 thread : SV_DispatchThreadID )
     const ne::shader::instance instance = ne_load_instance( g_buffers[ g_cull.instances ], id );
     const ne::shader::mesh_draws range = ne_load_mesh_draws( g_buffers[ g_cull.mesh_draws ], ne_instance_mesh( info ) );
 
-    // 前のフレームの状態(今の段、切り替える前の段、進み具合)
+    // 前のフレームの状態(今の LOD、切り替える前の LOD、進み具合)
     const uint state = g_cull.lod_states != ne::shader::invalid_index ? g_buffers[ g_cull.lod_states ].Load( id * 4 )
                                                                          : ne::shader::lod_state_progress_max << ne::shader::lod_state_progress_shift;
     const uint previous_lod = state & 0xFFu;
-    // 段は見えないインスタンスでも選んで残す(次のフレームに見えたとき・影のパスで同じ段にするため)
+    // LOD は見えないインスタンスでも選んで残す(次のフレームに見えたとき・影のパスで同じ LOD にするため)
     const uint lod = select_lod( frustum, instance, range, previous_lod );
     uint from = lod;
     uint progress = ne::shader::lod_state_progress_max;
     if( frustum.lod_write != 0 )
     {
-        // 切り替えのフェード(メインのパスだけ): 段が変わったら前の段から始め、毎フレーム進める
+        // 切り替えのフェード(メインのパスだけ): LOD が変わったら前の LOD から始め、毎フレーム進める
         if( frustum.lod_fade_step > 0.0f && frustum.lod_forced == ne::shader::cull_no_forced_lod )
         {
             if( state == 0 )
             {
-                // 状態が無い(作ったばかりのバッファ・新しいインスタンス。0 は書かない値): 混ぜずに今の段から
+                // 状態が無い(作ったばかりのバッファ・新しいインスタンス。0 は書かない値): 混ぜずに今の LOD から
             }
             else if( lod != previous_lod )
             {
-                // 切り替えの途中で前の段へ戻るときは、今の混ざり具合から逆向きに進める(途中から 0 に戻すと飛ぶ)
+                // 切り替えの途中で前の LOD へ戻るときは、今の混ざり具合から逆向きに進める(途中から 0 に戻すと飛ぶ)
                 const uint old_from = ( state >> 8 ) & 0xFFu;
                 const uint old_progress = state >> ne::shader::lod_state_progress_shift;
                 from = previous_lod;
@@ -165,7 +165,7 @@ void cull_cs( uint3 thread : SV_DispatchThreadID )
     const uint last = max( range.lod_count, 1u ) - 1;
     const bool fading = from != lod && progress < ne::shader::lod_state_progress_max;
     const uint fade = min( progress >> 9, 127u ) << ne::shader::visible_fade_shift;   // 0〜127
-    // 普通: 今の段の組 / フェード中: 今の段と前の段の、フェード中の組の両方(向きと進み具合を可視リストの項目に入れる)
+    // 普通: 今の LOD の組 / フェード中: 今の LOD と前の LOD の、フェード中の組の両方(向きと進み具合を可視リストの項目に入れる)
     for( uint pass = 0; pass < ( fading ? 2u : 1u ); ++pass )
     {
         const uint level = pass == 0 ? min( lod + frustum.lod_offset, last ) : min( from, last );

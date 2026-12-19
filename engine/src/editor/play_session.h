@@ -76,7 +76,7 @@ namespace ne::editor
         bool m_stop_requested = false;
     };
 
-    // ゲームが書いたパケットを、テクスチャに描くビューにする(カメラ・背景・パラメータをコピーする。一時停止の間は同じパケットを使い続ける)。LOD の段は残さない
+    // ゲームが書いたパケットを、テクスチャに描くビューにする(カメラ・背景・パラメータをコピーする。一時停止の間は同じパケットを使い続ける)。LOD は残さない
     // (シーンのビューが残す。render::lod_settings::keep_state)。パイプラインのパラメータとゲームのテクスチャのビューは使わない
     app::offscreen_view game_view( const app::frame_packet& packet, u32 pipeline, const render::render_target& target );
 }

@@ -135,6 +135,8 @@ CPU transmittance and multiple scattering tables (same size, layout and formulas
 
 Blackboard: named, typed slots through which render_features pass resources to each other.
 
+- CPU value slots (`rg_value_slot<T>`): pass values that later features use on the CPU (such as shadow cascade matrices) instead of GPU resources. Write with `set( slot, value )` and read with `find( slot )` (nullptr if missing or of another type). Valid until the end of the frame
+
 The "name, format and meaning" of a slot are a public specification (ne/render/slots.h). When replacing a built-in feature, writing a resource with the same specification to the same slot keeps the features before and after it working.
 
 - set():  writes. An error if the format differs from the specification (which feature is known from the graph scope)
@@ -289,6 +291,10 @@ Thin-lens circle of confusion. Radius (pixels, negative in front) = scale × ( 1
 - `float largest_radius() const noexcept` — Largest |radius| from the near plane to infinity
 
 <a id="ne-render-environment-h"></a>
+
+## `ne/render/environment_light.h`
+
+- `ne/render/environment_light.h`: `environment_light_of( view, brdf_lut )` returns the view's environment lighting constants (`shader::environment_light`; read in shaders with `ne/environment.hlsli`). Used by features that compute their own lighting (such as water surfaces with their own shading)
 
 ## `ne/render/environment.h`
 
@@ -3368,6 +3374,9 @@ A place for unchanging resources shared between render features
 ## `ne/render/slots.h`
 
 Built-in blackboard slots (a public specification). When replacing a render_feature, write a resource with the same specification to the same slot. Optional slots where defaults make no sense (shadows, exposure, bloom) are read with rg_blackboard::find(), and readers draw without that feature if absent.
+
+- Drawing on top: opaque things that are not in the resident scene (things a feature draws itself) may be added by features after `ne.gbuffer` in the opaque phase, using scene_depth, gbuffer_a to d, scene_color and motion_vectors as load targets and writing the same slots back
+- `directional_shadow_views` (CPU value): cascade matrices, resolution and depth bias written by `ne.directional_shadows`. Later features use it to add depth to slices of `directional_shadow` with load
 
 ### Functions, constants, type aliases and macros
 

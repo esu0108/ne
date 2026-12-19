@@ -67,7 +67,7 @@ namespace ne::editor
         ~mesh_toolbar();
 
         void show( const mesh_toolbar_state& state );
-        void set_lods( std::span<const mesh_lod_info> lods );   // LOD の選択肢(空なら 1 段)
+        void set_lods( std::span<const mesh_lod_info> lods );   // LOD の選択肢(空なら LOD 0 だけ)
         void process();
         const mesh_toolbar_events& events() const noexcept { return m_events; }
 

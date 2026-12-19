@@ -7,7 +7,7 @@
 //   ne_trace_any()     → 何かに当たるか(影のレイ。始点は ne_offset_ray() でずらす)
 // アルファで抜くマテリアルのサブメッシュだけ不透明でないジオメトリ(render::scene_raytracing)。その三角形が候補に来たら、
 // ベースカラーのアルファ(mip 0)が alpha_cutoff 以上のときだけ当たりにする(ラスタの ne_material_alpha_test() と同じ値)。
-// InstanceID() は常駐描画シーンのインスタンスの番号、GeometryIndex() は 1 段目のサブメッシュの番号
+// InstanceID() は常駐描画シーンのインスタンスの番号、GeometryIndex() は LOD 0 のサブメッシュの番号
 #ifndef NE_RAYTRACING_HLSLI
 #define NE_RAYTRACING_HLSLI
 
@@ -25,7 +25,7 @@ struct ne_ray_hit
     bool   hit;
     float  distance;       // レイの向きの長さを 1 とした距離(RayT)
     uint   instance;       // 常駐描画シーンのインスタンスの番号
-    uint   submesh;        // 1 段目のサブメッシュの番号
+    uint   submesh;        // LOD 0 のサブメッシュの番号
     uint   primitive;      // サブメッシュの中の三角形の番号
     float2 barycentrics;   // 頂点 1 と 2 の重み(頂点 0 は 1 − x − y)
     bool   front_face;     // 表から当たった

@@ -1,7 +1,7 @@
 // ne.gbuffer(opaque): 常駐描画シーンを GPU 駆動で描き、GBuffer を書く。
 // 先に深度のプリパス(gbuffer.depth)で深度だけを書き、GBuffer は深度が等しいピクセルだけを描く(重ね描きでシェーディングしない)。
 // ピクセルを捨てる(アルファで抜く、LOD の切り替えのディザ)のはプリパスだけで、GBuffer のパイプラインは捨てない。
-// パラメータ: show_lod(基本色を LOD の段の色にする。デバッグ)
+// パラメータ: show_lod(基本色を LOD の色にする。デバッグ)
 // ライトマップ: view.parameters の lightmap_view を読み終わっていれば、割り当てのある物の間接光のディフューズを scene_color に足す
 // (ne/render/lightmaps.h。割り当ては gpu_scene の instance_lightmaps)
 // 書くスロット: gbuffer_a / gbuffer_b / gbuffer_c / gbuffer_d、scene_color(自己発光とライトマップ。背景色でクリア)、scene_depth、
@@ -45,7 +45,7 @@ namespace ne::render::features
                 indirect_draw_list list;
                 if( source.scene && source.indirect )
                 {
-                    // メインのカメラなので、選んだ LOD の段を残す(次のフレームと影のパスが読む)
+                    // メインのカメラなので、選んだ LOD を残す(次のフレームと影のパスが読む)
                     list = source.indirect->add_cull_passes( graph, *source.scene, math::extract_frustum( view.camera.view_projection ), "gbuffer",
                                                            { .lod = lod_selection::from( view, 0, true ) } );
                 }

@@ -1094,7 +1094,7 @@ class mesh_file_view
 - `std::span<const mesh_format::material_slot> material_slots() const noexcept` — マテリアルのスロット(サブメッシュの material_index の番号)と名前
 - `guid material_slot_default( u32 slot ) const noexcept` — スロットの既定のマテリアルの GUID
 - `std::string_view material_slot_name( u32 slot ) const noexcept` — スロットの名前
-- `std::span<const mesh_format::lod> lods() const noexcept` — LOD(無ければ lods は空。そのときは 1 段だけ)。lod_ranges は 2 段目から、段ごとにサブメッシュの順
+- `std::span<const mesh_format::lod> lods() const noexcept` — LOD(無ければ lods は空。そのときは LOD 0 だけ)。lod_ranges は LOD 1 から、LOD ごとにサブメッシュの順
 - `std::span<const mesh_format::lod_range> lod_ranges() const noexcept` — LOD ごと・サブメッシュごとのインデックスの範囲
 - `const std::optional<mesh_format::skin_info>& skin_info() const noexcept` — スキン(無ければ skin_info は無し、skin は空)
 - `std::span<const mesh_format::skin_vertex> skin() const noexcept` — スキンの頂点(無ければ空)
@@ -1215,7 +1215,7 @@ struct skin_vertex
 struct morph_info
 ```
 
-ブレンドシェイプ: 頂点ごとに、動かすターゲットの差分だけを持つ(疎)。変形した頂点 = 頂点 + Σ ( 重み − 既定の重み ) × 差分(頂点は既定の重みを焼き込んだ形。法線と接線は足してから正規化する)。LOD はどの段も同じ頂点を使うので、そのまま効く
+ブレンドシェイプ: 頂点ごとに、動かすターゲットの差分だけを持つ(疎)。変形した頂点 = 頂点 + Σ ( 重み − 既定の重み ) × 差分(頂点は既定の重みを焼き込んだ形。法線と接線は足してから正規化する)。LOD はどれも同じ頂点を使うので、そのまま効く
 
 - `u32 target_count` — ターゲットの数
 - `u32 delta_count` — 差分の数
@@ -1253,10 +1253,10 @@ struct morph_delta
 struct lod
 ```
 
-LOD の1段。2 段目からは、同じ頂点を使う減らしたインデックス(INDX の続き)を、サブメッシュごとに lod_range で持つ
+LOD の 1 つ。LOD 1 からは、同じ頂点を使う減らしたインデックス(INDX の続き)を、サブメッシュごとに lod_range で持つ
 
-- `float error` — 元のメッシュとの形の差(メッシュ空間の距離。1 段目は 0)。画面上でこれが小さければこの段を使える
-- `u32 index_count` — この段のインデックスの数(サブメッシュの合計)
+- `float error` — 元のメッシュとの形の差(メッシュ空間の距離。LOD 0 は 0)。画面上でこれが小さければこの LOD を使える
+- `u32 index_count` — この LOD のインデックスの数(サブメッシュの合計)
 - `u32 padding[ 2 ]` — 詰め物
 
 ### `ne::asset::mesh_format::lod_range`(構造体)
@@ -1310,8 +1310,8 @@ struct joint_bounds
 - `inline constexpr u32 chunk_skin_info = make_fourcc( 'S', 'K', 'N', 'I' )` — SKNI チャンクの id(中身は skin_info が 1 つ。スキンのあるメッシュだけ)
 - `inline constexpr u32 chunk_skin = make_fourcc( 'S', 'K', 'I', 'N' )` — SKIN チャンクの id(中身は skin_vertex が vertex_count 個。スキンのあるメッシュだけ)
 - `inline constexpr u32 chunk_joint_bounds = make_fourcc( 'S', 'K', 'B', 'D' )` — SKBD チャンクの id(中身は joint_bounds が skin_info::joint_count 個。スキンのあるメッシュだけ)
-- `inline constexpr u32 chunk_lods = make_fourcc( 'L', 'O', 'D', 'S' )` — LODS チャンクの id(中身は lod が段の数だけ。1 段目は元のメッシュ。無ければ 1 段だけ)
-- `inline constexpr u32 chunk_lod_ranges = make_fourcc( 'L', 'O', 'D', 'R' )` — LODR チャンクの id(中身は lod_range が ( 段の数 - 1 ) × submesh_count 個。2 段目から、段ごとにサブメッシュの順)
+- `inline constexpr u32 chunk_lods = make_fourcc( 'L', 'O', 'D', 'S' )` — LODS チャンクの id(中身は lod が LOD の数だけ。LOD 0 は元のメッシュ。無ければ LOD 0 だけ)
+- `inline constexpr u32 chunk_lod_ranges = make_fourcc( 'L', 'O', 'D', 'R' )` — LODR チャンクの id(中身は lod_range が ( LOD の数 - 1 ) × submesh_count 個。LOD 1 から、LOD ごとにサブメッシュの順)
 - `inline constexpr u32 chunk_morph_info = make_fourcc( 'M', 'R', 'P', 'I' )` — MRPI チャンクの id(中身は morph_info が 1 つ。ブレンドシェイプのあるメッシュだけ)
 - `inline constexpr u32 chunk_morph_targets = make_fourcc( 'M', 'R', 'P', 'T' )` — MRPT チャンクの id(中身は morph_target が target_count 個)
 - `inline constexpr u32 chunk_morph_names = make_fourcc( 'M', 'R', 'P', 'N' )` — MRPN チャンクの id(中身はターゲットの名前をつなげた文字。UTF-8、終端なし)

@@ -82,7 +82,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.mesh_preview: サブメッシュごと�
     mesh_view.reset();
 }
 
-TEST_CASE_FIXTURE( renderer_fixture, "ne.mesh_preview: ブレンドシェイプの重みは既定との差で渡し、ボーンの重みはスキンのジョイントを選ぶ。LOD は段の数に収める" )
+TEST_CASE_FIXTURE( renderer_fixture, "ne.mesh_preview: ブレンドシェイプの重みは既定との差で渡し、ボーンの重みはスキンのジョイントを選ぶ。LOD は LOD の数に収める" )
 {
     const auto pipeline = create_pipeline( app::mesh_preview_pipeline );
     const float weights[] = { 1.0f };   // open だけ(wide は既定のまま)
@@ -105,7 +105,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.mesh_preview: ブレンドシェイプ�
     frame = last_value<shader::mesh_preview_frame>( fake.last_constant_buffers, "ne.mesh_preview" );
     CHECK( frame.selected_joint == shader::invalid_index );
 
-    mesh_view = mesh_preview{ .mesh = loaded( meshes, guid{ 0, 4 } ), .lod = 9 };   // LOD 3 段
+    mesh_view = mesh_preview{ .mesh = loaded( meshes, guid{ 0, 4 } ), .lod = 9 };   // LOD 3 つ
     render( *pipeline );
     frame = last_value<shader::mesh_preview_frame>( fake.last_constant_buffers, "ne.mesh_preview" );
     CHECK( frame.lod == 2u );

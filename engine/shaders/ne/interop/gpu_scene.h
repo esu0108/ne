@@ -50,23 +50,23 @@ namespace ne
         };
         NE_SHADER_SIZE( instance_deform, 16 );
 
-        // mesh_draws: メッシュごとの描画グループの範囲。LOD の段 l のサブメッシュ s は first_group + l × group_count + s
+        // mesh_draws: メッシュごとの描画グループの範囲。LOD l のサブメッシュ s は first_group + l × group_count + s
         struct mesh_draws
         {
             uint first_group;
-            uint group_count;   // 1 段のサブメッシュの数
-            uint lod_count;     // LOD の段の数(1 以上。描画グループが無ければ 0)
+            uint group_count;   // 1 つの LOD のサブメッシュの数
+            uint lod_count;     // LOD の数(1 以上。描画グループが無ければ 0)
             uint padding0;
         };
         NE_SHADER_SIZE( mesh_draws, 16 );
 
-        // lod_states: インスタンスごとの LOD の状態(u32): 下位 8bit が今の段、次の 8bit が切り替える前の段、上位 16bit が
-        // 切り替えの進み具合(unorm16。65535 で終わり)。前の段と今の段が違い、進み具合が 65535 より小さい間は両方をディザで描く
+        // lod_states: インスタンスごとの LOD の状態(u32): 下位 8bit が今の LOD、次の 8bit が切り替える前の LOD、上位 16bit が
+        // 切り替えの進み具合(unorm16。65535 で終わり)。前の LOD と今の LOD が違い、進み具合が 65535 より小さい間は両方をディザで描く
         static const uint lod_state_progress_shift = 16;
         static const uint lod_state_progress_max = 0xFFFFu;
 
         // 可視リストの項目(u32): 下位 24bit がインスタンス番号。フェード中の組では、次の 7bit が進み具合(0〜127)、
-        // 最上位 bit が向き(1 = 入ってくる段、0 = 出ていく段)。普通の組では上位 8bit は 0
+        // 最上位 bit が向き(1 = 入ってくる LOD、0 = 出ていく LOD)。普通の組では上位 8bit は 0
         static const uint visible_instance_mask = 0x00FFFFFFu;
         static const uint visible_fade_shift = 24;
         static const uint visible_fade_in = 1u << 31;
@@ -90,7 +90,7 @@ namespace ne
                    ( ( group_flags & draw_group_flag_alpha_mask ) != 0 ? material_class_alpha_mask : 0u );
         }
 
-        // groups: (メッシュ, LOD の段, サブメッシュ) ごとの描画グループ。前半が普通の組、後半が同じ並びのフェード中の組
+        // groups: (メッシュ, LOD, サブメッシュ) ごとの描画グループ。前半が普通の組、後半が同じ並びのフェード中の組
         // (LOD を切り替えている間のインスタンス。GBuffer はディザで捨てるピクセルシェーダーで描く)
         struct draw_group
         {
@@ -102,9 +102,9 @@ namespace ne
             uint  attributes;
             uint  materials;
             uint  material_index;
-            float lod_error;        // この段の、元のメッシュとの形の差(メッシュ空間の距離。1 段目は 0)
-            uint  lod;              // LOD の段(デバッグ表示)
-            uint  fade_group;       // 普通の組: 同じ (メッシュ, 段, サブメッシュ) のフェード中の組の番号 / フェード中の組: 自分
+            float lod_error;        // この LOD の、元のメッシュとの形の差(メッシュ空間の距離。LOD 0 は 0)
+            uint  lod;              // LOD(デバッグ表示)
+            uint  fade_group;       // 普通の組: 同じ (メッシュ, LOD, サブメッシュ) のフェード中の組の番号 / フェード中の組: 自分
             uint  flags;            // draw_group_flag_*
             uint  index_data;       // インデックスバッファのバインドレス番号(u32。レイが当たった三角形の頂点を読む)
         };

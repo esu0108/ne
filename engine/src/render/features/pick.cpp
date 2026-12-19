@@ -171,7 +171,7 @@ namespace ne::render::features
                         }
                         context.commands().set_pipeline( pipeline );
                         context.commands().set_constant_buffer( frame );
-                        indirect->draw( context, list );   // LOD の切り替え中の組も、捨てずに描く(どちらの段でも当たる)
+                        indirect->draw( context, list );   // LOD の切り替え中の組も、捨てずに描く(どちらの LOD でも当たる)
                     } );
 
                 struct resolve_data

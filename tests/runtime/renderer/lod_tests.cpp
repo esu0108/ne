@@ -1,4 +1,4 @@
-// LOD の段の選び方と、間接描画(カリング・フェード中の組・まとめた視点のずれ)
+// LOD の選び方と、間接描画(カリング・フェード中の組・まとめた視点のずれ)
 
 #include "renderer_fixture.h"
 #include "support/wait.h"
@@ -12,13 +12,13 @@ using namespace ne;
 using namespace ne::render;
 using namespace ne::render::testing;
 
-TEST_CASE_FIXTURE( renderer_fixture, "LOD: 描画グループは (段, サブメッシュ) ごと。段ごとの誤差と、前のフレームの段を2組持つ" )
+TEST_CASE_FIXTURE( renderer_fixture, "LOD: 描画グループは (LOD, サブメッシュ) ごと。LOD ごとの誤差と、前のフレームの LOD を2組持つ" )
 {
     mesh_asset lod_mesh = meshes.load( guid{ 0, 4 } );
     test::pump_until( [ & ] { return lod_mesh.ready(); }, [ & ] { meshes.update(); } );
     REQUIRE( lod_mesh.get()->lods.size() == 3 );
     CHECK( lod_mesh.get()->lods[ 2 ].error == doctest::Approx( 0.2f ) );
-    CHECK( lod_mesh.get()->lods[ 1 ].submeshes[ 1 ].index_offset == 9 );   // 元の 6 の続き(段 1 のサブメッシュ 0 が 6〜8)
+    CHECK( lod_mesh.get()->lods[ 1 ].submeshes[ 1 ].index_offset == 9 );   // 元の 6 の続き(LOD 1 のサブメッシュ 0 が 6〜8)
     for( int i = 0; i < 3; ++i )
     {
         const entt::entity e = scene.registry().create();
@@ -29,7 +29,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "LOD: 描画グループは (段, サブメ
     render( *pipeline );
     render( *pipeline );
 
-    // 10 体の 2 サブメッシュのメッシュ(1 段)と、3 体の LOD のメッシュ(3 段 × 2 サブメッシュ)。後半は同じ並びのフェード中の組
+    // 10 体の 2 サブメッシュのメッシュ(LOD 1 つ)と、3 体の LOD のメッシュ(LOD 3 つ × 2 サブメッシュ)。後半は同じ並びのフェード中の組
     const auto& groups = gpu.groups();
     REQUIRE( groups.size() == ( 2 + 6 ) * 2 );
     for( std::size_t g = 0; g < 8; ++g )
@@ -81,7 +81,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "LOD: 描画グループは (段, サブメ
     CHECK( gpu.tables().normal_visible_capacity == 10 * 2 + 3 * 6 );
     CHECK( gpu.tables().normal_group_count == 8 );
     CHECK( gpu.tables().group_count == 16 );
-    // 前のフレームの段(2組。作ったときに 0 にする)と、フレームごとの入れ替え
+    // 前のフレームの LOD(2組。作ったときに 0 にする)と、フレームごとの入れ替え
     const gpu_scene::draw_tables before = gpu.tables();
     REQUIRE( before.lod_states );
     REQUIRE( before.next_lod_states );
@@ -99,7 +99,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "LOD: 描画グループは (段, サブメ
     CHECK( zeroed );
 }
 
-TEST_CASE( "lod_selection::from: 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。固定と影の段" )
+TEST_CASE( "lod_selection::from: 画面の高さの半分 × 投影の倍率 ÷ 許す画素数。固定と影の LOD" )
 {
     render_view view;
     view.camera = render_camera::from( glm::mat4( 1.0f ), math::perspective_reversed_z( glm::radians( 90.0f ), 1.0f, 0.1f ) );
@@ -114,7 +114,7 @@ TEST_CASE( "lod_selection::from: 画面の高さの半分 × 投影の倍率 ÷ 
     CHECK( s.offset == 1 );
     CHECK( s.write );
     CHECK( s.forced == ~0u );
-    // 誤差 0.1 m の段は 25 m より遠ければ使える(画面上で 2 ピクセル以下)
+    // 誤差 0.1 m の LOD は 25 m より遠ければ使える(画面上で 2 ピクセル以下)
     CHECK( 0.1f * s.factor == doctest::Approx( 25.0f ) );
     lod.forced = 2;
     view.parameters.set( lod );

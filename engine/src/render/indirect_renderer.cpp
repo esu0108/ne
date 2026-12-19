@@ -41,7 +41,7 @@ namespace ne::render
             view.lod_camera = options.lod.camera;
             view.lod_factor = options.lod.factor;
             view.required_flags = options.required_flags;
-            view.lod_forced = options.lod.factor > 0.0f ? options.lod.forced : 0u;   // 選び方が無ければ 1 段目
+            view.lod_forced = options.lod.factor > 0.0f ? options.lod.forced : 0u;   // 選び方が無ければ LOD 0
             view.lod_offset = options.lod.offset;
             view.lod_write = lod_write ? 1u : 0u;
             view.lod_fade_step = fade ? options.lod.fade_step : 0.0f;
@@ -62,7 +62,7 @@ namespace ne::render
             std::array<u32, shader::material_class_count> class_group_counts = {};   // 普通の組のうち種類ごとの組(フェード中の組も同じ)
             u32 command_count = 0;    // 1 つの視点の分
             u32 visible_stride = 0;
-            bool lod_write = false;   // LOD の段を書く(視点が1つのメインのパスだけ)
+            bool lod_write = false;   // LOD を書く(視点が1つのメインのパスだけ)
             bool fade = false;
 
             static cull_layout of( std::span<const cull_view_desc> views, const gpu_scene::draw_tables& tables, bool subset ) noexcept
@@ -88,7 +88,7 @@ namespace ne::render
             indirect_draw_list list;
             rg_buffer mesh_draws;
             rg_buffer lod_states;        // 無ければ空
-            rg_buffer next_lod_states;   // LOD の段を書くときだけ
+            rg_buffer next_lod_states;   // LOD を書くときだけ
             rg_buffer instance_list;     // 絞ったカリングのときだけ(add_instance_list_pass())
         };
 
@@ -231,7 +231,7 @@ namespace ne::render
                         return;
                     }
                     rhi::command_context& commands = context.commands();
-                    // u2: このフレームの段(書かないパスは、書かないので commands を置いておく)
+                    // u2: このフレームの LOD(書かないパスは、書かないので commands を置いておく)
                     const rhi::buffer_handle uavs[] = { context.buffer( raw.commands ), context.buffer( raw.visible ),
                                                         context.buffer( next_lod_states ? next_lod_states : raw.commands ) };
                     shader::cull_constants c = constants;

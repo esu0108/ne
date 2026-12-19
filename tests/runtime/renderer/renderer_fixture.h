@@ -66,7 +66,7 @@ output       output       ne.output
     {
         folder.add_mesh( guid{ 0, 1 }, 2 );
         folder.add_skinned_mesh( guid{ 0, 2 }, guid{ 0, 3 }, 3 );   // ジョイント 3 つ(スケルトンのファイルは要らない)
-        folder.add_mesh( guid{ 0, 4 }, 2, 3 );       // LOD 3 段(誤差 0、0.1、0.2)
+        folder.add_mesh( guid{ 0, 4 }, 2, 3 );       // LOD 3 つ(誤差 0、0.1、0.2)
         folder.add_morph_mesh( guid{ 0, 5 } );                     // ブレンドシェイプ 2 つ
         folder.add_morph_mesh( guid{ 0, 6 }, guid{ 0, 3 }, 3 );    // ブレンドシェイプとスキン
         folder.add_environment( guid{ 0, 7 } );

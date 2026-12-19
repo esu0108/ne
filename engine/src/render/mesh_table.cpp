@@ -242,7 +242,7 @@ namespace ne::render::detail
                         .flags = flags,
                         .index_data = indices,
                     } );
-                    visible += record.instance_count;   // (段, サブメッシュ) ごとに、そのメッシュのインスタンス数だけ使う
+                    visible += record.instance_count;   // (LOD, サブメッシュ) ごとに、そのメッシュのインスタンス数だけ使う
                     ++class_counts[ shader::material_class_of( flags ) ];
                 }
             }

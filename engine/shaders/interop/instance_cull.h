@@ -25,7 +25,7 @@ namespace ne
             uint mesh_draws;        // バインドレス番号: mesh_draws
             uint groups;            // バインドレス番号: draw_group
             uint visible_stride;    // 1 つの視点の可視リストの要素数
-            uint lod_states;        // バインドレス番号: 前のフレームの段(u32 × インスタンス数)。invalid_index なら幅なし
+            uint lod_states;        // バインドレス番号: 前のフレームの LOD(u32 × インスタンス数)。invalid_index なら幅なし
             uint instance_list;     // バインドレス番号: カリングするインスタンスの番号(u32 × instance_count)。invalid_index なら全部
         };
         NE_SHADER_SIZE( cull_constants, 56 );
@@ -36,13 +36,13 @@ namespace ne
         struct cull_view
         {
             float4 planes[ 6 ];   // 内側が dot( n, p ) + d >= 0(ne::math::extract_frustum)
-            // LOD: 段 l は「誤差(メッシュ空間)× インスタンスの倍率 × lod_factor ≤ 境界球までの距離」なら使える(画面上の誤差が
-            // 許す画素数以下)。使える中で一番粗い段を選ぶ。前のフレームより粗くするときは距離に 0.8 を掛ける(行き来しない幅)
+            // LOD l は「誤差(メッシュ空間)× インスタンスの倍率 × lod_factor ≤ 境界球までの距離」なら使える(画面上の誤差が
+            // 許す画素数以下)。使える中で一番粗い LOD を選ぶ。前のフレームより粗くするときは距離に 0.8 を掛ける(行き来しない幅)
             float3 lod_camera;    // 選ぶ基準の位置(メインのカメラ。影のパスも同じにする)
             float  lod_factor;    // 画面の高さの半分 × 投影の倍率 ÷ 許す画素数
             uint   required_flags;   // このフラグをすべて持つインスタンスだけを描く(instance_flag_*)
-            uint   lod_forced;    // cull_no_forced_lod でなければ、この段に固定する
-            uint   lod_offset;    // 選んだ段に足す(影は粗くてよい)
+            uint   lod_forced;    // cull_no_forced_lod でなければ、この LOD に固定する
+            uint   lod_offset;    // 選んだ LOD に足す(影は粗くてよい)
             uint   lod_write;     // 1 なら LOD の状態を u2 に書く(視点が1つのメインのパスだけ)。切り替えのフェードもこのパスだけ
             float  lod_fade_step; // 1 フレームに進めるフェードの割合(delta_time ÷ フェードの時間)。0 ならすぐ切り替える
             uint   excluded_flags;   // このフラグをどれか持つインスタンスは描かない

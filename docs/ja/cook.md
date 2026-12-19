@@ -196,8 +196,8 @@ GPU で作業を 1 つ動かすインターフェース
 
 ```cpp
 optimize = true            重複頂点の統合、頂点キャッシュ・オーバードロー・頂点フェッチの最適化
-lod_count = 4              LOD の段の数(1〜8。1 なら作らない)
-lod_reduction = 0.5        段ごとに三角形の数をこの割合にする(0.05〜0.95)
+lod_count = 4              LOD の数(1〜8。1 なら作らない)
+lod_reduction = 0.5        LOD ごとに三角形の数をこの割合にする(0.05〜0.95)
 lightmap_uv = none         ライトマップの UV: none(作らない)・auto(xatlas で展開)・source(元のファイルの 2 つ目の UV)。
                            無ければ none。スキンのあるメッシュには作れない
 lightmap_resolution = 256  ライトマップの UV を並べる解像度(32〜4096)

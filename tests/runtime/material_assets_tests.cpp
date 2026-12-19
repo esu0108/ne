@@ -254,7 +254,7 @@ TEST_CASE_FIXTURE( fixture, "gpu_scene: サブメッシュはスロットのマ�
             continue;
         }
         REQUIRE( record.ready );
-        for( u32 s = 0; s < 3; ++s )   // 1 段目のサブメッシュ(スロット s)
+        for( u32 s = 0; s < 3; ++s )   // LOD 0 のサブメッシュ(スロット s)
         {
             const shader::draw_group& group = gpu.groups()[ record.first_group + s ];
             CHECK( group.materials == shared );

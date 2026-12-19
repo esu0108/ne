@@ -2,7 +2,7 @@
 // (outline_mask.hlsl → outline_flood.hlsl → outline_composite.hlsl)。
 // view.parameters の selection_outline のエンティティのインスタンスについて、
 // - 選んだ物の境界球が画面に写る長方形(線の太さの分だけ広げる)を CPU で求める。以下のテクスチャと処理はこの長方形の中だけ
-// - outline.cull_*: 選んだインスタンスだけを、メインのカメラの LOD の選び方でカリングする(描く段がメインのパスと同じ)
+// - outline.cull_*: 選んだインスタンスだけを、メインのカメラの LOD の選び方でカリングする(描く LOD がメインのパスと同じ)
 // - outline.mask → outline.resolve: MSAA(4 見本。対応していなければ 2、無ければ 1)のマスクに描き(物の陰になっている所も見分ける)、
 //   resolve して覆う見本の割合にする。その割合で、線と物の境目をなめらかにする(アンチエイリアス。outline_coverage.hlsli)
 // - outline.seed → outline.flood ×N: ジャンプフラッドで、各ピクセルから一番近い「選んだ物のピクセル」までのずれを求める

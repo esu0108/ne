@@ -61,7 +61,7 @@ namespace ne::test
     {
     public:
         void add( const guid& id, std::string_view type, std::string_view file_name, std::span<const std::byte> data );
-        // lod_count > 1 なら LOD の段を持つ(段 l の誤差は 0.1 × l、範囲は同じ三角形を段ごとにコピーしたもの)
+        // lod_count > 1 なら LOD を複数持つ(LOD l の誤差は 0.1 × l、範囲は同じ三角形を LOD ごとにコピーしたもの)
         void add_mesh( const guid& id, u32 submesh_count = 1, u32 lod_count = 1 );
         void add_material( const guid& id, std::string_view text );   // .nmat(ne/asset/material_file.h の形式)
         void add_floor_mesh( const guid& id, float half_size, float height = 0.0f, bool lightmap_uvs = false );

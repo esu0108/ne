@@ -165,7 +165,7 @@ TEST_CASE( "play_session: start が無ければ再生できない。作れなけ
     CHECK( registry.valid( e ) );
 }
 
-TEST_CASE( "game_view: ゲームのパケットのカメラ・背景・パラメータをコピー、LOD の段は残さない" )
+TEST_CASE( "game_view: ゲームのパケットのカメラ・背景・パラメータをコピー、LOD は残さない" )
 {
     app::frame_packet packet;
     packet.view = glm::mat4( 2.0f );

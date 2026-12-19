@@ -260,6 +260,7 @@ target_sources( ne_render
         include/ne/render/environment.h
         include/ne/render/environment_bake.h
         include/ne/render/environment_capture.h
+        include/ne/render/environment_light.h
         include/ne/render/gpu_mesh.h
         include/ne/render/gpu_scene.h
         include/ne/render/gpu_texture.h

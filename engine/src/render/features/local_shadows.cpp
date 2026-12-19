@@ -194,7 +194,7 @@ namespace ne::render::features
                 const auto add_view = [ & ]( const local_shadow_update& update, u32 required, u32 excluded ) {
                     const local_shadow_face& face = m_planner.faces()[ update.face ];
                     lod_selection lod = base_lod;
-                    lod.camera = face.light_position;   // カメラによらない段(使い回した影と合う)
+                    lod.camera = face.light_position;   // カメラによらない LOD(使い回した影と合う)
                     views.push_back( { math::extract_frustum( face.view_projection ),
                                        { .required_flags = required, .excluded_flags = excluded, .lod = lod } } );
                 };

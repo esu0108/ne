@@ -57,6 +57,32 @@ namespace ne::render
         return m_entries.back();
     }
 
+    void rg_blackboard::set_value( std::string_view name, const void* key, std::shared_ptr<const void> value )
+    {
+        for( value_entry& e : m_values )
+        {
+            if( e.name == name )
+            {
+                e.key = key;
+                e.value = std::move( value );
+                return;
+            }
+        }
+        m_values.push_back( { std::string( name ), key, std::move( value ) } );
+    }
+
+    const void* rg_blackboard::find_value( std::string_view name, const void* key ) const noexcept
+    {
+        for( const value_entry& e : m_values )
+        {
+            if( e.name == name )
+            {
+                return e.key == key ? e.value.get() : nullptr;
+            }
+        }
+        return nullptr;
+    }
+
     void rg_blackboard::set( const rg_slot<rg_texture>& slot, rg_texture texture )
     {
         if( !texture )

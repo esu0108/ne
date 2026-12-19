@@ -59,7 +59,7 @@ namespace
         enum class kind
         {
             skinned_morph,   // スキンとブレンドシェイプのある三角形(スケルトンあり)
-            lods,            // LOD 3 段・サブメッシュ 2 つ
+            lods,            // LOD 3 つ・サブメッシュ 2 つ
             floor,           // ライトマップの UV のある床
             slots,           // マテリアルのスロット 3 つ(opaque・masked・double_sided)。マテリアル id( 12 )(赤)
             none,            // 変換していない
@@ -524,7 +524,7 @@ TEST_CASE_FIXTURE( lods_fixture, "mesh_document: 変換の設定は直すと ●
     const asset::asset_entry ours = *database.find( model_id );
     d.assets_cooked( std::span( &ours, 1 ) );
     REQUIRE( d.inspection() );
-    CHECK( d.lod() == 2 );   // 段はそのまま(数に収める)
+    CHECK( d.lod() == 2 );   // LOD はそのまま(数に収める)
 }
 
 TEST_CASE_FIXTURE( floor_fixture, "mesh_document: UV の組が 2 つあれば選べ、ライトマップの UV を見せる" )

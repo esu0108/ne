@@ -117,7 +117,7 @@ uint ne_resolve_instance( ne::shader::draw_constants draw, ne::shader::draw_grou
     return g_buffers[ draw.visible ].Load( ( draw.visible_offset + group.visible_base + instance_id ) * 4 ) & ne::shader::visible_instance_mask;
 }
 
-// フェード中の組の、ディザで残す割合(0〜1)と向き。入ってくる段は「ノイズ < 割合」、出ていく段は残りのピクセルを描く
+// フェード中の組の、ディザで残す割合(0〜1)と向き。入ってくる LOD は「ノイズ < 割合」、出ていく LOD は残りのピクセルを描く
 // (普通の組は 1 と入ってくる向き)
 float ne_resolve_fade( ne::shader::draw_constants draw, ne::shader::draw_group group, uint instance_id, out bool fade_in )
 {

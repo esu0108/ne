@@ -24,11 +24,11 @@ namespace ne::render
         asset::mesh_format::bounds bounds = {};
     };
 
-    // LOD の1段(サブメッシュの順に、その段のインデックスの範囲。マテリアルと境界は 1 段目と同じ)
+    // LOD の 1 つ(サブメッシュの順に、その LOD のインデックスの範囲。マテリアルと境界は LOD 0 と同じ)
     struct gpu_lod
     {
-        float error = 0.0f;   // 元のメッシュとの形の差(メッシュ空間の距離)。画面でこれが小さければ、この段を使える
-        u32 index_count = 0;  // この段のインデックスの数(三角形の数 × 3)
+        float error = 0.0f;   // 元のメッシュとの形の差(メッシュ空間の距離)。画面でこれが小さければ、この LOD を使える
+        u32 index_count = 0;  // この LOD のインデックスの数(三角形の数 × 3)
         std::vector<gpu_submesh> submeshes;
     };
 
@@ -54,8 +54,8 @@ namespace ne::render
         rhi::buffer_handle indices;
         u32 vertex_count = 0;
         u32 index_count = 0;
-        std::vector<gpu_submesh> submeshes;   // サブメッシュ(1 段目=元のメッシュ)
-        std::vector<gpu_lod> lods;            // LOD の段(1 段目を含む。少なくとも 1 段。頂点とインデックスのバッファは共有する)
+        std::vector<gpu_submesh> submeshes;   // サブメッシュ(LOD 0 = 元のメッシュ)
+        std::vector<gpu_lod> lods;            // LOD(LOD 0 を含む。少なくとも 1 つ。頂点とインデックスのバッファは共有する)
         asset::mesh_format::bounds bounds = {};
         std::vector<std::string> material_slots;   // マテリアルのスロットの名前(サブメッシュの material_index の番号)
         std::vector<guid> default_materials;       // スロットの既定のマテリアル(.nmat の GUID。無効なら既定のマテリアル)

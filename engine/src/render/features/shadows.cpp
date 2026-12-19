@@ -1,5 +1,6 @@
 // ne.directional_shadows(after_opaque): 平行光源のカスケードシャドウマップ(CSM)を描く。
-// 書くスロット: directional_shadow(D32F のテクスチャ配列)、shadow_cascades(カスケードの行列と分割)
+// 書くスロット: directional_shadow(D32F のテクスチャ配列)、shadow_cascades(カスケードの行列と分割)、
+//               directional_shadow_views(CPU の値。後の機能が影を描き足すためのカスケードの行列とバイアス)
 //
 // 影を落とすインスタンス(shader::instance_flag_cast_shadows)だけを、全カスケードまとめて 1 回で GPU でカリングし(視点 = カスケード)、
 // カスケードごとに描く。
@@ -66,6 +67,10 @@ namespace ne::render::features
                 const std::vector<indirect_draw_list> lists = add_culling( graph, source, view, set );
                 blackboard.set( slots::directional_shadow, add_cascade_draws( graph, source, set, lists ) );
                 blackboard.set( slots::shadow_cascades, cascades );
+                blackboard.set( slots::directional_shadow_views, directional_shadow_views{ .set = set,
+                                                                                                 .resolution = m_settings.resolution,
+                                                                                                 .depth_bias = m_settings.depth_bias,
+                                                                                                 .slope_scaled_depth_bias = m_settings.slope_scaled_depth_bias } );
             }
 
         private:
@@ -92,7 +97,7 @@ namespace ne::render::features
             static std::vector<indirect_draw_list> add_culling( render_graph& graph, const scene_source& source, const render_view& view,
                                                                 const shadow_cascade_set& set )
             {
-                const lod_selection lod = lod_selection::from( view, view.parameters.get<lod_settings>().shadow_offset );   // メインのカメラで選んだ段(影は粗く)
+                const lod_selection lod = lod_selection::from( view, view.parameters.get<lod_settings>().shadow_offset );   // メインのカメラで選んだ LOD(影は粗く)
                 std::array<cull_view_desc, max_shadow_cascades> views;
                 for( u32 i = 0; i < set.count; ++i )
                 {

@@ -2,9 +2,9 @@
 
 // LOD の状態の枠(ビューごと)。engine/src/render の中だけで読む(gpu_scene が持つ)。
 //
-// 枠はインスタンスの数の u32 のバッファの 2 組。片方が前のフレームの LOD の段(カリングが読む)、もう一方にこのフレームの段を
+// 枠はインスタンスの数の u32 のバッファの 2 組。片方が前のフレームの LOD(カリングが読む)、もう一方にこのフレームの LOD を
 // 書く(メインのパス)。next_frame() ごとに組を入れ替える。0 番(ビューの番号 0)は必ずあり、ほかはビューの番号で引く。
-// しばらく使わない枠は捨て(空いた枠は次に足すビューが使う)、作ったばかりの枠は次の upload() で 0(1 段目)にする
+// しばらく使わない枠は捨て(空いた枠は次に足すビューが使う)、作ったばかりの枠は次の upload() で 0(LOD 0)にする
 
 #include "ne/core/function_ref.h"
 #include "ne/rhi/command_context.h"
@@ -20,8 +20,8 @@ namespace ne::render::detail
     public:
         struct buffers
         {
-            rhi::buffer_handle previous;   // 前のフレームの段(読む)
-            rhi::buffer_handle next;       // このフレームの段(書く)
+            rhi::buffer_handle previous;   // 前のフレームの LOD(読む)
+            rhi::buffer_handle next;       // このフレームの LOD(書く)
         };
 
         explicit lod_states( rhi::device& device ) : m_device( device ) {}

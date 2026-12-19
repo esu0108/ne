@@ -16,7 +16,7 @@ namespace ne
         static const uint mesh_preview_mode_tangents = 2;      // 接線(xyz × 0.5 + 0.5)
         static const uint mesh_preview_mode_uv_checker = 3;    // UV の市松模様
         static const uint mesh_preview_mode_submeshes = 4;     // サブメッシュごとの色
-        static const uint mesh_preview_mode_lods = 5;          // LOD の段ごとの色
+        static const uint mesh_preview_mode_lods = 5;          // LOD ごとの色
         static const uint mesh_preview_mode_bone_weights = 6;  // 選んだボーンの重み(選んでいなければ影響するボーンの数)
 
         // ブレンドシェイプの重みを渡せる数(これより後ろのターゲットは既定の形のまま)
@@ -30,7 +30,7 @@ namespace ne
             float3   light_direction;      // 光が進む向き(正規化済み)
             uint     mode;                 // mesh_preview_mode_*
             float3   light_illuminance;    // 照度(線形 RGB)
-            uint     lod;                  // 描く LOD の段(LOD の色)
+            uint     lod;                  // 描く LOD(LOD の色)
             environment_light environment; // 環境光
             uint     positions;            // バインドレス番号: float3 × 頂点数
             uint     attributes;           // バインドレス番号: vertex_attributes × 頂点数
