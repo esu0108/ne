@@ -97,7 +97,7 @@ ne_deploy_runtime( my_game )                                    # 実行ファ�
 add_dependencies( my_game my_game_assets )
 ```
 
-- ライブラリ: `ne::ne`(描画・UI・アプリの骨組みと、D3D12・Win32・XAudio2 の実装)、`ne::anim`、`ne::audio`、`ne::physics`、`ne::nav`、`ne::editor`。リンクしないモジュールは実行ファイルに入りません。
+- ライブラリ: `ne::ne`(描画・UI・アプリの骨組みと、D3D12・Win32・XAudio2 の実装)、`ne::anim`、`ne::audio`、`ne::physics`、`ne::nav`、`ne::terrain`、`ne::editor`。リンクしないモジュールは実行ファイルに入りません。
 - ゲームのテスト: `FetchContent_MakeAvailable( ne )` の前に `NE_TEST_FRAMEWORK` を `ON` にして、`ne::doctest`(ne のテストと同じ doctest のヘッダー)をリンクします。
 - ne の中は例外なしでコンパイルしますが、使う側は例外を使えます。ne の中を通して例外を投げないでください(ne に渡したコールバックから投げるなど)。
 - FetchContent で入れた ne は、使う側の構成の一覧やコンパイラの設定を変えず、ライブラリとアセットの変換ツールだけをビルドします。

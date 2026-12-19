@@ -7,7 +7,7 @@
 //   更新は 1 フレーム(particle_frame::frame)に 1 回だけで、最初に描くビューのグラフに足す。描くのはビューごと。
 // - パーティクルはワールド空間か、エミッターの空間(particle_space::local。エミッターに付いて行く)で動く。
 // - 深度バッファでの衝突は、最初に描くビューの scene_depth を使う(画面の外・隠れた所では当たらない)。
-// GPU の形と段は shaders/interop/particles.h
+// GPU の形とパスは shaders/interop/particles.h
 
 #include "ne/core/types.h"
 #include "ne/render/gpu_texture.h"
@@ -105,7 +105,7 @@ namespace ne::render
         std::span<const particle_emitter_frame> emitters;
     };
 
-    // 更新の段のパイプライン(ne.particles が作って渡す。particles_simulate.hlsl)
+    // 更新のパスのパイプライン(ne.particles が作って渡す。particles_simulate.hlsl)
     struct particle_pipelines
     {
         rhi::pipeline_handle begin;

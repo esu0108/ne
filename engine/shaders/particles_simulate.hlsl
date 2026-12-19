@@ -1,4 +1,4 @@
-// GPU パーティクルの 1 フレームの更新(render::particle_system)。段と区画の決まりは interop/particles.h。
+// GPU パーティクルの 1 フレームの更新(render::particle_system)。パスと区画の決まりは interop/particles.h。
 // - particles_begin_cs    : 表の行ごと: 生きている数を 0 に、reset なら空きも 0 に
 // - particles_simulate_cs : emitter の行の区画の番号ごと(加速度 + カールノイズ、深度バッファの面との衝突)
 // - particles_emit_cs     : emitter の行の出すパーティクルごと

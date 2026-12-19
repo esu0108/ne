@@ -36,6 +36,8 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/lightmap_module.h`](#ne-app-lightmap_module-h) — Lightmap module
 - [`ne/app/nav_module.h`](#ne-app-nav_module-h) — Navigation module
 - [`ne/app/particle_module.h`](#ne-app-particle_module-h) — GPU particle module
+- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — The terrain module
+- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — The foliage module
 - [`ne/app/physics_module.h`](#ne-app-physics_module-h) — Physics module
 - [`ne/app/pipeline_file.h`](#ne-app-pipeline_file-h) — Reads render pipeline files (.nrp)
 - [`ne/app/runtime.h`](#ne-app-runtime-h) — Creates and destroys the engine's subsystems in a fixed order
@@ -724,6 +726,51 @@ Navigation module
 - `u32 loading_count() const override` — Number of assets loading
 - `u64 asset_revision() const override` — Number of times loaded assets were replaced
 - `void clear_scene() override` — After all scene entities are destroyed, clears state connected to the scene
+
+<a id="ne-app-foliage_module-h"></a>
+
+## `ne/app/foliage_module.h`
+
+The module for plants (trees and so on). It lives in ne_app and links ne_terrain PRIVATE (`ne/terrain/foliage.h` in [terrain](terrain.md)).
+
+```cpp
+desc.modules.push_back( &ne::app::foliage_module::type );
+auto& foliage = rt.module<ne::app::foliage_module>();
+foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
+foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
+```
+
+- Edit `set()` on the game thread. `extract()` collects the rewritten chunks and passes them to the render thread (nothing is lost on frames that are not drawn).
+- Render thread (`prepare_view`): applies the changes to `terrain::gpu_foliage`, loads the default slot materials for levels without materials once a kind's meshes have loaded, and puts a `terrain::foliage_view` in the view parameters (advancing `kinds_revision` when the kinds or their loading state change).
+- `set_kinds()` and `look()`: the kinds (in `foliage_instance::kind` order) and the overall look (used from the next frame).
+- Clearing the scene (`runtime::clear_scene()`) also clears the plants. Plants are not stored in scene files.
+
+<a id="ne-app-terrain_module-h"></a>
+
+## `ne/app/terrain_module.h`
+
+The terrain module (runtime_module.h). Lives in ne_app and links ne_terrain privately (games that use the terrain headers link ne_terrain and register the render features with `terrain::register_features()`; see [terrain](terrain.md)).
+
+```cpp
+desc.modules.push_back( &ne::app::terrain_module::type );
+ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
+```
+
+- Edit `field()` on the game thread. `extract()` collects the changed tiles and hands them to the render thread (nothing is lost on frames that are not drawn; every view is redrawn)
+- Render thread (`prepare_view`): applies the changes to `terrain::gpu_terrain` and puts `terrain::terrain_view` into the view's parameters
+- `tree()`: height ranges of the field (pass to `terrain::raycast()`; applies only the tiles edited since the last call)
+- `lod()`, `look()`, `water()` and `overlay()`: LOD selection, the placeholder look, the water look, and the grid and area highlight drawn over the terrain (`terrain::terrain_overlay`) (used from the next frame)
+- `cells()`: per-cell painting (`terrain::cell_paint`, for roads and so on). Edit it on the game thread; changed rows are sent to the renderer. Cleared with the terrain
+- `cover( index )`: per-cell cover weights (`terrain::max_covers` = 3 maps; 0–255; forest floor, moss and so on; blended by `terrain_material::covers[ index ]`, and cover 0 also thins grass; same grid as `cells()`). Edited and sent the same way as `cells()`
+- `canopy()`: per-cell height of the canopy top above the ground (in `terrain::canopy_unit` = 0.25 m; 0 means no canopy). `ne.terrain_canopy` combines it with the forest density cover to dim sky light deeper inside the canopy. Same grid and editing as `cover()`
+- `camera_ground()`: the ground-height function for the top-down camera (`scene::strategy_camera`; the higher of ground and water; call on the game thread)
+- `set_material()`: texture layers (`terrain::terrain_material`; the game loads textures with `rt.textures()`)
+- `set_far_layers( layers )`: far layers (a list of `terrain::far_layer_source`: a `height_field` with heights and water, and an optional cover 0 such as forest density, on any grid; from the inside out, up to `terrain::max_far_layers`; an empty list removes them, and so does clearing the scene). Builds their LOD trees on the game thread and sends them to the render thread. Each layer's hole is the extent of the next inner layer (`field()` for the first), and its LOD factor is the ratio of spacings (`terrain::terrain_far_layer`)
+- `falls()`: the look (`terrain::waterfall_look`) of the waterfalls the water simulation finds (drawn by `ne.terrain_waterfalls`)
+- `set_water_simulation()`: runs water with the shallow water equations (`terrain::gpu_shallow_water`; `ne.terrain_water_simulation` advances it each frame by the scene clock). Takes the sources, the sea, the initial water and the time to run ahead while loading (`warm_up`). Starts after the terrain is sent; an empty setup or `clear_scene()` stops it
+- `set_water_inflow_scale()` and `water_inflow_scale()`: multiplier for the source inflow (heavy rain, drought; 1 is normal). `water_warm_up_remaining()`: seconds of warm-up left (0 when done)
+- `water_snapshot()`: a copy of the simulated water depth (`terrain::water_snapshot`; any thread; for game decisions). `gpu_shallow_water` builds it every `snapshot_settings().interval` frames by reading back only the tiles it has simulated since; nullptr without the simulation. The water of `field()` stays the generated water
+- Clearing the scene (`runtime::clear_scene()`) also clears the terrain. Terrain is not stored in scene files
 
 <a id="ne-app-particle_module-h"></a>
 

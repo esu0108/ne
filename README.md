@@ -97,7 +97,7 @@ ne_deploy_runtime( my_game )                                    # place the exec
 add_dependencies( my_game my_game_assets )
 ```
 
-- Libraries: `ne::ne` (rendering, UI, the application framework, and the D3D12, Win32 and XAudio2 implementations), `ne::anim`, `ne::audio`, `ne::physics`, `ne::nav` and `ne::editor`. Modules you do not link are not built into your executable.
+- Libraries: `ne::ne` (rendering, UI, the application framework, and the D3D12, Win32 and XAudio2 implementations), `ne::anim`, `ne::audio`, `ne::physics`, `ne::nav`, `ne::terrain` and `ne::editor`. Modules you do not link are not built into your executable.
 - Game tests: set `NE_TEST_FRAMEWORK` to `ON` before `FetchContent_MakeAvailable( ne )` and link `ne::doctest` (the doctest header ne's own tests use).
 - ne itself is compiled without exceptions, but your code may use them. Do not throw exceptions through ne (for example, from callbacks you pass to ne).
 - When added with FetchContent, ne does not change your project's configurations or compiler settings, and it only builds the libraries and the asset cooker.

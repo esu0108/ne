@@ -10,7 +10,7 @@
 #   ne_project_tests  ゲームのプロジェクトの雛形とコマンドライン(NE_BUILD_TOOLS のとき)
 #   ne_launcher_tests ランチャーのページ(NE_BUILD_TOOLS のとき)
 #   ne_bench          速さの計測(bench/。NE_BUILD_BENCHES のとき。doctest ではない実行ファイルで、ctest には入れない。偽の rhi と platform の上で UI・エディタ・描画の CPU 側を測る)
-#   ne_gpu_tests      GPU の結果(環境のベイク、device を 2 つのスレッドから使う。Windows だけ。本物の GPU を使い、無ければ Skipped)
+#   ne_gpu_tests      GPU の結果(環境のベイク、device を 2 つのスレッドから使う、浅水方程式の水を CPU 版と比べる。Windows だけ。本物の GPU を使い、無ければ Skipped)
 #
 # Windows: ctest -C Debug、または Visual Studio のテストエクスプローラー
 # Linux:   CMakePresets.json の linux-asan / linux-tsan(cmake --workflow --preset linux-tsan)
@@ -201,6 +201,10 @@ ne_add_test( ne_runtime_tests
     runtime/renderer/reflections_tests.cpp
     runtime/renderer/scene_raytracing_tests.cpp
     runtime/renderer/temporal_tests.cpp
+    runtime/renderer/terrain_tests.cpp
+    runtime/renderer/gpu_shallow_water_tests.cpp
+    runtime/renderer/shallow_water_tests.cpp
+    runtime/renderer/foliage_tests.cpp
     runtime/renderer/ui_feature_tests.cpp
     runtime/renderer/view_constants_tests.cpp
     runtime/file_tests.cpp
@@ -218,7 +222,7 @@ ne_add_test( ne_runtime_tests
     runtime/ui_paint_cache_tests.cpp
     runtime/ui_tests.cpp
     runtime/utf8_tests.cpp )
-target_link_libraries( ne_runtime_tests PRIVATE ne_physics )   # app::physics_module のテスト(物理のコンポーネント)
+target_link_libraries( ne_runtime_tests PRIVATE ne_physics ne_terrain )   # app::physics_module のテスト(物理のコンポーネント)、地形
 target_sources( ne_runtime_tests PRIVATE FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/runtime" FILES runtime/renderer/renderer_fixture.h )
 # 文字のテストはテストのアセットのフォント(Noto Sans JP)と、HarfBuzz に付いているテスト用の小さなフォントを使う
 # プロジェクトの雛形のシーン(tools/project/templates/game)が読めることも確認する
@@ -378,8 +382,8 @@ add_test( NAME ne_cmake_path_encoding
 # GPU の結果を確認するテスト(Windows・D3D12。偽の rhi ではなく ne をリンクする)。
 # GPU を使えなければ main(gpu/gpu_main.cpp)が GPU の組を飛ばし、終わりのコード 77 で ctest に Skipped と出す
 if( NE_FULL_BUILD AND NE_BUILD_TOOLS )
-    add_executable( ne_gpu_tests gpu/gpu_main.cpp gpu/gpu_device.cpp gpu/environment_bake_tests.cpp gpu/device_thread_tests.cpp )
-    target_link_libraries( ne_gpu_tests PRIVATE ne ne_cook_gpu ne_doctest ne_bcdec ne_glm )
+    add_executable( ne_gpu_tests gpu/gpu_main.cpp gpu/gpu_device.cpp gpu/environment_bake_tests.cpp gpu/device_thread_tests.cpp gpu/shallow_water_gpu_tests.cpp )
+    target_link_libraries( ne_gpu_tests PRIVATE ne ne_terrain ne_cook_gpu ne_doctest ne_bcdec ne_glm )
     target_include_directories( ne_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" )   # support/read_file.h
     target_compile_definitions( ne_gpu_tests PRIVATE NE_TEST_BRDF_LUT="${PROJECT_SOURCE_DIR}/engine/data/brdf_lut.bin" )
     ne_engine_code( ne_gpu_tests )

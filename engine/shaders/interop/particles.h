@@ -16,7 +16,7 @@
 //   降順(奥から)にバイトニックソートする。アルファのエミッターは列の区間 [sort_offset, sort_offset + capacity) に書く。
 //   列の長さ(2 の累乗、particle_sort_block 以上)の残りは空き(キー 0)で、並べると末尾に寄る。
 //   init(空きで埋め、描画コマンドを 1 つ用意)→ keys(生きているパーティクルを書き、生きている数を足す)→ local(particle_sort_block 個ずつ
-//   groupshared で並べる)→ k ごとに merge(間隔 j ≥ particle_sort_block の段を 1 つずつ)と local_merge(残りの段を groupshared で)。
+//   groupshared で並べる)→ k ごとに merge(間隔 j ≥ particle_sort_block のステージを 1 つずつ)と local_merge(残りのステージを groupshared で)。
 //   描画コマンドの emitter は particle_sorted_emitter(VS は列から表の行とプールの番号を取る)
 #ifndef NE_INTEROP_PARTICLES_H
 #define NE_INTEROP_PARTICLES_H
@@ -125,7 +125,7 @@ namespace ne
         };
         NE_SHADER_SIZE( particle_emitter, 368 );
 
-        // 更新の段のルート定数(b0)。UAV は u0 = particle、u1 = dead、u2 = alive、u3 = particle_counters、u4 = particle_draw_command。
+        // 更新のパスのルート定数(b0)。UAV は u0 = particle、u1 = dead、u2 = alive、u3 = particle_counters、u4 = particle_draw_command。
         // 衝突はビューの定数(b2。最初に描くビュー)と depth を使う
         struct particle_simulate_constants
         {
@@ -200,7 +200,7 @@ namespace ne
         };
         NE_SHADER_SIZE( particle_sort_constants, 48 );
 
-        // 重ねる段のルート定数(b0): 出力(u0)= レイヤー.rgb + scene_color.rgb × (1 − レイヤー.a)
+        // 重ねるパスのルート定数(b0): 出力(u0)= レイヤー.rgb + scene_color.rgb × (1 − レイヤー.a)
         struct particle_compose_constants
         {
             uint scene;    // scene_color
@@ -414,7 +414,7 @@ namespace ne
                 return ( 1.0f - g2 ) * 0.0795774715f / ( denominator * sqrt( denominator ) );   // 1 / 4π
             }
 
-            // バイトニックソート(降順): 間隔 j の段の t 番目の組の、前の方の番号(相手は + j)
+            // バイトニックソート(降順): 間隔 j のステージの t 番目の組の、前の方の番号(相手は + j)
             NE_PARTICLES_FN uint bitonic_first( uint t, uint j )
             {
                 return ( t & ~( j - 1u ) ) * 2u + ( t & ( j - 1u ) );

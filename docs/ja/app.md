@@ -36,6 +36,8 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/lightmap_module.h`](#ne-app-lightmap_module-h) — ライトマップのモジュール
 - [`ne/app/nav_module.h`](#ne-app-nav_module-h) — ナビゲーションのモジュール
 - [`ne/app/particle_module.h`](#ne-app-particle_module-h) — GPU パーティクルのモジュール
+- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — 地形のモジュール
+- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — 植物のモジュール
 - [`ne/app/physics_module.h`](#ne-app-physics_module-h) — 物理のモジュール
 - [`ne/app/pipeline_file.h`](#ne-app-pipeline_file-h) — レンダーパイプラインのファイル(.nrp)を読む
 - [`ne/app/runtime.h`](#ne-app-runtime-h) — エンジンの各機能を決まった順に作り、破棄する
@@ -724,6 +726,51 @@ class nav_module final : public runtime_module
 - `u32 loading_count() const override` — 読み込み中のアセットの数
 - `u64 asset_revision() const override` — 読み込んであるアセットを入れ替えた回数
 - `void clear_scene() override` — シーンのエンティティを全部消した後に、シーンにつないだ状態を消す
+
+<a id="ne-app-foliage_module-h"></a>
+
+## `ne/app/foliage_module.h`
+
+植物(木など)のモジュール。ne_app に置き、ne_terrain を PRIVATE でリンクする([terrain](terrain.md) の `ne/terrain/foliage.h`)。
+
+```cpp
+desc.modules.push_back( &ne::app::foliage_module::type );
+auto& foliage = rt.module<ne::app::foliage_module>();
+foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
+foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
+```
+
+- ゲームスレッドで `set()` を書き換える。`extract()` で書き換えた塊を集め、描画スレッドへ渡す(描かないフレームがあっても失わない)
+- 描画スレッド(`prepare_view`): 変更を `terrain::gpu_foliage` に入れ、メッシュが読み終わった種類の、マテリアルの無い LOD はスロットの既定のマテリアルを読む。ビューの parameters に `terrain::foliage_view` を入れる(種類か読み込みの具合が変われば `kinds_revision` を進める)
+- `set_kinds()`・`look()`: 種類(`foliage_instance::kind` の番号の順)と全体の見た目(次のフレームから)
+- シーンを空にすると(`runtime::clear_scene()`)植物も消す。植物はシーンのファイルに入らない
+
+<a id="ne-app-terrain_module-h"></a>
+
+## `ne/app/terrain_module.h`
+
+地形のモジュール(runtime_module.h)。ne_app に置き、ne_terrain を PRIVATE でリンクする(地形のヘッダーを使うゲームは ne_terrain をリンクし、描画の機能を `terrain::register_features()` で登録する。[terrain](terrain.md))。
+
+```cpp
+desc.modules.push_back( &ne::app::terrain_module::type );
+ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
+```
+
+- ゲームスレッドで `field()` を書き換える。`extract()` で変わったタイルを集め、描画スレッドへ渡す(描かないフレームがあっても失わない。全ビューを描き直す)
+- 描画スレッド(`prepare_view`): 受け取った変更を `terrain::gpu_terrain` に入れ、ビューの parameters に `terrain::terrain_view` を入れる
+- `tree()`: field の高さの最小・最大(`terrain::raycast()` に渡す。前に呼んでから書き換えたタイルだけを反映して返す)
+- `lod()`・`look()`・`water()`・`overlay()`: LOD の選び方、仮の見た目、水の見た目、地形に重ねて描くグリッドと範囲の強調(`terrain::terrain_overlay`)(次のフレームから使う)
+- `cells()`: マスごとの塗り(`terrain::cell_paint`。道など)。ゲームスレッドで書き換え、変わった行を描画へ送る。地形を消すと空にする
+- `cover( index )`: マスごとの覆い(`terrain::max_covers` = 3 枚。0〜255。森の地面・苔など。`terrain_material::covers[ index ]` で混ぜ、覆い 0 は草も減らす。格子は `cells()` と同じ)。書き換え方は `cells()` と同じ
+- `canopy()`: マスごとの樹冠の上端の、地面からの高さ(`terrain::canopy_unit` = 0.25 m 単位。0 は樹冠が無い)。`ne.terrain_canopy` が森の密度の覆いと合わせて、樹冠の中に入るほど空の光を減らす。格子と書き換え方は `cover()` と同じ
+- `camera_ground()`: 地面を見下ろすカメラ(`scene::strategy_camera`)が使う地面の高さの関数(地面と水面の高いほう。ゲームスレッドで呼ぶ)
+- `set_material()`: テクスチャのレイヤー(`terrain::terrain_material`。テクスチャはゲームが `rt.textures()` で読む)
+- `set_far_layers( layers )`: 遠景の層(`terrain::far_layer_source` の並び: 高さと水の `height_field` と、あれば覆い 0(森など。格子は自由)。内側から `terrain::max_far_layers` まで。空で消す。シーンを空にしても消える)。ゲームスレッドで LOD の木を作って描画スレッドへ送る。層の穴は 1 つ内側の層(最初は `field()`)の範囲、LOD の倍率は間隔の比(`terrain::terrain_far_layer`)
+- `falls()`: 水の計算が見つけた滝(`ne.terrain_waterfalls` が描く)の見た目(`terrain::waterfall_look`)
+- `set_water_simulation()`: 浅水方程式で水を流す(`terrain::gpu_shallow_water`。`ne.terrain_water_simulation` がフレームごとにシーンの時計の分だけ進める)。湧く所・海・初めの水と、読み込みの間に先に進める時間(`warm_up`)を渡す。地形を送った後に始め、空の setup か `clear_scene()` で止まる
+- `set_water_inflow_scale()`・`water_inflow_scale()`: 湧く量の倍率(大雨・干ばつ。1 が平常)。`water_warm_up_remaining()`: 先回しの残り(秒。0 なら終わった)
+- `water_snapshot()`: 計算の水深のスナップショット(`terrain::water_snapshot`。どのスレッドからでも。ゲームの判定用。`gpu_shallow_water` が `snapshot_settings().interval` フレームごとに、計算したタイルだけを読み戻して作る。計算が無ければ nullptr)。`field()` の水は生成の水のまま
+- シーンを空にしたら(`runtime::clear_scene()`)地形も消す。地形はシーンのファイルに入らない
 
 <a id="ne-app-particle_module-h"></a>
 

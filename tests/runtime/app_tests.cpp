@@ -21,6 +21,15 @@
 #include "ne/app/scene_loading.h"
 #include "ne/app/standard_pipeline.h"
 #include "ne/app/sub_windows.h"
+#include "ne/app/foliage_module.h"
+#include "ne/app/terrain_module.h"
+#include "ne/terrain/cell_paint.h"
+#include "ne/terrain/far_layer.h"
+#include "ne/terrain/gpu_shallow_water.h"
+#include "ne/terrain/gpu_terrain.h"
+#include "ne/terrain/foliage.h"
+#include "ne/terrain/height_field.h"
+#include "ne/terrain/lod_tree.h"
 #include "ne/ui/draw_list.h"
 #include "ne/app/view_target.h"
 #include "ne/render/builtin_features.h"
@@ -1864,4 +1873,285 @@ TEST_CASE( "app::animation_module: スケルトンとクリップの置き場を
     CHECK( p->model()[ 1 ][ 3 ].y == doctest::Approx( 2.0f ) );
 
     rt->clear_scene();   // animator がスケルトンとクリップの参照を持つ
+}
+
+TEST_CASE( "app::terrain_module: 水の計算は地形を送った後に描画スレッドで始め、ビューへ渡す。地形を入れ替えるか空の setup で止まる" )
+{
+    app_fixture f;
+    app::runtime_desc d = f.desc();
+    d.modules.push_back( &app::terrain_module::type );
+    auto made = app::runtime::create( d );
+    REQUIRE( made );
+    app::runtime& rt = *made.value();
+    app::terrain_module& module = rt.module<app::terrain_module>();
+    const entt::registry& registry = rt.scene().registry();
+    app::frame_packet packet;
+    scene::scene_delta delta;
+    const auto extract = [ & ]( u64 frame, float delta_time ) {
+        module.extract( { .registry = registry, .packet = packet, .packet_index = u32( frame % 2 ), .delta = delta, .frame = frame, .delta_time = delta_time } );
+    };
+    const auto prepared = [ & ]( u64 frame ) {
+        render::render_view view;
+        module.prepare_view( u32( frame % 2 ), view );
+        const terrain::terrain_view* found = view.parameters.find<terrain::terrain_view>();
+        return found == nullptr ? terrain::water_simulation_frame{} : found->simulation;
+    };
+
+    module.field() = terrain::height_field( { .cells_x = 64, .cells_z = 64, .spacing = 2.0f } );
+    module.field().modify_water( { 0, 0, 10, 10 }, []( u32, u32, float& w ) { w = 1.0f; } );
+    terrain::water_simulation_setup setup;
+    setup.sources = { { .x = 5, .z = 5, .flow = 1.0f } };
+    setup.water.assign( module.field().water().begin(), module.field().water().end() );
+    module.set_water_simulation( std::move( setup ) );   // 地形をまだ extract() していなくても、地形の後に始める
+    extract( 1, 0.25f );
+    const terrain::water_simulation_frame simulation = prepared( 1 );
+    REQUIRE( simulation.system != nullptr );
+    CHECK( simulation.frame == 1u );
+    CHECK( simulation.seconds == 0.25f );
+    CHECK( simulation.system->samples_x() == 65u );
+    CHECK( simulation.system->tiles().live().size() == 1u );   // fill_from: 水のあるタイル
+    module.set_water_inflow_scale( 3.0f );   // 大雨
+    extract( 2, 0.25f );
+    REQUIRE( prepared( 2 ).system != nullptr );
+    CHECK( prepared( 2 ).system->source_scale() == 3.0f );
+
+    module.field() = terrain::height_field( { .cells_x = 32, .cells_z = 32, .spacing = 2.0f } );   // 入れ替えると止まる
+    extract( 2, 0.25f );
+    CHECK( prepared( 2 ).system == nullptr );
+
+    terrain::water_simulation_setup again;
+    again.sources = { { .x = 1, .z = 1, .flow = 1.0f } };
+    module.set_water_simulation( std::move( again ) );
+    extract( 3, 0.25f );
+    CHECK( prepared( 3 ).system != nullptr );
+    module.set_water_simulation( {} );
+    extract( 4, 0.25f );
+    CHECK( prepared( 4 ).system == nullptr );
+    CHECK( module.water_snapshot() == nullptr );   // 計算が無ければスナップショットも無い(作るのは gpu_shallow_water のパス)
+}
+
+TEST_CASE( "app::terrain_module: 遠景の層を描画スレッドへ送り、穴は 1 つ内側の層の範囲、LOD の倍率は間隔の比。シーンを空にすると消す" )
+{
+    app_fixture f;
+    app::runtime_desc d = f.desc();
+    d.modules.push_back( &app::terrain_module::type );
+    auto made = app::runtime::create( d );
+    REQUIRE( made );
+    app::runtime& rt = *made.value();
+    app::terrain_module& module = rt.module<app::terrain_module>();
+    const entt::registry& registry = rt.scene().registry();
+    app::frame_packet packet;
+    scene::scene_delta delta;
+    const auto prepared = [ & ]( u64 frame ) {
+        module.extract( { .registry = registry, .packet = packet, .packet_index = u32( frame % 2 ), .delta = delta, .frame = frame } );
+        render::render_view view;
+        module.prepare_view( u32( frame % 2 ), view );
+        const terrain::terrain_view* found = view.parameters.find<terrain::terrain_view>();
+        return found != nullptr ? std::optional<terrain::terrain_view>( *found ) : std::nullopt;
+    };
+
+    module.field() = terrain::height_field( { .cells_x = 64, .cells_z = 64, .spacing = 2.0f } );   // 128 m 四方
+    std::vector<terrain::far_layer_source> layers;
+    layers.push_back( { .field = terrain::height_field( { .cells_x = 32, .cells_z = 32, .spacing = 16.0f, .origin = { -192.0f, -192.0f } } ),
+                        .cover = terrain::cell_paint( { .cells_x = 64, .cells_z = 64, .cell_size = 8.0f, .origin = { -192.0f, -192.0f } } ) } );
+    layers.push_back( { .field = terrain::height_field( { .cells_x = 32, .cells_z = 32, .spacing = 64.0f, .origin = { -960.0f, -960.0f } } ) } );
+    layers.emplace_back();   // 空の層は入れない
+    const u64 revision = module.asset_revision();
+    module.set_far_layers( std::move( layers ) );
+    CHECK( module.asset_revision() != revision );
+    std::optional<terrain::terrain_view> view = prepared( 1 );
+    REQUIRE( view );
+    REQUIRE( view->far_count == 2 );
+    const terrain::terrain_far_layer& band = view->far[ 0 ];
+    REQUIRE( band.terrain );
+    CHECK( band.terrain->samples_x() == 33 );
+    CHECK( band.terrain->tree().level_count() == 1 );
+    CHECK( band.hole_min == glm::vec2( 0.0f ) );
+    CHECK( band.hole_max == glm::vec2( 128.0f ) );
+    CHECK( band.lod_scale == 8.0f );
+    CHECK( band.terrain->has_cover( 0 ) );   // 塗りが無くても覆い 0 の格子で使う
+    CHECK( band.terrain->cell_grid().cells_x == 64u );
+    CHECK_FALSE( band.terrain->has_cells() );
+    const terrain::terrain_far_layer& outer = view->far[ 1 ];
+    CHECK( outer.hole_min == glm::vec2( -192.0f ) );
+    CHECK( outer.hole_max == glm::vec2( 320.0f ) );
+    CHECK( outer.lod_scale == 32.0f );
+    CHECK_FALSE( outer.terrain->has_cover( 0 ) );
+
+    rt.clear_scene();
+    module.field() = terrain::height_field( { .cells_x = 64, .cells_z = 64, .spacing = 2.0f } );
+    view = prepared( 2 );
+    REQUIRE( view );
+    CHECK( view->far_count == 0 );
+}
+
+TEST_CASE( "app::terrain_module: 地形を作ると描画スレッドへ全部を送り、書き換えたタイルだけを送る。描かないフレームがあっても失わない。シーンを空にすると消す" )
+{
+    app_fixture f;
+    app::runtime_desc d = f.desc();
+    d.modules.push_back( &app::terrain_module::type );
+    auto made = app::runtime::create( d );
+    REQUIRE( made );
+    app::runtime& rt = *made.value();
+    app::terrain_module& module = rt.module<app::terrain_module>();
+    const entt::registry& registry = rt.scene().registry();
+    app::frame_packet packet;
+    scene::scene_delta delta;
+    const auto extract = [ & ]( u64 frame ) {
+        module.extract( { .registry = registry, .packet = packet, .packet_index = u32( frame % 2 ), .delta = delta, .frame = frame } );
+    };
+    const auto prepared = [ & ]( u64 frame ) {
+        render::render_view view;
+        module.prepare_view( u32( frame % 2 ), view );
+        const terrain::terrain_view* found = view.parameters.find<terrain::terrain_view>();
+        return found != nullptr ? std::optional<terrain::terrain_view>( *found ) : std::nullopt;
+    };
+
+    extract( 0 );
+    CHECK( prepared( 0 ) == std::nullopt );   // 地形が無い
+    const u64 revision = module.asset_revision();
+
+    module.field() = terrain::height_field( { .cells_x = 64, .cells_z = 64, .spacing = 2.0f } );
+    module.look().sea_level = 3.0f;
+    extract( 1 );
+    CHECK( module.asset_revision() != revision );   // 全ビューを描き直す
+    std::optional<terrain::terrain_view> view = prepared( 1 );
+    REQUIRE( view );
+    REQUIRE( view->terrain );
+    CHECK( view->terrain->samples_x() == 65 );
+    CHECK( view->look.sea_level == 3.0f );
+    CHECK( view->terrain->tree().level_count() == 2 );
+
+    // 書き換えたタイルを、描かないフレーム(prepare_view が呼ばれない)をはさんでも届ける
+    module.field().modify( { 40, 40, 42, 42 }, []( u32, u32, float& h ) { h = 10.0f; } );
+    extract( 2 );
+    extract( 3 );
+    view = prepared( 3 );
+    REQUIRE( view );
+    CHECK( view->terrain->pending_patches() == 1 );
+    CHECK( view->terrain->tree().height_range( 0, 1, 1 ).y == 10.0f );
+
+    // tree(): extract() を待たずに書き換えを反映する(入れ替えた地形も取り違えない)
+    module.field().modify( { 0, 0, 3, 3 }, []( u32, u32, float& h ) { h = 7.0f; } );
+    CHECK( module.tree().height_range( 0, 0, 0 ).y == 7.0f );
+    module.field() = terrain::height_field( { .cells_x = 128, .cells_z = 64, .spacing = 1.0f } );
+    CHECK( module.tree().nodes_x( 0 ) == 4 );
+    CHECK( module.tree().height_range( 0, 0, 0 ).y == 0.0f );
+
+    // 街づくりのカメラの地面: 地面と水面の高いほう。重ねて描くものはビューへ渡る
+    const scene::strategy_camera_ground ground = module.camera_ground();
+    CHECK( ground( { 10.0f, 10.0f } ) == doctest::Approx( 0.0f ) );
+    module.field().modify_water( { 0, 0, 20, 20 }, []( u32, u32, float& w ) { w = 2.5f; } );
+    CHECK( ground( { 10.0f, 10.0f } ) == doctest::Approx( 2.5f ) );
+    CHECK( ground( { 100.0f, 50.0f } ) == doctest::Approx( 0.0f ) );
+    module.overlay().grid.visible = true;
+    module.overlay().highlights[ 0 ] = { .visible = true, .min = { 8.0f, 8.0f }, .max = { 16.0f, 16.0f } };
+    extract( 5 );
+    const std::optional<terrain::terrain_view> with_overlay = prepared( 5 );
+    REQUIRE( with_overlay );
+    CHECK( with_overlay->overlay.grid.visible );
+    CHECK( with_overlay->overlay.highlights[ 0 ].max == glm::vec2( 16.0f ) );
+
+    // マスの塗り: 作ると全部、書き換えると行だけを送る
+    module.cells() = terrain::cell_paint( { .cells_x = 16, .cells_z = 8, .cell_size = 8.0f } );
+    extract( 6 );
+    const std::optional<terrain::terrain_view> with_cells = prepared( 6 );
+    REQUIRE( with_cells );
+    CHECK( with_cells->terrain->has_cells() );
+    CHECK( with_cells->terrain->cells_desc().cells_x == 16u );
+    module.cells().set( 2, 3, 1 );
+    extract( 7 );
+    CHECK( prepared( 7 )->terrain->pending_cell_rows() == 1 );
+
+    // 覆い: 塗りと同じ格子で作ると全部、書き換えると行だけを送る(塗りの変更とは別に)
+    module.cover( 1 ) = terrain::cell_paint( module.cells().desc() );
+    extract( 8 );
+    const std::optional<terrain::terrain_view> with_cover = prepared( 8 );
+    REQUIRE( with_cover );
+    CHECK( with_cover->terrain->has_cover( 1 ) );
+    CHECK_FALSE( with_cover->terrain->has_cover( 0 ) );
+    CHECK( with_cover->terrain->has_cells() );
+    module.cover( 1 ).set( 1, 1, 128 );
+    extract( 9 );
+    CHECK( prepared( 9 )->terrain->pending_cover_rows( 1 ) == 1 );
+
+    // 樹冠の高さ: 覆いと同じ(別のマップとして送る)
+    module.canopy() = terrain::cell_paint( module.cells().desc() );
+    extract( 10 );
+    const std::optional<terrain::terrain_view> with_canopy = prepared( 10 );
+    REQUIRE( with_canopy );
+    CHECK( with_canopy->terrain->has_canopy() );
+    CHECK( with_canopy->terrain->has_cover( 1 ) );
+    module.canopy().set( 3, 2, 80 );
+    extract( 11 );
+    CHECK( prepared( 11 )->terrain->pending_canopy_rows() == 1 );
+    CHECK( prepared( 11 )->terrain->pending_cover_rows( 1 ) == 1 );   // 前の覆いの行はまだ送っていない(描いていない)
+
+    rt.clear_scene();
+    extract( 4 );
+    CHECK( prepared( 4 ) == std::nullopt );
+}
+
+TEST_CASE( "app::foliage_module: 植物を入れると全部を送り、書き換えた塊だけを送る。種類と見た目はビューへ。シーンを空にすると消す" )
+{
+    app_fixture f;
+    app::runtime_desc d = f.desc();
+    d.modules.push_back( &app::foliage_module::type );
+    auto made = app::runtime::create( d );
+    REQUIRE( made );
+    app::runtime& rt = *made.value();
+    app::foliage_module& module = rt.module<app::foliage_module>();
+    const entt::registry& registry = rt.scene().registry();
+    app::frame_packet packet;
+    scene::scene_delta delta;
+    const auto extract = [ & ]( u64 frame ) {
+        module.extract( { .registry = registry, .packet = packet, .packet_index = u32( frame % 2 ), .delta = delta, .frame = frame } );
+    };
+    const auto prepared = [ & ]( u64 frame ) {
+        render::render_view view;
+        module.prepare_view( u32( frame % 2 ), view );
+        const terrain::foliage_view* found = view.parameters.find<terrain::foliage_view>();
+        return found != nullptr ? std::optional<terrain::foliage_view>( *found ) : std::nullopt;
+    };
+
+    extract( 0 );
+    CHECK_FALSE( prepared( 0 ) );   // 植物も種類も無い
+
+    const u64 revision = module.asset_revision();
+    module.set_kinds( { { .lods = { { .mesh = {} } }, .max_distance = 800.0f, .fade = 0.1f, .shadows = false } } );
+    module.set().assign( std::vector<terrain::foliage_instance>( 6 ), { 0, 3, 6 } );
+    module.look().lod_band = 0.25f;
+    extract( 1 );
+    CHECK( module.asset_revision() != revision );
+    std::optional<terrain::foliage_view> view = prepared( 1 );
+    REQUIRE( view );
+    REQUIRE( view->foliage );
+    CHECK( view->foliage->count() == 6 );
+    REQUIRE( view->kinds.size() == 1 );
+    CHECK( view->kinds[ 0 ].max_distance == 800.0f );
+    CHECK_FALSE( view->kinds[ 0 ].shadows );
+    CHECK( view->look.lod_band == 0.25f );
+    CHECK( module.loading_count() == 0 );   // メッシュの無い種類は待たない
+
+    // 書き換えた塊を、描かないフレームをはさんでも届ける
+    module.set().modify_chunk( 1, []( std::span<terrain::foliage_instance> trees ) { trees[ 0 ].scale = 0.0f; } );
+    extract( 2 );
+    extract( 3 );
+    view = prepared( 3 );
+    REQUIRE( view );
+    CHECK( view->foliage->pending_patches() == 1 );
+
+    // 種類を入れ替えると kinds_revision が進む(描画の機能が種類の表を作り直す)。変わらなければそのまま
+    const u64 kinds_revision = view->kinds_revision;
+    CHECK( prepared( 3 )->kinds_revision == kinds_revision );
+    module.set_kinds( { { .lods = { { .mesh = {} } }, .max_distance = 600.0f } } );
+    extract( 3 );
+    view = prepared( 3 );
+    REQUIRE( view );
+    CHECK( view->kinds_revision != kinds_revision );
+    CHECK( view->kinds[ 0 ].max_distance == 600.0f );
+
+    rt.clear_scene();
+    extract( 4 );
+    CHECK_FALSE( prepared( 4 ) );
 }

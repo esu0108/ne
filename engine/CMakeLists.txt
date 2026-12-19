@@ -88,7 +88,8 @@ set_target_properties( ne_core PROPERTIES FOLDER "engine" )
 # エンジン本体のうち、rhi・platform の実装と OS(Win32)に依存しない部分は、モジュールごとのライブラリに分ける。
 # ゲームは使うものだけをリンクする(リンクしないモジュールのヘッダーは読めないので、使えばビルドのエラーになる)。
 #   ne_base ← ne_scene ← ne_render ← ne_ui ← ne_app
-#                     ↖ ne_anim、ne_audio、ne_physics、ne_nav(アプリを知らない。モジュールの形でつなぐのは ne_app。ne_app は ne_anim・ne_audio・ne_nav・ne_physics を PRIVATE でリンクする)
+#                     ↖ ne_anim、ne_audio、ne_physics、ne_nav(アプリを知らない。モジュールの形でつなぐのは ne_app。ne_app は ne_anim・ne_audio・ne_nav・ne_physics・ne_terrain を PRIVATE でリンクする)
+#                     ↖ ne_terrain(ne_render の上。描画の機能も持つ)
 # ne はこれに rhi と platform(と音のデバイス)の実装を加えたもの。テストは代わりに偽の rhi と platform を加える(tests/support)
 # ---------------------------------------------------------------------------
 # ne_base: OS とスレッドを抽象にした土台。ここに置くのは、上のレイヤーが使う宣言と、OS に依存しない小さな実装だけ:
@@ -500,6 +501,8 @@ add_library( ne_app STATIC
     src/app/standard_pipeline.cpp
     src/app/sub_windows.cpp
     src/app/scene_loading.cpp
+    src/app/terrain_module.cpp
+    src/app/foliage_module.cpp
     src/app/ui_font_faces.cpp
     src/app/ui_fonts.cpp
     src/app/ui_images.cpp
@@ -532,6 +535,8 @@ target_sources( ne_app
         include/ne/app/scene_loading.h
         include/ne/app/standard_pipeline.h
         include/ne/app/sub_windows.h
+        include/ne/app/terrain_module.h
+        include/ne/app/foliage_module.h
         include/ne/app/ui_font_faces.h
         include/ne/app/ui_fonts.h
         include/ne/app/ui_images.h
@@ -540,7 +545,7 @@ target_sources( ne_app
         include/ne/app/view_target.h )
 target_link_libraries( ne_app
     PUBLIC  ne_ui
-    PRIVATE ne_anim ne_audio ne_nav ne_physics )   # app::animation_module・audio_module・nav_module・physics_module だけが使う(anim・audio・nav・physics のヘッダーは、それをリンクしたゲームだけが読める)
+    PRIVATE ne_anim ne_audio ne_nav ne_physics ne_terrain )   # app::animation_module・audio_module・nav_module・physics_module・terrain_module だけが使う(anim・audio・nav・physics・terrain のヘッダーは、それをリンクしたゲームだけが読める)
 ne_engine_code( ne_app )
 set_target_properties( ne_app PROPERTIES FOLDER "engine" )
 
@@ -681,6 +686,61 @@ target_link_libraries( ne_nav
     PRIVATE ne_physics ne_recast )
 ne_engine_code( ne_nav )
 set_target_properties( ne_nav PROPERTIES FOLDER "engine" )
+
+# ne_terrain: 地形(ハイトマップ、CDLOD の LOD、描画の機能 ne.terrain・ne.terrain_shadows など)と植物(foliage。ne.foliage)。アプリを知らない(モジュールは ne_app の
+# app::terrain_module)。描画の機能はゲームが terrain::register_features() で登録したときだけ入る
+add_library( ne_terrain STATIC
+    src/terrain/brush.cpp
+    src/terrain/cell_paint.cpp
+    src/terrain/far_layer.cpp
+    src/terrain/foliage.cpp
+    src/terrain/foliage_features.cpp
+    src/terrain/gbuffer_targets.h
+    src/terrain/overlay_constants.h
+    src/terrain/gpu_terrain.cpp
+    src/terrain/height_field.cpp
+    src/terrain/lod_tree.cpp
+    src/terrain/raycast.cpp
+    src/terrain/render_features.cpp
+    src/terrain/terrain_canopy_feature.cpp
+    src/terrain/terrain_draw.cpp
+    src/terrain/terrain_draw.h
+    src/terrain/terrain_feature.cpp
+    src/terrain/terrain_grass_feature.cpp
+    src/terrain/terrain_water_feature.cpp
+    src/terrain/terrain_waterfalls_feature.cpp
+    src/terrain/gpu_shallow_water.cpp
+    src/terrain/water_falls.cpp
+    src/terrain/shallow_water.cpp
+    src/terrain/water_simulation_feature.cpp
+    src/terrain/water_tiles.cpp
+    src/terrain/water_snapshot.cpp
+    src/terrain/water_snapshot_reader.cpp
+    src/terrain/water_snapshot_reader.h
+)
+target_sources( ne_terrain
+    PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include" FILES
+        include/ne/terrain/brush.h
+        include/ne/terrain/cell_paint.h
+        include/ne/terrain/far_layer.h
+        include/ne/terrain/foliage.h
+        include/ne/terrain/gpu_terrain.h
+        include/ne/terrain/height_field.h
+        include/ne/terrain/lod_tree.h
+        include/ne/terrain/material.h
+        include/ne/terrain/raycast.h
+        include/ne/terrain/render_features.h
+        include/ne/terrain/gpu_shallow_water.h
+        include/ne/terrain/shallow_water.h
+        include/ne/terrain/water_tiles.h
+    PUBLIC FILE_SET terrain_interop TYPE HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/shaders" FILES
+        shaders/interop/shallow_water.h
+        shaders/interop/terrain.h
+        shaders/interop/foliage.h )
+target_link_libraries( ne_terrain
+    PUBLIC  ne_render )
+ne_engine_code( ne_terrain )
+set_target_properties( ne_terrain PROPERTIES FOLDER "engine" )
 
 # ---------------------------------------------------------------------------
 # ne_editor: ゲームを作るときだけ使うツール(エディタの画面 run_editor()、インスペクタ、ギズモ、クリックで選ぶ)。ランタイムに依存し、ランタイムからは依存されない。
@@ -946,7 +1006,7 @@ endif()
 if( NE_FULL_BUILD )
     # ---------------------------------------------------------------------------
     # ne: rhi(D3D12)・platform(Win32)・音のデバイス(XAudio2)の実装と、エンジンのシェーダー。ne_app を PUBLIC でリンクする。
-    #     ほかのモジュール(ne_anim、ne_audio、ne_physics、ne_nav、ne_editor)は、使うゲームがリンクする
+    #     ほかのモジュール(ne_anim、ne_audio、ne_physics、ne_nav、ne_terrain、ne_editor)は、使うゲームがリンクする
     # ---------------------------------------------------------------------------
     add_library( ne STATIC
         src/audio/xaudio2_device.cpp
@@ -1070,6 +1130,33 @@ if( NE_FULL_BUILD )
             "shaders/ui.hlsl:ui_ps:ps_6_0:ne.ui.ps"
             "shaders/debug_draw.hlsl:debug_draw_vs:vs_6_0:ne.debug_draw.vs"
             "shaders/debug_draw.hlsl:debug_draw_ps:ps_6_0:ne.debug_draw.ps"
+            "shaders/terrain.hlsl:terrain_gbuffer_vs:vs_6_0:ne.terrain_gbuffer.vs"
+            "shaders/terrain.hlsl:terrain_gbuffer_ps:ps_6_0:ne.terrain_gbuffer.ps"
+            "shaders/terrain.hlsl:terrain_shadow_vs:vs_6_0:ne.terrain_shadow.vs"
+            "shaders/terrain_grass.hlsl:terrain_grass_vs:vs_6_0:ne.terrain_grass.vs"
+            "shaders/terrain_grass.hlsl:terrain_grass_ps:ps_6_0:ne.terrain_grass.ps"
+            "shaders/terrain_water.hlsl:terrain_water_vs:vs_6_0:ne.terrain_water.vs"
+            "shaders/terrain_water.hlsl:terrain_water_ps:ps_6_0:ne.terrain_water.ps"
+            "shaders/terrain_water_copy.hlsl:terrain_water_copy_cs:cs_6_0:ne.terrain_water_copy.cs"
+            "shaders/terrain_waterfall.hlsl:terrain_waterfall_vs:vs_6_0:ne.terrain_waterfall.vs"
+            "shaders/terrain_waterfall.hlsl:terrain_waterfall_ps:ps_6_0:ne.terrain_waterfall.ps"
+            "shaders/shallow_water.hlsl:shallow_water_reset_cs:cs_6_0:ne.shallow_water_reset.cs"
+            "shaders/shallow_water.hlsl:shallow_water_copy_cs:cs_6_0:ne.shallow_water_copy.cs"
+            "shaders/shallow_water.hlsl:shallow_water_faces_cs:cs_6_0:ne.shallow_water_faces.cs"
+            "shaders/shallow_water.hlsl:shallow_water_limit_cs:cs_6_0:ne.shallow_water_limit.cs"
+            "shaders/shallow_water.hlsl:shallow_water_apply_cs:cs_6_0:ne.shallow_water_apply.cs"
+            "shaders/shallow_water.hlsl:shallow_water_depth_cs:cs_6_0:ne.shallow_water_depth.cs"
+            "shaders/shallow_water.hlsl:shallow_water_falls_cs:cs_6_0:ne.shallow_water_falls.cs"
+            "shaders/terrain_canopy.hlsl:terrain_canopy_cs:cs_6_0:ne.terrain_canopy.cs"
+            "shaders/foliage_cull.hlsl:foliage_count_cs:cs_6_0:ne.foliage_count.cs"
+            "shaders/foliage_cull.hlsl:foliage_prefix_cs:cs_6_0:ne.foliage_prefix.cs"
+            "shaders/foliage_cull.hlsl:foliage_write_cs:cs_6_0:ne.foliage_write.cs"
+            "shaders/foliage.hlsl:foliage_vs:vs_6_0:ne.foliage.vs"
+            "shaders/foliage.hlsl:foliage_ps:ps_6_0:ne.foliage.ps"
+            "shaders/foliage.hlsl:foliage_mask_ps:ps_6_0:ne.foliage_mask.ps"
+            "shaders/foliage.hlsl:foliage_shadow_vs:vs_6_0:ne.foliage_shadow.vs"
+            "shaders/foliage.hlsl:foliage_shadow_mask_vs:vs_6_0:ne.foliage_shadow_mask.vs"
+            "shaders/foliage.hlsl:foliage_shadow_mask_ps:ps_6_0:ne.foliage_shadow_mask.ps"
             "shaders/outline_mask.hlsl:outline_mask_vs:vs_6_0:ne.outline_mask.vs"
             "shaders/outline_mask.hlsl:outline_mask_ps:ps_6_0:ne.outline_mask.ps"
             "shaders/outline_flood.hlsl:outline_seed_cs:cs_6_0:ne.outline_seed.cs"
@@ -1110,10 +1197,11 @@ if( NE_FULL_BUILD )
         shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/light_probes.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/light_probe_capture.hlsl shaders/light_probe_project.hlsl shaders/light_probe_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
         shaders/shadow.hlsl shaders/gtao.hlsl shaders/debug_view.hlsl shaders/taa.hlsl shaders/depth_of_field.hlsl shaders/motion_blur.hlsl shaders/environment_capture.hlsl shaders/exposure.hlsl shaders/bloom.hlsl
         shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
-        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/raytrace_debug.hlsl shaders/light_probe_blocks.hlsli shaders/bake_shading.hlsli shaders/light_probe_shading.hlsli shaders/light_probe_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli
+        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/raytrace_debug.hlsl shaders/light_probe_blocks.hlsli shaders/bake_shading.hlsli shaders/light_probe_shading.hlsli shaders/light_probe_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl
-        shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl )
+        shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl
+        shaders/terrain.hlsl shaders/terrain_common.hlsli shaders/terrain_ground.hlsli shaders/terrain_rock.hlsli shaders/terrain_overlay.hlsli shaders/terrain_material.hlsli shaders/terrain_grass.hlsl shaders/terrain_water.hlsl shaders/terrain_water_copy.hlsl shaders/terrain_waterfall.hlsl shaders/shallow_water.hlsl shaders/terrain_canopy.hlsl shaders/foliage.hlsl shaders/foliage_cull.hlsl )
     target_sources( ne PRIVATE ${ne_shader_sources} )
     set_source_files_properties( ${ne_shader_sources} PROPERTIES HEADER_FILE_ONLY TRUE )
 
@@ -1134,7 +1222,7 @@ if( NE_FULL_BUILD )
 endif()
 
 # 使う側の名前(FetchContent で入れたプロジェクトは ne::app などをリンクする)
-foreach( name core base scene render ui app anim audio physics nav editor )
+foreach( name core base scene render ui app anim audio physics nav terrain editor )
     if( TARGET ne_${name} )
         add_library( ne::${name} ALIAS ne_${name} )
     endif()
@@ -1144,7 +1232,7 @@ if( TARGET ne )
 endif()
 
 # IDE の表示: ソースとヘッダーのセットを、フォルダの木のとおりに並べる
-foreach( target ne_core ne_base ne_scene ne_render ne_ui ne_app ne_anim ne_audio ne_physics ne_nav ne_editor ne )
+foreach( target ne_core ne_base ne_scene ne_render ne_ui ne_app ne_anim ne_audio ne_physics ne_nav ne_terrain ne_editor ne )
     if( TARGET ${target} )
         get_target_property( sources ${target} SOURCES )
         get_target_property( header_sets ${target} HEADER_SETS )

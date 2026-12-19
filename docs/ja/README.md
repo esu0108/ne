@@ -23,6 +23,7 @@ ne(C++20・Direct3D 12 のゲームエンジン)の公開ヘッダーの、ク�
 | [anim](anim.md) | スケルトンのアニメーション、揺れもの、ジョイントアタッチメント | ne_anim |
 | [physics](physics.md) | 物理(Jolt Physics) | ne_physics |
 | [nav](nav.md) | ナビゲーション(Recast / Detour)、群衆 | ne_nav |
+| [terrain](terrain.md) | 地形(ハイトマップ、CDLOD) | ne_terrain |
 | [audio](audio.md) | 音、BGM、位置を持つ音 | ne_audio |
 | [ui](ui.md) | 保持型の UI(document・.nui・.nss)、ウィジェット、文字、3D の中の UI | ne_ui |
 | [asset](asset.md) | アセットの形式、メタファイル、読み込みの土台 | ne_core(`asset_loader.h`・`file_assets.h` は ne_base) |
@@ -31,7 +32,7 @@ ne(C++20・Direct3D 12 のゲームエンジン)の公開ヘッダーの、ク�
 | [cook](cook.md) | アセットの変換(ne_cook) | ne_cook / ne_cook_gpu |
 | [project](project.md) | プロジェクトの作成・ビルド・起動(ランチャー) | ne_project |
 
-ゲームは `ne::ne`(D3D12・Win32・XAudio2 の実装とシェーダー。ne_app を含む)をリンクする。anim・physics・nav・audio のヘッダーを使うときは、`ne::anim`・`ne::physics`・`ne::nav`・`ne::audio` も足す。エディタの実行ファイルは `ne::editor` をリンクする(ランチャーの雛形 `tools/project/templates/game/CMakeLists.txt` のとおり)。
+ゲームは `ne::ne`(D3D12・Win32・XAudio2 の実装とシェーダー。ne_app を含む)をリンクする。anim・physics・nav・audio・terrain のヘッダーを使うときは、`ne::anim`・`ne::physics`・`ne::nav`・`ne::audio`・`ne::terrain` も足す。エディタの実行ファイルは `ne::editor` をリンクする(ランチャーの雛形 `tools/project/templates/game/CMakeLists.txt` のとおり)。
 
 ゲームのテストには、`FetchContent_MakeAvailable( ne )` の前に `NE_TEST_FRAMEWORK` を `ON` にして、`ne::doctest`(ne のテストと同じ doctest のヘッダー)をリンクする。
 

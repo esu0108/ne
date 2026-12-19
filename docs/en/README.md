@@ -25,6 +25,7 @@ The table is ordered from fewest dependencies to most.
 | [anim](anim.md) | Skeletal animation, spring bones, joint attachments | ne_anim |
 | [physics](physics.md) | Physics (Jolt Physics) | ne_physics |
 | [nav](nav.md) | Navigation (Recast / Detour), crowds | ne_nav |
+| [terrain](terrain.md) | Terrain (heightmap, CDLOD) | ne_terrain |
 | [audio](audio.md) | Sound, BGM, positional audio | ne_audio |
 | [ui](ui.md) | Retained-mode UI (document, .nui, .nss), widgets, text, UI in 3D | ne_ui |
 | [asset](asset.md) | Asset formats, meta files, loading foundation | ne_core (`asset_loader.h` and `file_assets.h` are ne_base) |
@@ -33,7 +34,7 @@ The table is ordered from fewest dependencies to most.
 | [cook](cook.md) | Asset conversion (ne_cook) | ne_cook / ne_cook_gpu |
 | [project](project.md) | Creating, building and launching projects (launcher) | ne_project |
 
-Games link `ne::ne` (the D3D12, Win32 and XAudio2 implementations and shaders; includes ne_app). When using the anim, physics, nav or audio headers, also add `ne::anim`, `ne::physics`, `ne::nav` and `ne::audio`. The editor executable links `ne::editor` (as in the launcher template `tools/project/templates/game/CMakeLists.txt`).
+Games link `ne::ne` (the D3D12, Win32 and XAudio2 implementations and shaders; includes ne_app). When using the anim, physics, nav, audio or terrain headers, also add `ne::anim`, `ne::physics`, `ne::nav`, `ne::audio` and `ne::terrain`. The editor executable links `ne::editor` (as in the launcher template `tools/project/templates/game/CMakeLists.txt`).
 
 For game tests, set `NE_TEST_FRAMEWORK` to `ON` before `FetchContent_MakeAvailable( ne )` and link `ne::doctest` (the same doctest header ne's tests use).
 

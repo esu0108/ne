@@ -1,10 +1,10 @@
-// アルファのパーティクルの並べ替え(ne.particles。ビューごと)。並びと段は interop/particles.h の「並べ替え」。
+// アルファのパーティクルの並べ替え(ne.particles。ビューごと)。並べ替えの順とステージは interop/particles.h の「並べ替え」。
 // - particles_sort_init_cs        : 列の番号ごと。空き(キー 0)で埋め、スレッド 0 が描画コマンド(生きている数 0)を書く
 // - particles_sort_keys_cs        : アルファの区間の番号ごと。表の行を二分探索で見つけ、生きていればカメラからの距離をキーに書く。
 //                                   区間の先頭のスレッドが生きている数をコマンドのインスタンスの数に足す
 // - particles_sort_local_cs       : particle_sort_block 個ずつ、k = 2 から particle_sort_block までを groupshared で並べる
-// - particles_sort_merge_cs       : 1 つの段(k、j ≥ particle_sort_block)。組ごと
-// - particles_sort_local_merge_cs : k の残りの段(j = particle_sort_block / 2 から 1)を groupshared で
+// - particles_sort_merge_cs       : 1 つのステージ(k、j ≥ particle_sort_block)。組ごと
+// - particles_sort_local_merge_cs : k の残りのステージ(j = particle_sort_block / 2 から 1)を groupshared で
 #include "ne/view.hlsli"
 
 #include "particles_common.hlsli"
@@ -82,7 +82,7 @@ void particles_sort_keys_cs( uint3 id : SV_DispatchThreadID )
     g_entries.Store2( id.x * sizeof( ne::shader::particle_sort_entry ), uint2( key, ne::shader::particles::sort_payload( low, index ) ) );
 }
 
-// groupshared の塊の中で、k の段 j = start から 1 まで(base は塊の先頭の列の番号)
+// groupshared の塊の中で、k のステージ j = start から 1 まで(base は塊の先頭の列の番号)
 void sort_block( uint t, uint base, uint k, uint start )
 {
     [loop] for( uint j = start; j > 0u; j /= 2u )

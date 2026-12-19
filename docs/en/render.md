@@ -2121,7 +2121,7 @@ GPU particles. Spawning, updating and drawing happen on the GPU; the CPU only pa
 - Particles move in world space or in the emitter's space (particle_space::local; they follow the emitter).
 - Depth buffer collision uses the scene_depth of the first view drawn (no hits off screen or where hidden).
 
-GPU layout and stages are in shaders/interop/particles.h
+GPU layout and passes are in shaders/interop/particles.h
 
 ### `ne::render::particle_curve`(class template)
 
@@ -2214,7 +2214,7 @@ Type put in the view's parameters
 struct particle_pipelines
 ```
 
-Pipelines of the update stage (created and passed by ne.particles; particles_simulate.hlsl)
+Pipelines of the update passes (created and passed by ne.particles; particles_simulate.hlsl)
 
 - `rhi::pipeline_handle begin` — Initialization pipeline
 - `rhi::pipeline_handle simulate` — Update pipeline

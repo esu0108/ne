@@ -43,7 +43,7 @@ namespace ne::render::features
             rhi::pipeline_handle local_merge;
         };
 
-        // 更新の段のパイプライン(持つ。particles_simulate.hlsl)
+        // 更新のパスのパイプライン(持つ。particles_simulate.hlsl)
         struct simulate_pipelines
         {
             rhi::unique_pipeline begin;
@@ -200,7 +200,7 @@ namespace ne::render::features
         private:
             static constexpr rhi::format layer_format = rhi::format::r16g16b16a16_float;
 
-            // アルファのパーティクルをカメラからの距離で奥から並べる(1 つのパスで段ごとに dispatch し、間に UAV のバリアを置く)
+            // アルファのパーティクルをカメラからの距離で奥から並べる(1 つのパスでステージごとに dispatch し、間に UAV のバリアを置く)
             static sorted_particles add_sort_pass( render_graph& graph, const rg_particles& drawn, const particle_sort_pipelines& pipelines )
             {
                 struct sort_data

@@ -2121,7 +2121,7 @@ GPU パーティクル。生成・更新・描画を GPU で行い、CPU はエ�
 - パーティクルはワールド空間か、エミッターの空間(particle_space::local。エミッターに付いて行く)で動く。
 - 深度バッファでの衝突は、最初に描くビューの scene_depth を使う(画面の外・隠れた所では当たらない)。
 
-GPU の形と段は shaders/interop/particles.h
+GPU の形とパスは shaders/interop/particles.h
 
 ### `ne::render::particle_curve`(クラステンプレート)
 
@@ -2214,7 +2214,7 @@ struct particle_frame
 struct particle_pipelines
 ```
 
-更新の段のパイプライン(ne.particles が作って渡す。particles_simulate.hlsl)
+更新のパスのパイプライン(ne.particles が作って渡す。particles_simulate.hlsl)
 
 - `rhi::pipeline_handle begin` — 初期化のパイプライン
 - `rhi::pipeline_handle simulate` — 更新のパイプライン
