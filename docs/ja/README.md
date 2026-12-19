@@ -33,6 +33,8 @@ ne(C++20・Direct3D 12 のゲームエンジン)の公開ヘッダーの、ク�
 
 ゲームは `ne::ne`(D3D12・Win32・XAudio2 の実装とシェーダー。ne_app を含む)をリンクする。anim・physics・nav・audio のヘッダーを使うときは、`ne::anim`・`ne::physics`・`ne::nav`・`ne::audio` も足す。エディタの実行ファイルは `ne::editor` をリンクする(ランチャーの雛形 `tools/project/templates/game/CMakeLists.txt` のとおり)。
 
+ゲームのテストには、`FetchContent_MakeAvailable( ne )` の前に `NE_TEST_FRAMEWORK` を `ON` にして、`ne::doctest`(ne のテストと同じ doctest のヘッダー)をリンクする。
+
 ## おすすめの読み方
 
 1. **全体の流れ**: [app](app.md) の `runtime` と `app::run()`。

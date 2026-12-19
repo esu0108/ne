@@ -35,6 +35,8 @@ The table is ordered from fewest dependencies to most.
 
 Games link `ne::ne` (the D3D12, Win32 and XAudio2 implementations and shaders; includes ne_app). When using the anim, physics, nav or audio headers, also add `ne::anim`, `ne::physics`, `ne::nav` and `ne::audio`. The editor executable links `ne::editor` (as in the launcher template `tools/project/templates/game/CMakeLists.txt`).
 
+For game tests, set `NE_TEST_FRAMEWORK` to `ON` before `FetchContent_MakeAvailable( ne )` and link `ne::doctest` (the same doctest header ne's tests use).
+
 ## Suggested reading order
 
 1. **Overall flow**: `runtime` and `app::run()` in [app](app.md).

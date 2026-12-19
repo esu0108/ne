@@ -509,9 +509,9 @@ ne_third_party( ne_recast )
 target_compile_definitions( ne_recast PUBLIC DT_VIRTUAL_QUERYFILTER )
 
 # ---------------------------------------------------------------------------
-# doctest v2.5.3(テストのフレームワーク。ヘッダーのみ、MIT)
+# doctest v2.5.3(テストのフレームワーク。ヘッダーのみ、MIT)。ne のテストと、NE_TEST_FRAMEWORK のときゲームのテスト(ne::doctest)が使う
 # ---------------------------------------------------------------------------
-if( NE_BUILD_TESTS )
+if( NE_BUILD_TESTS OR NE_TEST_FRAMEWORK )
     set( NE_DOCTEST_COMMIT "2d0a9359a60c51affe2a9bebb1be1dca47868151" )
     set( NE_DOCTEST_DIR "${NE_DEPS_DIR}/doctest" )
     set( NE_DOCTEST_URL "https://raw.githubusercontent.com/doctest/doctest/${NE_DOCTEST_COMMIT}" )
@@ -519,6 +519,15 @@ if( NE_BUILD_TESTS )
                    "cfd518a3ef90f67e1f3ba514df23fb3627437de1a2feeba78cf5062a40021421" "${NE_DOCTEST_DIR}/doctest" "doctest.h" )
     ne_fetch_file( "doctest/LICENSE.txt" "${NE_DOCTEST_URL}/LICENSE.txt"
                    "0fe0b331fa1513dcce8604ff1fa925f32d1cea17d8aeb1c2471fad40d291adc5" "${NE_DOCTEST_DIR}" "LICENSE.txt" )
+    add_library( ne_doctest INTERFACE )
+    target_include_directories( ne_doctest SYSTEM INTERFACE "${NE_DOCTEST_DIR}" )
+    # 例外なしで使う(REQUIRE が失敗したらテストの実行ファイルを止める)。
+    # 標準のヘッダーを読む(std を自前で前方宣言させない。MSVC の string_view の << は ostream の定義が要る)
+    target_compile_definitions( ne_doctest INTERFACE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS DOCTEST_CONFIG_USE_STD_HEADERS )
+    add_library( ne::doctest ALIAS ne_doctest )
+endif()
+
+if( NE_BUILD_TESTS )
     # BC6H の展開: bcdec(Sergii Kudlai、MIT / Unlicense)。テストが環境マップの圧縮を確認するのに使う
     set( NE_BCDEC_COMMIT "80859ed3b7afb1c527a2a99d70c61457bea72d0c" )
     set( NE_BCDEC_DIR "${NE_DEPS_DIR}/bcdec" )
@@ -533,10 +542,4 @@ if( NE_BUILD_TESTS )
     endforeach()
     add_library( ne_bcdec INTERFACE )
     target_include_directories( ne_bcdec SYSTEM INTERFACE "${NE_BCDEC_DIR}" )
-
-    add_library( ne_doctest INTERFACE )
-    target_include_directories( ne_doctest SYSTEM INTERFACE "${NE_DOCTEST_DIR}" )
-    # 例外なしで使う(REQUIRE が失敗したらテストの実行ファイルを止める)。
-    # 標準のヘッダーを読む(std を自前で前方宣言させない。MSVC の string_view の << は ostream の定義が要る)
-    target_compile_definitions( ne_doctest INTERFACE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS DOCTEST_CONFIG_USE_STD_HEADERS )
 endif()

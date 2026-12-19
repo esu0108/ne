@@ -12,6 +12,7 @@ project( ne VERSION 0.1.0 LANGUAGES CXX )
 
 option( NE_BUILD_TOOLS "ne_cook などのツールをビルドする(アセットの変換 ne_add_assets() に要る)" ON )
 option( NE_BUILD_TESTS "テストをビルドする(tests/)" ${PROJECT_IS_TOP_LEVEL} )
+option( NE_TEST_FRAMEWORK "ゲームのテストに使う doctest を入れる(ne::doctest。ne のテストをビルドしないときも)" OFF )
 
 # 本来の対象は Windows + MSVC。それ以外(Linux の GCC / Clang)では、テストとそれに要るものだけをビルドする
 # (rhi と Win32 の部分はテスト用の偽物に置き換わる。並行処理を ThreadSanitizer で確かめるため)
