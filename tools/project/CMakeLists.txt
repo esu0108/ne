@@ -2,7 +2,7 @@
 # 画面はランチャー(tools/launcher)。テスト(tests/project)は画面なしでここを確認する
 
 # 公開した ne の場所。空なら、作るプロジェクトはこの ne のフォルダを FetchContent の SOURCE_DIR で使う
-set( NE_PROJECT_GIT_REPOSITORY "https://github.com/esu0108/ne.git" CACHE STRING "プロジェクトを作るときに既定で使う ne の Git の URL(空ならこの ne のフォルダ)" )
+set( NE_PROJECT_GIT_REPOSITORY "" CACHE STRING "プロジェクトを作るときに既定で使う ne の Git の URL(空ならこの ne のフォルダ)" )
 set( NE_PROJECT_GIT_TAG "v${PROJECT_VERSION}" CACHE STRING "プロジェクトを作るときに既定で使う ne のバージョンのタグ" )
 
 # 雛形を埋め込む .cpp(雛形のファイルが変わったら作り直す)
