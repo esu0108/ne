@@ -95,11 +95,17 @@ function( ne_add_assets target )
         endif()
     endforeach()
 
+    # 元ファイルは一覧のファイルで渡す(引数に並べると、数百個で Windows のコマンドラインの長さの上限 32767 文字を越え、
+    # ne_cook を起動できない: "The system cannot execute the specified program")。一覧は中身が変わったときだけ書き直される
+    set( source_list "${CMAKE_CURRENT_BINARY_DIR}/${target}_sources.txt" )
+    list( JOIN sources "\n" source_lines )
+    file( GENERATE OUTPUT "${source_list}" CONTENT "${source_lines}\n" )
+
     # 依存の全体(後から作ったメタファイル・glTF の .bin など)は ne_cook が depfile に書く。DEPENDS は初めのビルドの分
     add_custom_command(
         OUTPUT "${manifest}"
-        COMMAND ne_cook_cli --depfile "${manifest}.d" --source-root "${arg_SOURCE_ROOT}" --output "${output_dir}" ${sources}
-        DEPENDS ${depends} ne_cook_cli
+        COMMAND ne_cook_cli --depfile "${manifest}.d" --source-root "${arg_SOURCE_ROOT}" --output "${output_dir}" --list "${source_list}"
+        DEPENDS ${depends} "${source_list}" ne_cook_cli
         DEPFILE "${manifest}.d"
         COMMENT "[ne] アセットを変換中 (${target})"
         VERBATIM )

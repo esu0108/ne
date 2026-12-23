@@ -14,7 +14,9 @@
             "environment": { "VSLANG": "1033" },
             "cacheVariables": {
                 "CMAKE_C_COMPILER": "cl.exe",
-                "CMAKE_CXX_COMPILER": "cl.exe"
+                "CMAKE_CXX_COMPILER": "cl.exe",
+                "NE_PROJECT_GIT_REPOSITORY": "",
+                "NE_PROJECT_GIT_TAG": ""
             },
             "vendor": { "microsoft.com/VisualStudioSettings/CMake/1.0": { "hostOS": [ "Windows" ] } }
         },
@@ -35,6 +37,13 @@
             "inherits": "windows",
             "displayName": "Windows: Profile(最適化 + デバッグ情報)",
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Profile" }
+        },
+        {
+            "name": "windows-distribution",
+            "inherits": "windows-release",
+            "displayName": "Windows: 配布用(Release。ランチャーが作るプロジェクトは GitHub の ne を使う)",
+            "description": "リリースで配るランチャーをビルドする。新しいプロジェクトは GitHub の ne(タグ v<バージョン>)を FetchContent で取る。ほかのプリセットはこの ne のフォルダを使う",
+            "cacheVariables": { "NE_PROJECT_GIT_REPOSITORY": "https://github.com/esu0108/ne.git" }
         },
         {
             "name": "linux-tests",
@@ -68,6 +77,7 @@
         { "name": "windows-debug", "displayName": "Windows: Debug", "configurePreset": "windows-debug" },
         { "name": "windows-release", "displayName": "Windows: Release", "configurePreset": "windows-release" },
         { "name": "windows-profile", "displayName": "Windows: Profile", "configurePreset": "windows-profile" },
+        { "name": "windows-distribution", "displayName": "Windows: 配布用", "configurePreset": "windows-distribution" },
         { "name": "linux-asan", "configurePreset": "linux-asan" },
         { "name": "linux-tsan", "configurePreset": "linux-tsan" }
     ],

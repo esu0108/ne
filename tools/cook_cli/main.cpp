@@ -1,7 +1,9 @@
 // ne_cook: アセットを独自形式に変換するコマンドラインツール
 //
-//     ne_cook [--force] [--depfile <ファイル>] --source-root <フォルダ> --output <フォルダ> <元ファイル>...
+//     ne_cook [--force] [--depfile <ファイル>] --source-root <フォルダ> --output <フォルダ> [--list <ファイル>] <元ファイル>...
 //         --depfile: インデックス(asset_manifest.txt)が読むファイル(元ファイル・メタファイル・.bin)を Make の形で書く(CMake の DEPFILE)
+//         --list: 元ファイルの名前を 1 行に 1 つ書いたテキスト(UTF-8)。引数に並べた分に足す。元ファイルが多いと、引数に並べたのでは
+//                 Windows のコマンドラインの長さの上限(32767 文字)を越えて起動できない(cmake/ne_assets.cmake はこちらで渡す)
 //     ne_cook --brdf-lut <出力ファイル>   共通の BRDF の表を作る(engine/data/brdf_lut.bin。ne/asset/brdf_lut_format.h)
 //     ne_cook --source-root <フォルダ> --import <モデル> [--folder <行き先>]
 //         外のモデル(.gltf・.glb・.fbx)を <行き先>/<名前>/ に取り込む(Textures/・Materials/ も作る。ne/cook/model_folder.h)。
@@ -69,6 +71,29 @@ namespace
         return out;
     }
 
+    // 元ファイルの一覧(--list): 1 行に 1 つ(UTF-8。空の行は飛ばす)。読めなければ false
+    bool read_source_list( const std::filesystem::path& file, std::vector<std::filesystem::path>& sources )
+    {
+        std::ifstream in( file, std::ios::binary );
+        if( !in )
+        {
+            return false;
+        }
+        std::string line;
+        while( std::getline( in, line ) )
+        {
+            if( !line.empty() && line.back() == '\r' )
+            {
+                line.pop_back();
+            }
+            if( !line.empty() )
+            {
+                sources.push_back( ne::utf8_to_path( line ) );
+            }
+        }
+        return true;
+    }
+
     bool write_depfile( const std::filesystem::path& file, const std::filesystem::path& target, std::span<const std::filesystem::path> sources )
     {
         std::string text = depfile_path( target ) + ":";
@@ -92,7 +117,7 @@ namespace
 
     void print_usage()
     {
-        ne::log_info( "使い方: ne_cook [--force] [--depfile <ファイル>] --source-root <フォルダ> --output <フォルダ> <元ファイル>...\n"
+        ne::log_info( "使い方: ne_cook [--force] [--depfile <ファイル>] --source-root <フォルダ> --output <フォルダ> [--list <ファイル>] <元ファイル>...\n"
                       "        ne_cook --brdf-lut <出力ファイル>\n"
                       "        ne_cook --source-root <フォルダ> --import <モデル> [--folder <行き先>]\n"
                       "        ne_cook --source-root <フォルダ> --check-references <コードのフォルダ>..." );
@@ -209,6 +234,15 @@ int main( int argc, char** argv )
         else if( view == "--depfile" && i + 1 < argc )
         {
             depfile = argv[ ++i ];
+        }
+        else if( view == "--list" && i + 1 < argc )
+        {
+            const std::filesystem::path list( argv[ ++i ] );
+            if( !read_source_list( list, sources ) )
+            {
+                ne::log_error( "元ファイルの一覧を読めません: {}", ne::path_to_utf8( list ) );
+                return 1;
+            }
         }
         else if( view == "--brdf-lut" && i + 1 < argc )
         {

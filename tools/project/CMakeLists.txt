@@ -1,9 +1,19 @@
 # ne_project: ゲームのプロジェクトを作り、ビルドし、実行するライブラリ(ne/project/project.h)。雛形(templates/game)を埋め込む。
 # 画面はランチャー(tools/launcher)。テスト(tests/project)は画面なしでここを確認する
 
-# 公開した ne の場所。空なら、作るプロジェクトはこの ne のフォルダを FetchContent の SOURCE_DIR で使う
-set( NE_PROJECT_GIT_REPOSITORY "https://github.com/esu0108/ne.git" CACHE STRING "プロジェクトを作るときに既定で使う ne の Git の URL(空ならこの ne のフォルダ)" )
-set( NE_PROJECT_GIT_TAG "v${PROJECT_VERSION}" CACHE STRING "プロジェクトを作るときに既定で使う ne のバージョンのタグ" )
+# 公開した ne の場所。空なら、作るプロジェクトはこの ne のフォルダを FetchContent の SOURCE_DIR で使う。
+# リリースで配るランチャーは、プリセット windows-distribution(GitHub の URL を入れる)でビルドする
+set( NE_PROJECT_GIT_REPOSITORY "" CACHE STRING "プロジェクトを作るときに既定で使う ne の Git の URL(空ならこの ne のフォルダ)" )
+set( NE_PROJECT_GIT_TAG "" CACHE STRING "プロジェクトを作るときに既定で使う ne のタグ(空なら v<バージョン>)" )
+set( ne_project_git_tag "${NE_PROJECT_GIT_TAG}" )
+if( NOT ne_project_git_tag )
+    set( ne_project_git_tag "v${PROJECT_VERSION}" )   # キャッシュに入れない(入れると、バージョンを上げても前のタグが残る)
+endif()
+if( NE_PROJECT_GIT_REPOSITORY )
+    message( STATUS "[ne] ランチャーが作るプロジェクトの ne: ${NE_PROJECT_GIT_REPOSITORY}(タグ ${ne_project_git_tag})" )
+else()
+    message( STATUS "[ne] ランチャーが作るプロジェクトの ne: このフォルダ(${PROJECT_SOURCE_DIR})" )
+endif()
 
 # 雛形を埋め込む .cpp(雛形のファイルが変わったら作り直す)
 file( GLOB_RECURSE ne_project_template_files CONFIGURE_DEPENDS LIST_DIRECTORIES false "${CMAKE_CURRENT_SOURCE_DIR}/templates/game/*" )
@@ -60,7 +70,7 @@ file( CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/installation_value
 namespace ne::project::installation_values
 {
     inline constexpr std::string_view git_repository = R"ne(@NE_PROJECT_GIT_REPOSITORY@)ne";
-    inline constexpr std::string_view git_tag = R"ne(@NE_PROJECT_GIT_TAG@)ne";
+    inline constexpr std::string_view git_tag = R"ne(@ne_project_git_tag@)ne";
     inline constexpr std::string_view engine_folder = R"ne(@PROJECT_SOURCE_DIR@)ne";
     inline constexpr std::string_view engine_version = R"ne(@PROJECT_VERSION@)ne";
 }
