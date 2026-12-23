@@ -22,14 +22,13 @@ namespace ne::editor
         }
 
         // 境界の箱を画面に映した四角の中心(角がカメラの後ろなら、箱の中心を映した点)
-        std::optional<glm::vec2> screen_center( const ui::world_camera& camera, const world_box& box )
+        std::optional<glm::vec2> screen_center( const ui::world_camera& camera, const math::box& box )
         {
             glm::vec2 lo( std::numeric_limits<float>::max() );
             glm::vec2 hi( std::numeric_limits<float>::lowest() );
-            for( int corner = 0; corner < 8; ++corner )
+            for( u32 index = 0; index < 8; ++index )
             {
-                const glm::vec3 p( ( corner & 1 ) ? box.max.x : box.min.x, ( corner & 2 ) ? box.max.y : box.min.y, ( corner & 4 ) ? box.max.z : box.min.z );
-                const std::optional<glm::vec2> s = camera.to_screen( p );
+                const std::optional<glm::vec2> s = camera.to_screen( box.corner( index ) );
                 if( !s )
                 {
                     return camera.to_screen( box.center() );
@@ -53,7 +52,7 @@ namespace ne::editor
                 continue;
             }
             std::optional<glm::vec2> point;
-            if( const std::optional<world_box> box = mesh_bounds( registry, e ) )
+            if( const std::optional<math::box> box = mesh_bounds( registry, e ) )
             {
                 point = screen_center( camera, *box );
             }

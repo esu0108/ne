@@ -249,7 +249,7 @@ namespace ne::editor
 
     void scene_viewport::frame_selected( const selection& selected )
     {
-        const std::optional<world_box> box = selection_bounds( m_registry, selected.entities() );
+        const std::optional<math::box> box = selection_bounds( m_registry, selected.entities() );
         if( !box )
         {
             return;

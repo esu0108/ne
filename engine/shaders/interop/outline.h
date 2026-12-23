@@ -17,7 +17,7 @@ namespace ne
         // マスクを描くパスの定数(b1)。ルート定数(b0)は draw_constants(ne/interop/draw.h)、近い面はビューの定数(b2。ne/interop/view.h)
         struct outline_mask_frame
         {
-            float4x4 view_projection;   // ジッター無しの射影に、長方形を描く先いっぱいにコピーする行列(math::crop_matrix)を掛けたもの
+            float4x4 view_projection;   // ジッター無しの射影に、長方形を描く先いっぱいに広げる行列(math::crop_matrix)を掛けたもの
             uint     depth;             // scene_depth(物の陰の部分を見分ける。画面のピクセル = マスクのピクセル + origin)
             uint     origin_x;
             uint     origin_y;

@@ -61,7 +61,7 @@ namespace ne::math
         return m;
     }
 
-    // 画面の長方形(ピクセル。左上が原点、y は下向き)だけを [-1, 1] にコピーする行列。射影の前に掛けると、その長方形を
+    // 画面の長方形(ピクセル。左上が原点、y は下向き)だけを [-1, 1] に移す行列。射影の前に掛けると、その長方形を
     // 描く先いっぱいに描ける(gluPickMatrix の長方形版。1 ピクセルなら picking の行列)
     inline glm::mat4 crop_matrix( glm::vec2 origin, glm::vec2 size, glm::vec2 viewport )
     {
@@ -93,6 +93,45 @@ namespace ne::math
             }
         }
         return out;
+    }
+
+    // 軸に沿った箱(最小の角と最大の角)
+    struct box
+    {
+        glm::vec3 min = glm::vec3( 0.0f );
+        glm::vec3 max = glm::vec3( 0.0f );
+
+        glm::vec3 center() const noexcept { return ( min + max ) * 0.5f; }
+        float radius() const noexcept { return glm::length( max - min ) * 0.5f; }   // 外接球の半径
+
+        // 8 つの角の index 番目(index の 1・2・4 のビットが立っていれば、x・y・z は max の側)
+        glm::vec3 corner( u32 index ) const noexcept
+        {
+            return { ( index & 1u ) ? max.x : min.x, ( index & 2u ) ? max.y : min.y, ( index & 4u ) ? max.z : min.z };
+        }
+
+        // 内側が重なる(面が接するだけなら重ならない)
+        bool overlaps( const box& other ) const noexcept
+        {
+            return glm::all( glm::lessThan( min, other.max ) ) && glm::all( glm::lessThan( other.min, max ) );
+        }
+
+        // 両方を囲む箱
+        box merged( const box& other ) const noexcept { return { glm::min( min, other.min ), glm::max( max, other.max ) }; }
+    };
+
+    // 箱 b を行列 m で移し、それを囲む軸に沿った箱にする(8 つの角を移して囲む)
+    inline box transform_box( const glm::mat4& m, const box& b ) noexcept
+    {
+        const glm::vec3 first( m * glm::vec4( b.corner( 0 ), 1.0f ) );
+        box moved{ first, first };
+        for( u32 index = 1; index < 8; ++index )
+        {
+            const glm::vec3 p( m * glm::vec4( b.corner( index ), 1.0f ) );
+            moved.min = glm::min( moved.min, p );
+            moved.max = glm::max( moved.max, p );
+        }
+        return moved;
     }
 
     // 視錐台。平面は (法線, d) で、内側が dot( 法線, p ) + d >= 0。法線は正規化済み

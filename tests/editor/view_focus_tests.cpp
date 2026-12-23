@@ -53,7 +53,7 @@ TEST_CASE( "selection_bounds: 選んだものと子孫。メッシュの無い�
 
 TEST_CASE( "focus_position: 向きを保ち、箱を包む球が画角に収まる距離で中心を正面に見る" )
 {
-    const editor::world_box box{ glm::vec3( -1.0f ), glm::vec3( 1.0f ) };   // 半径 √3
+    const math::box box{ glm::vec3( -1.0f ), glm::vec3( 1.0f ) };   // 半径 √3
     const glm::quat looking_down_z( 1.0f, 0.0f, 0.0f, 0.0f );               // -Z を見る
     const float fov = glm::radians( 60.0f );
     const glm::vec3 p = editor::focus_position( looking_down_z, fov, 2.0f, box, 1.0f );
@@ -67,7 +67,7 @@ TEST_CASE( "focus_position: 向きを保ち、箱を包む球が画角に収ま�
 
     // 横を向いていても、中心は真正面
     const glm::quat side = glm::angleAxis( glm::half_pi<float>(), glm::vec3( 0, 1, 0 ) );   // -X を見る
-    const glm::vec3 q = editor::focus_position( side, fov, 1.0f, editor::world_box{ glm::vec3( 4.0f ), glm::vec3( 6.0f ) }, 1.0f );
+    const glm::vec3 q = editor::focus_position( side, fov, 1.0f, math::box{ glm::vec3( 4.0f ), glm::vec3( 6.0f ) }, 1.0f );
     CHECK( q.y == doctest::Approx( 5.0f ) );
     CHECK( q.z == doctest::Approx( 5.0f ) );
     CHECK( q.x > 6.0f );

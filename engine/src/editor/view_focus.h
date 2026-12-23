@@ -8,6 +8,7 @@
 // - focus_position(): 向きを保ったまま、箱を包む球が縦と横の画角に収まる距離(余白 margin 倍)で、中心を真正面に見る位置
 // - view_focus: 位置を duration 秒かけて滑らかに動かす(終わりで減速)。操作でカメラを動かしたら cancel()
 
+#include "ne/core/math.h"
 #include "ne/core/types.h"
 #include "ne/scene/components.h"
 
@@ -20,23 +21,15 @@
 
 namespace ne::editor
 {
-    struct world_box
-    {
-        glm::vec3 min = glm::vec3( 0.0f );
-        glm::vec3 max = glm::vec3( 0.0f );
-        glm::vec3 center() const noexcept { return ( min + max ) * 0.5f; }
-        float radius() const noexcept { return glm::length( max - min ) * 0.5f; }
-    };
-
     inline constexpr float point_radius = 0.5f;
 
     // e のメッシュ(読み終わったもの)の境界の箱をワールドへ(子孫は含めない)。メッシュが無いか読み込み中なら無し
-    std::optional<world_box> mesh_bounds( const entt::registry& registry, entt::entity e );
+    std::optional<math::box> mesh_bounds( const entt::registry& registry, entt::entity e );
 
     // 無ければ(選んでいない・どれも位置を持たない)無し
-    std::optional<world_box> selection_bounds( const entt::registry& registry, std::span<const entt::entity> selected );
+    std::optional<math::box> selection_bounds( const entt::registry& registry, std::span<const entt::entity> selected );
 
-    glm::vec3 focus_position( const glm::quat& rotation, float vertical_fov, float aspect, const world_box& box, float margin = 1.15f ) noexcept;
+    glm::vec3 focus_position( const glm::quat& rotation, float vertical_fov, float aspect, const math::box& box, float margin = 1.15f ) noexcept;
 
     class view_focus
     {

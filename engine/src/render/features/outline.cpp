@@ -52,7 +52,7 @@ namespace ne::render::features
         }
 
         // instances の境界球が画面に写る長方形(ピクセル)を margin だけ広げ、大きさを rect_granularity に切り上げて画面に
-        // 収めたもの。写らなければ無し。境界球を囲む箱の 8 つの角をコピーして囲む(箱がカメラの後ろにかかれば画面全体)
+        // 収めたもの。写らなければ無し。境界球を囲む箱の 8 つの角を画面に投影して囲む(箱がカメラの後ろにかかれば画面全体)
         std::optional<rhi::viewport> screen_rect( const gpu_scene& gpu, std::span<const u32> instances, const glm::mat4& view_projection,
                                                   u32 width, u32 height, float margin )
         {
@@ -62,10 +62,10 @@ namespace ne::render::features
             for( const u32 index : instances )
             {
                 const shader::instance& instance = gpu.instance_data()[ index ];
-                for( int corner = 0; corner < 8; ++corner )
+                const math::box bounds{ instance.bounds_center - glm::vec3( instance.bounds_radius ), instance.bounds_center + glm::vec3( instance.bounds_radius ) };
+                for( u32 corner_index = 0; corner_index < 8; ++corner_index )
                 {
-                    const glm::vec3 sign( corner & 1 ? 1.0f : -1.0f, corner & 2 ? 1.0f : -1.0f, corner & 4 ? 1.0f : -1.0f );
-                    const glm::vec4 clip = view_projection * glm::vec4( instance.bounds_center + sign * instance.bounds_radius, 1.0f );
+                    const glm::vec4 clip = view_projection * glm::vec4( bounds.corner( corner_index ), 1.0f );
                     if( clip.w <= 1e-4f )
                     {
                         return rhi::viewport{ .x = 0, .y = 0, .width = width, .height = height };
@@ -146,7 +146,7 @@ namespace ne::render::features
             }
 
         private:
-            // 選んだインスタンスを、長方形の大きさの MSAA のマスクに max で描き、resolve する(crop は長方形を描く先いっぱいにコピーする)
+            // 選んだインスタンスを、長方形の大きさの MSAA のマスクに max で描き、resolve する(crop は長方形を描く先いっぱいに広げる)
             rg_texture add_mask_pass( render_graph& graph, const render_view& view, const scene_source& source, const indirect_draw_list& list,
                                       rg_texture depth, const rhi::viewport& rect )
             {

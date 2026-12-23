@@ -7,13 +7,7 @@ namespace ne::terrain
 {
     namespace
     {
-        struct box
-        {
-            glm::vec3 min;
-            glm::vec3 max;
-        };
-
-        bool in_frustum( const math::frustum& frustum, const box& b ) noexcept
+        bool in_frustum( const math::frustum& frustum, const math::box& b ) noexcept
         {
             for( const glm::vec4& plane : frustum.planes )
             {
@@ -27,7 +21,7 @@ namespace ne::terrain
             return true;
         }
 
-        bool touches_sphere( const box& b, const glm::vec3& center, float radius ) noexcept
+        bool touches_sphere( const math::box& b, const glm::vec3& center, float radius ) noexcept
         {
             const glm::vec3 nearest = glm::clamp( center, b.min, b.max );
             const glm::vec3 d = nearest - center;
@@ -169,15 +163,15 @@ namespace ne::terrain
         const lod_query& query;
         std::vector<lod_node>& out;
 
-        box bounds_of( const lod_tree& tree, u32 level, u32 x, u32 z ) const
+        math::box bounds_of( const lod_tree& tree, u32 level, u32 x, u32 z ) const
         {
-            box b;
+            math::box b;
             tree.node_bounds( level, x, z, b.min, b.max );
             return b;
         }
 
         // 穴の縁より内側に収まる(選ばない)
-        bool in_hole( const box& b ) const
+        bool in_hole( const math::box& b ) const
         {
             return b.min.x > query.hole_min.x && b.min.z > query.hole_min.y && b.max.x < query.hole_max.x && b.max.z < query.hole_max.y;
         }
@@ -208,7 +202,7 @@ namespace ne::terrain
 
     void lod_tree::select_node( select_state& state, u32 level, u32 x, u32 z ) const
     {
-        const box b = state.bounds_of( *this, level, x, z );
+        const math::box b = state.bounds_of( *this, level, x, z );
         if( !in_frustum( state.query.frustum, b ) || state.in_hole( b ) || ( state.query.water && !state.wet( *this, level, x, z ) ) )
         {
             return;
@@ -230,7 +224,7 @@ namespace ne::terrain
         {
             for( u32 cx = x * 2; cx < std::min( x * 2 + 2, children.nodes_x ); ++cx )
             {
-                const box cb = state.bounds_of( *this, level - 1, cx, cz );
+                const math::box cb = state.bounds_of( *this, level - 1, cx, cz );
                 if( touches_sphere( cb, state.query.lod_position, finer ) )
                 {
                     select_node( state, level - 1, cx, cz );
