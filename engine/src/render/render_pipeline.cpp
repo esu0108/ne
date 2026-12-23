@@ -317,8 +317,22 @@ namespace ne::render
 
     void render_pipeline::build( render_graph& graph, rg_blackboard& blackboard, const render_view& view )
     {
+        bool depth_built = false;
         for( slot& s : m_slots )
         {
+            if( s.phase == render_phase::opaque && !depth_built )
+            {
+                // デプスプリパス: opaque の機能の深度を、opaque のどの build() よりも前に描く(render_feature::build_depth())
+                for( slot& opaque : m_slots )
+                {
+                    if( opaque.phase == render_phase::opaque )
+                    {
+                        graph.set_scope( opaque.id );
+                        opaque.feature->build_depth( graph, blackboard, view );
+                    }
+                }
+                depth_built = true;
+            }
             graph.set_scope( s.id );
             s.feature->build( graph, blackboard, view );
         }

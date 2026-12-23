@@ -246,6 +246,11 @@ namespace ne::rhi
         return m_impl->lost;
     }
 
+    void* device::native_device() const noexcept
+    {
+        return m_impl->d3d.get();
+    }
+
     device::device( std::unique_ptr<impl> device_impl ) : m_impl( std::move( device_impl ) ) {}
 
     device::~device() = default;
@@ -268,6 +273,24 @@ namespace ne::rhi
     u64 device::frame_number() const noexcept
     {
         return m_impl->frame_number;
+    }
+
+    driver_optimization_state device::set_driver_optimization( driver_optimization mode )
+    {
+        impl& d = *m_impl;
+        if( !d.d3d6 )
+        {
+            return driver_optimization_state::unsupported;
+        }
+        const D3D12_BACKGROUND_PROCESSING_MODE processing = mode == driver_optimization::always ? D3D12_BACKGROUND_PROCESSING_MODE_ALLOW_INTRUSIVE_MEASUREMENTS
+                                                                                                : D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED;
+        BOOL more = FALSE;
+        if( !d.check( d.d3d6->SetBackgroundProcessingMode( processing, D3D12_MEASUREMENTS_ACTION_KEEP_ALL, nullptr, &more ),
+                      "ID3D12Device6::SetBackgroundProcessingMode" ) )
+        {
+            return driver_optimization_state::unsupported;
+        }
+        return more ? driver_optimization_state::working : driver_optimization_state::finished;
     }
 
     void device::wait_idle()

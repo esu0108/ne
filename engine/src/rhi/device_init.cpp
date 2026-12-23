@@ -243,6 +243,7 @@ namespace ne::rhi
         }
         set_debug_name( d3d.get(), "ne.device" );
         (void)d3d.as( d3d16 );
+        (void)d3d.as( d3d6 );
         return {};
     }
 

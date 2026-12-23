@@ -50,6 +50,6 @@ namespace ne::render
         std::vector<pick_hit> hits;
     };
 
-    // 出力先の点 pixel だけを [-1, 1] の 1 画素にコピーする行列(view_projection の前に掛ける。gluPickMatrix と同じ)
+    // 出力先の点 pixel だけを [-1, 1] の 1 画素に移す行列(view_projection の前に掛ける。gluPickMatrix と同じ)
     glm::mat4 pick_matrix( glm::vec2 pixel, glm::vec2 viewport ) noexcept;
 }

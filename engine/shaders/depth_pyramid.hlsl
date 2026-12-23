@@ -1,4 +1,5 @@
 // 深度のピラミッド(ne/interop/screen_trace.h の level 1〜):セルごとに、受け持つ所の一番手前の深度(reversed-Z なので最大)。
+// farthest のときは一番奥(最小。物体が隠れているかを調べる)。
 // 1 回のディスパッチで 4 段まで: 1 スレッドが読む段の 2x2 から 1 セルを作り、グループの中で 8x8 → 4x4 → 2x2 → 1x1 とまとめる。
 // 読む段の端の外は端の値を繰り返す(大きさは ceil で半分にしていく)
 #include "ne/bindless.hlsli"
@@ -25,6 +26,9 @@ float load_source( int2 cell )
     return g_source[ clamped ];
 }
 
+// 2 つの深度のうち残すほう
+float keep( float a, float b ) { return g_pyramid.farthest != 0u ? min( a, b ) : max( a, b ); }
+
 // 読む段から level + 1 段下の段のセル cell に書く(大きさの外は書かない)
 void store_level( uint level, uint2 cell, float value )
 {
@@ -48,10 +52,10 @@ void depth_pyramid_cs( uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID 
 {
     const uint2 cell = group.xy * ne::shader::depth_pyramid_group_size + local.xy;
     const int2 corner = int2( cell * 2u );
-    float nearest = max( max( load_source( corner ), load_source( corner + int2( 1, 0 ) ) ),
-                         max( load_source( corner + int2( 0, 1 ) ), load_source( corner + int2( 1, 1 ) ) ) );
-    store_level( 0u, cell, nearest );
-    g_cells[ local.y ][ local.x ] = nearest;
+    float value = keep( keep( load_source( corner ), load_source( corner + int2( 1, 0 ) ) ),
+                          keep( load_source( corner + int2( 0, 1 ) ), load_source( corner + int2( 1, 1 ) ) ) );
+    store_level( 0u, cell, value );
+    g_cells[ local.y ][ local.x ] = value;
 
     [unroll]
     for( uint level = 1u; level < ne::shader::depth_pyramid_levels_per_pass; ++level )
@@ -62,14 +66,14 @@ void depth_pyramid_cs( uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID 
         const bool owner = all( ( local.xy & ( stride - 1u ) ) == 0u );
         if( owner )
         {
-            nearest = max( max( g_cells[ local.y ][ local.x ], g_cells[ local.y ][ local.x + offset ] ),
-                           max( g_cells[ local.y + offset ][ local.x ], g_cells[ local.y + offset ][ local.x + offset ] ) );
+            value = keep( keep( g_cells[ local.y ][ local.x ], g_cells[ local.y ][ local.x + offset ] ),
+                            keep( g_cells[ local.y + offset ][ local.x ], g_cells[ local.y + offset ][ local.x + offset ] ) );
         }
         GroupMemoryBarrierWithGroupSync();
         if( owner )
         {
-            g_cells[ local.y ][ local.x ] = nearest;
-            store_level( level, cell >> level, nearest );
+            g_cells[ local.y ][ local.x ] = value;
+            store_level( level, cell >> level, value );
         }
     }
 }

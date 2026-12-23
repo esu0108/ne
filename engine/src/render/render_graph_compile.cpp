@@ -1,4 +1,4 @@
-// レンダーグラフの compile(): 使われないパスを外す → 寿命と用途 → 状態の遷移 → エイリアシング → 実体を割り当てる。
+// レンダーグラフの compile(): 使われないパスを外す → 動かすキュー → 寿命と用途 → 状態の遷移 → エイリアシング → 実体を割り当てる。
 // 宣言が前のフレームと同じなら、前の結果を使い回す(render_graph_plan.cpp)
 
 #include "render/render_graph_impl.h"
@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <format>
+#include <span>
 
 namespace ne::render
 {
@@ -70,17 +71,112 @@ namespace ne::render
         }
     }
 
+    // async_compute のパスを compute キューで動かすのは、その間に graphics キューが進められるパスがあるときだけにする。
+    // 無ければ、どちらかのキューが止まっているだけで、キューの受け渡しの時間が余計にかかる
+    void render_graph::impl::choose_queues()
+    {
+        for( pass_node& pass : m_passes )
+        {
+            pass.plan.exec_queue = m_async_compute ? pass.queue : queue_type::graphics;
+        }
+        const u32 count = static_cast<u32>( m_passes.size() );
+        const auto runs_on = [ & ]( u32 p, queue_type queue ) { return !m_passes[ p ].plan.culled && m_passes[ p ].plan.exec_queue == queue; };
+
+        std::vector<bool> waits( count, false );   // compute キューの結果を待つ graphics のパス(その前までの graphics を送信する)
+        u32 submitted = 0;                         // これより前の graphics のパスは、もう送信してある
+        for( u32 p = 0; p < count; ++p )
+        {
+            if( !runs_on( p, queue_type::async_compute ) )
+            {
+                submitted = waits[ p ] ? p : submitted;
+                continue;
+            }
+            // 間に graphics のパスを挟まない compute のパスの並び [p, end) を、まとめて決める
+            u32 end = p + 1;
+            while( end < count && !runs_on( end, queue_type::graphics ) )
+            {
+                ++end;
+            }
+            const auto [ previous, next ] = graphics_neighbors( p, end );
+            // 待つ相手をここで送信するなら、それより前のパスとは並ばない
+            const bool submits_here = previous != no_index && previous >= submitted;
+            u32 beside = submits_here ? p : submitted;
+            while( beside < next && !runs_on( beside, queue_type::graphics ) )
+            {
+                ++beside;
+            }
+            if( beside < next )
+            {
+                submitted = submits_here ? p : submitted;
+                if( next < count )
+                {
+                    waits[ next ] = true;
+                }
+            }
+            else
+            {
+                for( u32 i = p; i < end; ++i )
+                {
+                    m_passes[ i ].plan.exec_queue = queue_type::graphics;
+                }
+            }
+            p = end - 1;
+        }
+    }
+
+    // compute のパスの並び [first, end) が待つ、直前の graphics のパス(無ければ no_index)と、並びの結果を待つ、
+    // 直後の graphics のパス(無ければパスの数)
+    std::pair<u32, u32> render_graph::impl::graphics_neighbors( u32 first, u32 end ) const
+    {
+        const u32 count = static_cast<u32>( m_passes.size() );
+        std::vector<bool> used( m_resources.size(), false );
+        std::vector<bool> written( m_resources.size(), false );
+        for( u32 p = first; p < end; ++p )
+        {
+            const pass_node& pass = m_passes[ p ];
+            for( u32 a = pass.first_access; a < pass.first_access + pass.access_count && !pass.plan.culled; ++a )
+            {
+                used[ m_accesses[ a ].resource ] = true;
+                written[ m_accesses[ a ].resource ] = written[ m_accesses[ a ].resource ] || is_write( m_accesses[ a ].access );
+            }
+        }
+        // 読み取りどうしでも、キューが違うと状態の遷移が要るので待つ(遷移しない加速構造だけは待たない)
+        const auto depends = [ & ]( u32 p ) {
+            const pass_node& pass = m_passes[ p ];
+            if( pass.plan.culled || pass.plan.exec_queue != queue_type::graphics )
+            {
+                return false;
+            }
+            const std::span<const access_record> accesses( m_accesses.data() + pass.first_access, pass.access_count );
+            return std::ranges::any_of( accesses, [ & ]( const access_record& access ) {
+                return used[ access.resource ] && ( access.kind != resource_kind::acceleration_structure ||
+                                                    is_write( access.access ) || written[ access.resource ] );
+            } );
+        };
+        u32 previous = first;
+        while( previous > 0 && !depends( previous - 1 ) )
+        {
+            --previous;
+        }
+        u32 next = end;
+        while( next < count && !depends( next ) )
+        {
+            ++next;
+        }
+        return { previous > 0 ? previous - 1 : no_index, next };
+    }
+
     void render_graph::impl::compute_lifetimes()
     {
         for( u32 p = 0; p < m_passes.size(); ++p )
         {
             pass_node& pass = m_passes[ p ];
-            pass.plan.exec_queue = pass.queue == queue_type::async_compute && m_async_compute ? queue_type::async_compute : queue_type::graphics;
             if( pass.plan.culled )
             {
                 continue;
             }
-            if( pass.plan.exec_queue == queue_type::async_compute && ( pass.color_count > 0 || pass.has_depth ) )
+            // 宣言の誤りは、実際に動かすキュー(前後のパスで変わる)でなく、宣言のキューで見る
+            if( pass.queue == queue_type::async_compute && ( pass.color_count > 0 || pass.has_depth ) )
             {
                 m_errors.push_back( std::format( "{}パス {}: compute キューのパスに描画のターゲットは使えません",
                                                  detail::scope_prefix( pass.scope ), pass.name ) );
@@ -114,7 +210,7 @@ namespace ne::render
                 continue;
             }
             const pass_node& pass = m_passes[ resource.plan.first_pass ];
-            if( pass.plan.exec_queue == queue_type::async_compute )
+            if( pass.queue == queue_type::async_compute )
             {
                 m_errors.push_back( std::format( "{}パス {}: {} は描く先として使うので、compute キューで使い始められません"
                                                  "(graphics キューで初期化します。最初のパスを graphics キューにしてください)",
@@ -542,6 +638,7 @@ namespace ne::render
             }
         }
         cull_passes();
+        choose_queues();
         compute_lifetimes();
         check_persistent_usage();
         if( m_errors.empty() )

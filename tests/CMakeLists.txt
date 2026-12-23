@@ -10,7 +10,7 @@
 #   ne_project_tests  ゲームのプロジェクトの雛形とコマンドライン(NE_BUILD_TOOLS のとき)
 #   ne_launcher_tests ランチャーのページ(NE_BUILD_TOOLS のとき)
 #   ne_bench          速さの計測(bench/。NE_BUILD_BENCHES のとき。doctest ではない実行ファイルで、ctest には入れない。偽の rhi と platform の上で UI・エディタ・描画の CPU 側を測る)
-#   ne_gpu_tests      GPU の結果(環境のベイク、device を 2 つのスレッドから使う、浅水方程式の水を CPU 版と比べる。Windows だけ。本物の GPU を使い、無ければ Skipped)
+#   ne_gpu_tests      GPU の結果(環境のベイク、device を 2 つのスレッドから使う、外部のコンピュートキューと並行して使う、浅水方程式の水を CPU 版と比べる。Windows だけ。本物の GPU を使い、無ければ Skipped)
 #
 # Windows: ctest -C Debug、または Visual Studio のテストエクスプローラー
 # Linux:   CMakePresets.json の linux-asan / linux-tsan(cmake --workflow --preset linux-tsan)
@@ -192,6 +192,7 @@ ne_add_test( ne_runtime_tests
     runtime/renderer/light_probe_planner_tests.cpp
     runtime/renderer/light_probe_tests.cpp
     runtime/renderer/light_probe_trace_tests.cpp
+    runtime/renderer/occlusion_tests.cpp
     runtime/renderer/lightmap_bake_tests.cpp
     runtime/renderer/lod_tests.cpp
     runtime/renderer/outline_tests.cpp
@@ -382,7 +383,7 @@ add_test( NAME ne_cmake_path_encoding
 # GPU の結果を確認するテスト(Windows・D3D12。偽の rhi ではなく ne をリンクする)。
 # GPU を使えなければ main(gpu/gpu_main.cpp)が GPU の組を飛ばし、終わりのコード 77 で ctest に Skipped と出す
 if( NE_FULL_BUILD AND NE_BUILD_TOOLS )
-    add_executable( ne_gpu_tests gpu/gpu_main.cpp gpu/gpu_device.cpp gpu/environment_bake_tests.cpp gpu/device_thread_tests.cpp gpu/shallow_water_gpu_tests.cpp )
+    add_executable( ne_gpu_tests gpu/gpu_main.cpp gpu/gpu_device.cpp gpu/environment_bake_tests.cpp gpu/device_thread_tests.cpp gpu/native_device_tests.cpp gpu/shallow_water_gpu_tests.cpp )
     target_link_libraries( ne_gpu_tests PRIVATE ne ne_terrain ne_cook_gpu ne_doctest ne_bcdec ne_glm )
     target_include_directories( ne_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" )   # support/read_file.h
     target_compile_definitions( ne_gpu_tests PRIVATE NE_TEST_BRDF_LUT="${PROJECT_SOURCE_DIR}/engine/data/brdf_lut.bin" )

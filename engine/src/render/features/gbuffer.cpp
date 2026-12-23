@@ -1,5 +1,6 @@
 // ne.gbuffer(opaque): 常駐描画シーンを GPU 駆動で描き、GBuffer を書く。
-// 先に深度のプリパス(gbuffer.depth)で深度だけを書き、GBuffer は深度が等しいピクセルだけを描く(重ね描きでシェーディングしない)。
+// 先に深度のプリパス(gbuffer.depth。render_feature::build_depth())で scene_depth を作って深度だけを書き、GBuffer は深度が等しいピクセルだけを
+// 描く(重ね描きでシェーディングしない)。ほかの opaque の機能(地形・木など)のプリパスもこの深度に描き足すので、それらに隠れた物も描かない。
 // ピクセルを捨てる(アルファで抜く、LOD の切り替えのディザ)のはプリパスだけで、GBuffer のパイプラインは捨てない。
 // パラメータ: show_lod(基本色を LOD の色にする。デバッグ)
 // ライトマップ: view.parameters の lightmap_view を読み終わっていれば、割り当てのある物の間接光のディフューズを scene_color に足す
@@ -17,6 +18,8 @@
 #include "ne/render/slots.h"
 
 #include "interop/gbuffer.h"
+
+#include <utility>
 
 
 namespace ne::render::features
@@ -39,17 +42,45 @@ namespace ne::render::features
 
             void parameters( parameter_list& list ) override { list.add( "show_lod", m_show_lod ); }
 
-            void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
+            // デプスプリパス(scene_depth を作って深度だけを書く)。ほかの opaque の機能のプリパスが、この深度に描き足す
+            void build_depth( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
             {
                 const scene_source source = view.parameters.get<scene_source>();
-                indirect_draw_list list;
+                m_list = {};
                 if( source.scene && source.indirect )
                 {
                     // メインのカメラなので、選んだ LOD を残す(次のフレームと影のパスが読む)
-                    list = source.indirect->add_cull_passes( graph, *source.scene, math::extract_frustum( view.camera.view_projection ), "gbuffer",
-                                                           { .lod = lod_selection::from( view, 0, true ) } );
+                    m_list = source.indirect->add_cull_passes( graph, *source.scene, math::extract_frustum( view.camera.view_projection ), "gbuffer",
+                                                             { .lod = lod_selection::from( view, 0, true ) } );
                 }
+                struct depth_data
+                {
+                    rg_texture depth;
+                };
+                const depth_data& depth = graph.add_pass<depth_data>(
+                    "gbuffer.depth", queue_type::graphics,
+                    [ & ]( rg_builder& builder, depth_data& d ) {
+                        d.depth = builder.create_texture( "scene_depth", { .width = view.width, .height = view.height, .format = rhi::format::d32_float } );
+                        builder.depth_target( d.depth, { .load = rhi::load_op::clear } );
+                        if( m_list )
+                        {
+                            source.indirect->read( builder, m_list );
+                        }
+                    },
+                    [ draws = m_depth.draws(), list = m_list, indirect = source.indirect ]( const depth_data&, rg_context& context ) {
+                        if( list )
+                        {
+                            draws.draw( context, *indirect, list );
+                        }
+                    } );
+                blackboard.set( slots::scene_depth, depth.depth );
+            }
 
+            void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
+            {
+                const scene_source source = view.parameters.get<scene_source>();
+                const indirect_draw_list list = std::exchange( m_list, {} );
+                const rg_texture scene_depth = blackboard.find( slots::scene_depth );   // プリパスの深度(ほかの機能が描き足したもの)
                 shader::gbuffer_frame frame = make_frame( m_show_lod );
                 const lightmap_view* view_lightmap = view.parameters.find<lightmap_view>();
                 const gpu_lightmap* lightmap = view_lightmap ? view_lightmap->lightmap.get() : nullptr;
@@ -60,28 +91,6 @@ namespace ne::render::features
                     frame.lightmap_page_count = lightmap->page_count;
                     instance_lightmaps = graph.import_buffer( "gpu_scene.instance_lightmaps", source.scene->tables().instance_lightmaps );
                 }
-
-                // 深度のプリパス
-                struct depth_data
-                {
-                    rg_texture depth;
-                };
-                const depth_data& depth = graph.add_pass<depth_data>(
-                    "gbuffer.depth", queue_type::graphics,
-                    [ & ]( rg_builder& builder, depth_data& d ) {
-                        d.depth = builder.create_texture( "scene_depth", { .width = view.width, .height = view.height, .format = rhi::format::d32_float } );
-                        builder.depth_target( d.depth, { .load = rhi::load_op::clear } );
-                        if( list )
-                        {
-                            source.indirect->read( builder, list );
-                        }
-                    },
-                    [ draws = m_depth.draws(), list, indirect = source.indirect ]( const depth_data&, rg_context& context ) {
-                        if( list )
-                        {
-                            draws.draw( context, *indirect, list );
-                        }
-                    } );
 
                 struct pass_data
                 {
@@ -112,7 +121,7 @@ namespace ne::render::features
                         builder.color_target( d.d, rhi::load_op::discard );
                         builder.color_target( d.color, rhi::load_op::clear, view.background );
                         builder.color_target( d.motion, rhi::load_op::clear );   // 背景は 0
-                        builder.depth_target( depth.depth, { .load = rhi::load_op::load, .read_only = true } );
+                        builder.depth_target( scene_depth, { .load = rhi::load_op::load, .read_only = true } );
                         if( list )
                         {
                             source.indirect->read( builder, list );
@@ -139,7 +148,7 @@ namespace ne::render::features
                 blackboard.set( slots::gbuffer_c, data.c );
                 blackboard.set( slots::gbuffer_d, data.d );
                 blackboard.set( slots::scene_color, data.color );
-                blackboard.set( slots::scene_depth, depth.depth );
+                blackboard.set( slots::scene_depth, scene_depth );
                 blackboard.set( slots::motion_vectors, data.motion );
             }
 
@@ -153,6 +162,7 @@ namespace ne::render::features
             }
 
             class_pipelines m_depth;     // 深度のプリパス
+            indirect_draw_list m_list;   // build_depth() で選んだ物(同じビューの build() が描く)
             class_pipelines m_gbuffer;
             bool m_show_lod = false;
         };

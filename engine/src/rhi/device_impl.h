@@ -270,6 +270,7 @@ namespace ne::rhi
         com_ptr<ID3D12Device> d3d;
         com_ptr<ID3D12Device16> d3d16;   // CheckFeatureSupport1 用(無ければ空)
         com_ptr<ID3D12Device5> d3d5;     // レイトレーシング(DXR が無ければ空)
+        com_ptr<ID3D12Device6> d3d6;     // SetBackgroundProcessingMode 用(無ければ空)
         com_ptr<ID3D12InfoQueue1> info_queue;
         DWORD info_queue_cookie = 0;
         D3D12MA::Allocator* allocator = nullptr;

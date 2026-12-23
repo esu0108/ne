@@ -480,6 +480,10 @@ namespace ne::rhi
         return m_impl->lost;
     }
 
+    void* device::native_device() const noexcept { return nullptr; }   // D3D12 のデバイスは無い
+
+    driver_optimization_state device::set_driver_optimization( driver_optimization ) { return driver_optimization_state::unsupported; }
+
     u64 device::frame_number() const noexcept { return m_impl->frame_number; }
 
     gpu_timer_results device::timer_results() const noexcept

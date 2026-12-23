@@ -237,6 +237,7 @@ add_library( ne_render STATIC
     src/render/mesh_table.cpp
     src/render/parameter.cpp
     src/render/render_feature.cpp
+    src/render/depth_pyramid.cpp
     src/render/render_graph.cpp
     src/render/render_graph_builder.cpp
     src/render/render_graph_compile.cpp
@@ -257,6 +258,7 @@ target_sources( ne_render
         include/ne/render/blackboard.h
         include/ne/render/builtin_features.h
         include/ne/render/depth_of_field.h
+        include/ne/render/depth_pyramid.h
         include/ne/render/atmosphere.h
         include/ne/render/environment.h
         include/ne/render/environment_bake.h
@@ -341,6 +343,7 @@ target_sources( ne_render
         shaders/ne/interop/local_shadows.h
         shaders/ne/interop/material.h
         shaders/ne/interop/mesh.h
+        shaders/ne/interop/occlusion.h
         shaders/ne/interop/octahedral.h
         shaders/ne/interop/raytracing.h
         shaders/ne/interop/sampling.h
@@ -1197,7 +1200,7 @@ if( NE_FULL_BUILD )
         shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/light_probes.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/light_probe_capture.hlsl shaders/light_probe_project.hlsl shaders/light_probe_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
         shaders/shadow.hlsl shaders/gtao.hlsl shaders/debug_view.hlsl shaders/taa.hlsl shaders/depth_of_field.hlsl shaders/motion_blur.hlsl shaders/environment_capture.hlsl shaders/exposure.hlsl shaders/bloom.hlsl
         shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
-        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/raytrace_debug.hlsl shaders/light_probe_blocks.hlsli shaders/bake_shading.hlsli shaders/light_probe_shading.hlsli shaders/light_probe_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
+        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/ne/occlusion.hlsli shaders/raytrace_debug.hlsl shaders/light_probe_blocks.hlsli shaders/bake_shading.hlsli shaders/light_probe_shading.hlsli shaders/light_probe_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl
         shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl

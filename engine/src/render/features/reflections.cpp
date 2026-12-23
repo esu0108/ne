@@ -20,11 +20,11 @@
 
 #include "render/features/bake_lighting.h"
 
+#include "ne/render/depth_pyramid.h"
 #include "ne/render/gpu_scene.h"
 #include "ne/render/scene_raytracing.h"
 #include "ne/render/slots.h"
 
-#include "interop/depth_pyramid.h"
 #include "interop/reflections.h"
 #include "ne/interop/screen_trace.h"
 
@@ -80,7 +80,6 @@ namespace ne::render::features
             rhi::unique_pipeline trace;    // hybrid: 画面内 + DXR 1.1(対応していなければ空)
             rhi::unique_pipeline rays;     // raytrace: DXR 1.1 だけ(対応していなければ空)
             rhi::unique_pipeline screen;   // 画面内だけ
-            rhi::unique_pipeline pyramid;
             rhi::unique_pipeline temporal;
             rhi::unique_pipeline spatial;
             rhi::unique_pipeline upsample;
@@ -174,7 +173,7 @@ namespace ne::render::features
         class reflections_feature final : public render_feature
         {
         public:
-            explicit reflections_feature( reflections_pipelines pipelines ) : m_pipelines( std::move( pipelines ) ) {}
+            reflections_feature( reflections_pipelines pipelines, depth_pyramid pyramid ) : m_pipelines( std::move( pipelines ) ), m_pyramid( std::move( pyramid ) ) {}
 
             void parameters( parameter_list& list ) override
             {
@@ -224,7 +223,7 @@ namespace ne::render::features
                 inputs.kind = *kind;
                 if( searches_screen( inputs.kind ) )
                 {
-                    inputs.screen.pyramid = add_depth_pyramid( graph, layout, surface.depth );
+                    inputs.screen.pyramid = m_pyramid.add( graph, surface.depth, "reflections.depth_pyramid" );
                 }
 
                 const traced_textures traced = add_trace( graph, blackboard, layout, inputs );
@@ -300,61 +299,8 @@ namespace ne::render::features
                                  .full_width = depth.width,
                                  .full_height = depth.height,
                                  .padding = 0 };
-                layout.pyramid_levels = shader::screen_trace::pyramid_levels( depth.width, depth.height );
+                layout.pyramid_levels = depth_pyramid::levels( depth.width, depth.height );
                 return layout;
-            }
-
-            // 深度のピラミッド(level 1〜。1 回のディスパッチで 4 段ずつ、2 回目は 1 回目の一番粗い段を読む)
-            rg_texture add_depth_pyramid( render_graph& graph, const reflections_layout& layout, rg_texture depth ) const
-            {
-                struct pyramid_data
-                {
-                    rg_texture depth;
-                    rg_texture pyramid;
-                };
-                const u32 width = layout.frame.full_width;
-                const u32 height = layout.frame.full_height;
-                const rg_texture_desc desc{ .width = shader::screen_trace::level_size( width, 1 ),
-                                            .height = shader::screen_trace::level_size( height, 1 ),
-                                            .format = rhi::format::r32_float,
-                                            .mip_levels = layout.pyramid_levels };
-                return graph
-                    .add_pass<pyramid_data>(
-                        "reflections.depth_pyramid", queue_type::graphics,
-                        [ & ]( rg_builder& builder, pyramid_data& d ) {
-                            d.depth = builder.read( depth );
-                            d.pyramid = builder.write( builder.create_texture( "reflections.depth_pyramid", desc ) );
-                        },
-                        [ pipeline = m_pipelines.pyramid.get(), width, height, levels = layout.pyramid_levels ]( const pyramid_data& d,
-                                                                                                              rg_context& context ) {
-                            constexpr u32 per_pass = shader::depth_pyramid_levels_per_pass;
-                            for( u32 first = 0; first < levels; first += per_pass )
-                            {
-                                // 書く段は u0〜u3(mip first〜)、2 回目からは前の一番粗い段を u4 で読む
-                                std::array<rhi::unordered_access_view, per_pass + 1> uavs = {};
-                                const u32 count = std::min( levels - first, per_pass );
-                                for( u32 i = 0; i < count; ++i )
-                                {
-                                    uavs[ i ] = context.uav( d.pyramid, first + i );
-                                }
-                                if( first > 0 )
-                                {
-                                    uavs[ per_pass ] = context.uav( d.pyramid, first - 1 );
-                                    const std::array barrier = { rhi::resource_barrier::uav( rhi::resource_ref( context.texture( d.pyramid ) ) ) };
-                                    context.commands().barriers( barrier );
-                                }
-                                // 読む段は level first(0 なら scene_depth)
-                                const shader::depth_pyramid_constants constants{
-                                    .source = first == 0 ? context.bindless( d.depth ) : shader::invalid_index,
-                                    .source_width = shader::screen_trace::level_size( width, first ),
-                                    .source_height = shader::screen_trace::level_size( height, first ),
-                                    .levels = count };
-                                dispatch_pixels( bind_compute( context, pipeline, constants, uavs ),
-                                                 shader::screen_trace::level_size( width, first + 1 ),
-                                                 shader::screen_trace::level_size( height, first + 1 ), shader::depth_pyramid_group_size );
-                            }
-                        } )
-                    .pyramid;
             }
 
             // トレース。reflection_source は 2 つの役を持つ: デバッグ表示(ne.debug.reflections の source)と、hybrid の次のフレームの
@@ -582,21 +528,26 @@ namespace ne::render::features
             }
 
             reflections_pipelines m_pipelines;   // trace は DXR 1.1 に対応していなければ空
+            depth_pyramid m_pyramid;
             reflections_settings m_settings;
         };
     }
 
     static feature_result create_reflections( const feature_context& context )
     {
-        auto pipelines = create_compute_pipelines( context, "ne.reflections_screen.cs", "ne.depth_pyramid.cs", "ne.reflections_temporal.cs",
-                                                   "ne.reflections_spatial.cs", "ne.reflections_upsample.cs" );
+        auto pipelines = create_compute_pipelines( context, "ne.reflections_screen.cs", "ne.reflections_temporal.cs", "ne.reflections_spatial.cs",
+                                                   "ne.reflections_upsample.cs" );
         if( !pipelines )
         {
             return pipelines.error();
         }
-        auto& [ screen, pyramid, temporal, spatial, upsample ] = *pipelines;
+        auto pyramid = depth_pyramid::create( context );
+        if( !pyramid )
+        {
+            return pyramid.error();
+        }
+        auto& [ screen, temporal, spatial, upsample ] = *pipelines;
         reflections_pipelines created{ .screen = std::move( screen ),
-                                       .pyramid = std::move( pyramid ),
                                        .temporal = std::move( temporal ),
                                        .spatial = std::move( spatial ),
                                        .upsample = std::move( upsample ) };
@@ -611,7 +562,7 @@ namespace ne::render::features
             created.trace = std::move( trace );
             created.rays = std::move( rays );
         }
-        return std::make_unique<reflections_feature>( std::move( created ) );
+        return std::make_unique<reflections_feature>( std::move( created ), std::move( pyramid ).value() );
     }
 }
 

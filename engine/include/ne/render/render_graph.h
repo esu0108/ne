@@ -30,7 +30,8 @@
 //
 // 実装の範囲:
 // - パスは宣言の順に記録する(並べ替えない)。async_compute のパスは compute キューに記録し、キューをまたぐ依存が
-//   あるところだけ送信して GPU 上で待つ。
+//   あるところだけ送信して GPU 上で待つ。その間に graphics キューが進められるパスが無ければ、async_compute のパスも
+//   graphics キューで動かす(並ばないのに、キューの受け渡しの時間だけがかかるため)。
 // - 一時リソースはプールから確保し、寿命が重ならないものは実体を使い回すか、同じ GPU メモリに重ねて置く
 //   (エイリアシング)。
 // - バリアは従来の ResourceBarrier。同じキューで連続する読み取りはまとめて1回の遷移にする。
@@ -62,7 +63,8 @@ namespace ne::render
     {
         graphics,        // graphics キューで順に動かす(描画も compute のディスパッチもできる)
         async_compute,   // compute キューで、graphics キューのパスと並んで動かす(描画のターゲットは使えない)。
-                         // set_async_compute( false ) なら graphics キューで順に動かす
+                         // 並んで進められる graphics のパスが無いときと、set_async_compute( false ) のときは、
+                         // graphics キューで順に動かす
     };
 
     // パスがリソースをどう使うか
@@ -409,7 +411,8 @@ namespace ne::render
         // (renderer がビューごとに設定する。設定しなければ置かない)。reset() で消える
         void set_view_constants( const shader::view_constants& constants );
 
-        // queue_type::async_compute のパスを compute キューで動かすか(false なら graphics キューで順に動かす)。
+        // queue_type::async_compute のパスを、並んで進められるときに compute キューで動かすか(false なら、いつも
+        // graphics キューで順に動かす)。
         // 次の compile() から反映する
         void set_async_compute( bool enabled ) noexcept;
 

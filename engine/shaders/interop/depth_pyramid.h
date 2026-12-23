@@ -19,8 +19,12 @@ namespace ne
             uint source_width;    // 読む段の大きさ
             uint source_height;
             uint levels;          // このディスパッチで書く段の数(1〜depth_pyramid_levels_per_pass)
+            uint farthest;        // 0: セルの一番手前(reversed-Z なので最大)、1: 一番奥(最小。隠れているかを調べる)
+            uint padding0;
+            uint padding1;
+            uint padding2;
         };
-        NE_SHADER_SIZE( depth_pyramid_constants, 16 );
+        NE_SHADER_SIZE( depth_pyramid_constants, 32 );
     }
 }
 

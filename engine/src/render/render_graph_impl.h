@@ -582,6 +582,8 @@ namespace ne::render
         void store_plan( std::vector<u64>& signature );          // signature は中身を渡す(空になる)
         void reacquire_pooled( resource_node& resource );        // plan.pool_index の実体を、このフレームでも使う
         void cull_passes();
+        void choose_queues();
+        std::pair<u32, u32> graphics_neighbors( u32 first, u32 end ) const;
         void compute_lifetimes();
         void track_lifetime( u32 pass, const access_record& access );
         static bool initializes( const pass_node& pass, const access_record& access ) noexcept;

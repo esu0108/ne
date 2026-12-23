@@ -131,6 +131,11 @@ namespace ne::rhi
         // timer_results() と同じフレームの値。まだ無ければ 0
         double gpu_frame_time_ms() const noexcept;
 
+        // ドライバーが裏で行うシェーダーの最適化を、続けさせるかドライバーに任せるか。今の最適化の進みを返す。
+        // 同じシェーダーでも最適化の前後で時間が変わるので、測るときは always で毎フレーム呼び、finished になってから測る
+        // (finished にならないこともあるので、待つ時間に上限を付ける)。測り終えたら automatic に戻す。どのスレッドから呼んでもよい
+        driver_optimization_state set_driver_optimization( driver_optimization mode );
+
         // すべてのキューの完了を待つ
         void wait_idle();
 
@@ -138,6 +143,11 @@ namespace ne::rhi
         // コマンドリスト・キュー・Present の呼び出しの失敗)。どのスレッドから呼んでもよい。
         // 戻らない(作り直しは無い)。失われた後の呼び出しは何もしないか失敗し、CPU は GPU を待たない。app::run() はこれで終わる
         bool lost() const noexcept;
+
+        // D3D12 のデバイス(ID3D12Device*)。同じデバイスで計算する外部のライブラリなどに渡す。どのスレッドから呼んでもよい。
+        // 参照カウントは増やさない。長く持つ側は AddRef() する。外部で作ったキューの完了は wait_idle() では待たないので、
+        // 外部の作業を終えてから rhi::device を破棄する。デバッグレイヤーの設定(EnableDebugLayer() など)は変えない(デバイスが失われる)
+        void* native_device() const noexcept;
 
         // 実装(engine/src/rhi の中だけ)
         impl& internal() noexcept { return *m_impl; }

@@ -26,6 +26,19 @@ namespace ne::rhi
     };
     inline constexpr u32 queue_type_count = 3;
 
+    // ドライバーが動作中にシェーダーを最適化し直すこと(device::set_driver_optimization())
+    enum class driver_optimization : u8
+    {
+        automatic,   // ドライバーに任せる(既定。CPU の負荷などで入ったり切れたりする)
+        always,      // いつも続けさせる(GPU の時間を測るとき。CPU の負荷は増える)
+    };
+    enum class driver_optimization_state : u8
+    {
+        unsupported,   // 指定できない
+        working,       // 最適化の途中(まだ描いて様子を見たい、または裏でコンパイルしている)
+        finished,
+    };
+
     enum class format : u16
     {
         unknown,

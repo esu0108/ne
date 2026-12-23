@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -491,6 +492,86 @@ TEST_CASE_FIXTURE( graph_fixture, "非同期コンピュート: キューをま�
     }
 }
 
+TEST_CASE_FIXTURE( graph_fixture, "非同期コンピュート: 並んで進められる graphics のパスが無ければ、graphics キューで動かす" )
+{
+    graph.set_async_compute( true );
+    // passes の名前の順にパスを足す。名前の先頭が c なら compute。読む・書くテクスチャは 1 文字ずつの名前
+    struct declared_pass
+    {
+        std::string name;
+        std::string reads;
+        std::string writes;
+    };
+    const auto run = [ & ]( const std::vector<declared_pass>& passes ) {
+        begin();
+        std::map<char, rg_texture> textures;
+        for( const declared_pass& declared : passes )
+        {
+            pass( declared.name.c_str(), declared.name.starts_with( 'c' ) ? queue_type::async_compute : queue_type::graphics, [ & ]( rg_builder& b ) {
+                for( const char t : declared.reads )
+                {
+                    b.read( textures.at( t ) );
+                }
+                for( const char t : declared.writes )
+                {
+                    textures[ t ] = b.write( b.create_texture( "t", texture( 8, 8, r8 ) ) );
+                }
+                b.side_effect();
+            } );
+        }
+        finish_ok();
+    };
+    using names = std::vector<std::string>;
+
+    SUBCASE( "直後のパスが結果を読む" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "a", "b" }, { "c1", "b", "c" }, { "g1", "c", "d" }, { "g2", "", "e" } } );
+        CHECK( order == names{ "g0", "c0", "c1", "g1", "g2" } );
+        CHECK( graph.statistics().queue_waits == 0 );
+        CHECK( graph.statistics().async_passes == 0 );
+    }
+
+    SUBCASE( "前にある無関係のパスは、待つために一緒に送信するので並ばない" )
+    {
+        run( { { "g0", "", "a" }, { "g1", "", "x" }, { "c0", "a", "b" }, { "g2", "b", "c" } } );
+        CHECK( order == names{ "g0", "g1", "c0", "g2" } );
+    }
+
+    SUBCASE( "続いた compute のパスはまとめて決める(待たずに始められるものだけを compute キューに残さない)" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "", "b" }, { "c1", "ab", "c" }, { "g1", "c", "d" } } );
+        CHECK( order == names{ "g0", "c0", "c1", "g1" } );
+        CHECK( graph.statistics().queue_waits == 0 );
+    }
+
+    SUBCASE( "同じテクスチャを読むだけのパスも、状態の遷移を待つので並ばない" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "a", "b" }, { "g1", "a", "c" }, { "g2", "b", "d" } } );
+        CHECK( order == names{ "g0", "c0", "g1", "g2" } );
+    }
+
+    SUBCASE( "結果を待つ前に進められるパスがある" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "a", "b" }, { "g1", "", "x" }, { "g2", "b", "c" } } );
+        CHECK( order == names{ "g0", "c0@C", "g1", "g2" } );
+        CHECK( graph.statistics().queue_waits == 2 );
+    }
+
+    SUBCASE( "compute の続き: 前の compute の結果だけを使うなら、間の graphics のパスと並ぶ" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "a", "b" }, { "g1", "", "x" }, { "c1", "b", "c" }, { "g2", "c", "d" } } );
+        CHECK( order == names{ "g0", "c0@C", "g1", "c1@C", "g2" } );
+        CHECK( graph.statistics().queue_waits == 2 );
+    }
+
+    SUBCASE( "影と並ぶ AO は compute キュー、並ぶ相手の無い露出は graphics キュー" )
+    {
+        run( { { "g0", "", "a" }, { "c0", "a", "b" }, { "g1", "", "x" }, { "g2", "bx", "l" }, { "c1", "l", "e" }, { "g3", "le", "o" } } );
+        CHECK( order == names{ "g0", "c0@C", "g1", "g2", "c1", "g3" } );
+        CHECK( graph.statistics().queue_waits == 2 );
+    }
+}
+
 TEST_CASE_FIXTURE( graph_fixture, "graphics の読み取りの後の compute の読み取りは、graphics が csr に遷移して渡す" )
 {
     graph.set_async_compute( true );
@@ -506,6 +587,7 @@ TEST_CASE_FIXTURE( graph_fixture, "graphics の読み取りの後の compute の
         b.read( lit );
         histogram = b.write( b.create_texture( "H", texture( 16, 16, r8 ) ) );
     } );
+    pass( "beside", queue_type::graphics, []( rg_builder& b ) { b.side_effect(); } );   // histogram と並ぶ
     pass( "tonemap", queue_type::graphics, [ & ]( rg_builder& b ) {
         b.read( lit );
         b.read( bloom );
@@ -1066,6 +1148,7 @@ TEST_CASE_FIXTURE( graph_fixture, "加速構造: compute キューで作り grap
         b.write( b.create_buffer( "scratch", { 512 } ) );
         b.write( structure );
     } );
+    pass( "beside", queue_type::graphics, []( rg_builder& b ) { b.side_effect(); } );   // build と並ぶ
     pass( "trace", queue_type::graphics, [ & ]( rg_builder& b ) {
         b.read( structure );
         b.color_target( back, rhi::load_op::clear );
@@ -1073,7 +1156,7 @@ TEST_CASE_FIXTURE( graph_fixture, "加速構造: compute キューで作り grap
     finish_ok();
     INFO( fake.dump() );
 
-    CHECK( order == std::vector<std::string>{ "build@C", "trace" } );
+    CHECK( order == std::vector<std::string>{ "build@C", "beside", "trace" } );
     CHECK( fake.count( "uav " + rhi::fake_name( tlas.get() ) ) == 0 );
     CHECK( fake.find_prefix( "wait G<-C" ) > fake.find( "submit C" ) );
 }

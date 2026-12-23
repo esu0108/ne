@@ -386,6 +386,11 @@ namespace ne::render
         // フレームごとに持つ upload ヒープの領域(frame_number() % frames_in_flight)にここで書いてよい
         virtual void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) = 0;
 
+        // デプスプリパス: opaque のフェーズの機能だけ、毎フレーム、opaque のどの機能の build() よりも前に(登録順に)呼ばれる。
+        // 深度だけを scene_depth に描き足す(ne.gbuffer が作る)。build() では、深度が等しいピクセルだけを GBuffer に描く
+        // (先に描く物も後に描く物も、隠れたピクセルをシェーディングしない)。プリパスを持たない機能は build() で深度も書く
+        virtual void build_depth( render_graph&, rg_blackboard&, const render_view& ) {}
+
         // すべての機能の build() の後に呼ばれる(renderer::render() に view_outputs を渡したときだけ)。結果を outputs に書き足す
         virtual void publish( view_outputs& ) {}
 

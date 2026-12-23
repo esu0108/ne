@@ -141,7 +141,8 @@ namespace ne::render
         // フェーズの順に、各機能の prepare_view() を呼ぶ
         void prepare_view( render_view& view );
 
-        // フェーズの順に、各機能の build() を呼ぶ(グラフのスコープに id を設定する)
+        // フェーズの順に、各機能の build() を呼ぶ(グラフのスコープに id を設定する)。opaque の最初の機能の前に、opaque の機能の
+        // build_depth()(デプスプリパス)を登録順に呼ぶ
         void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view );
         void publish( view_outputs& outputs );
         void publish_frame( view_outputs& outputs );   // すべての機能の publish_frame() を呼ぶ
