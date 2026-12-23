@@ -168,7 +168,7 @@ namespace ne::app
         const gpu_timing& measurement() const noexcept;   // runtime_desc::measurement(samples は 1 以上にしたもの)
         scene::frame_schedule& schedule() noexcept;    // フレームのステージ(scene/frame_schedule.h)。world の update はここに登録する
         // シーンのファイルに保存するコンポーネント(scene/component_registry.h)。scene のコンポーネントと、メッシュ・プレハブを読む関数は
-        // 登録済み。モジュールは自分のもの(環境光、ライトプローブ、アニメーション、音、物理、ナビゲーション)と、そのアセットを読む関数を
+        // 登録済み。モジュールは自分のもの(環境光、DDGI、アニメーション、音、物理、ナビゲーション)と、そのアセットを読む関数を
         // 登録する(スケルトン・クリップは app::animation_module、音は app::audio_module)。ゲームのコンポーネントはアプリが足す
         scene::component_registry& components() noexcept;
         // デバッグ描画の線(scene/debug_draw.h。ゲームスレッドで足す)。app::run() がフレームの終わりに取り出して描画へ渡す。

@@ -28,8 +28,8 @@ namespace ne
             uint light_clusters;    // スロット light_clusters。invalid_index なら点光源・スポットライトなし
             uint local_shadows;     // スロット local_shadows。invalid_index なら点光源・スポットライトの影なし
             uint local_shadow_atlas;
-            uint light_probes;        // スロット light_probes。invalid_index ならライトプローブなし
-            uint light_probe_index;   // スロット light_probe_index
+            uint ddgi;                // スロット ddgi。invalid_index なら DDGI なし
+            uint ddgi_index;          // スロット ddgi_index
         };
         NE_SHADER_SIZE( lighting_constants, 64 );   // ルート定数の上限(16 個)いっぱい
 

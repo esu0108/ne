@@ -23,7 +23,7 @@ ne is a game engine built around three ideas:
 - **Render graph**: passes declare what they read and write; the graph removes unused passes, allocates temporary resources and inserts barriers. Work can run on the compute queue alongside the graphics queue.
 - **GPU-driven drawing**: a persistent GPU scene that only uploads what changed, frustum culling and `ExecuteIndirect`, with LODs generated when assets are cooked.
 - **Lighting**: deferred shading with clustered point and spot lights, cascaded shadow maps for the sun, and a shadow atlas for point and spot lights that only redraws what changed.
-- **Global illumination**: image-based lighting, DDGI-style light probes, and lightmaps baked with DXR in the editor.
+- **Global illumination**: image-based lighting, DDGI, and lightmaps baked with DXR in the editor.
 - **Reflections**: DXR 1.1 inline ray tracing, optionally combined with screen-space tracing, with temporal and spatial denoising.
 - **Sky**: a physically based sky and atmosphere (Hillaire 2020).
 - **Post-processing**: GTAO, TAA, motion blur, depth of field, bloom, automatic exposure and tone mapping, with SDR and HDR10 output.
@@ -45,7 +45,7 @@ ne is a game engine built around three ideas:
 - Move, rotate and scale with a gizmo; click to select in the 3D view; undo and redo.
 - Play the game inside the editor, with hot reloading of edited files.
 - Dedicated tabs for render pipelines, UI layouts, localization tables, sounds, models, materials, input bindings and runtime settings.
-- Tools for baking lightmaps, light probes, NavMeshes and environment maps.
+- Tools for baking lightmaps, DDGI probes, NavMeshes and environment maps.
 - The editor UI is available in English and Japanese.
 
 The game and the editor are separate executables built from the same game library, so the shipped game contains no editor code.

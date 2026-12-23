@@ -1,5 +1,5 @@
 // 八面体の写像(単位の向き ↔ [-1, 1]² の正方形)。C++ とシェーダーが同じ定義を使う
-// (ライトプローブのマップ: ne/interop/light_probes.h、GBuffer の法線と髪の向き: ne/gbuffer.hlsli の符号化)。
+// (DDGI のマップ: ne/interop/ddgi.h、GBuffer の法線と髪の向き: ne/gbuffer.hlsli の符号化)。
 // z が負の半分は、正方形の角の三角形へ折り返す
 #ifndef NE_INTEROP_OCTAHEDRAL_H
 #define NE_INTEROP_OCTAHEDRAL_H

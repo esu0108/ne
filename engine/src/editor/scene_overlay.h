@@ -8,7 +8,7 @@
 //   (長さは画面の上で一定)。光の向きに地面(y = 0)まで線を伸ばし、当たる所に円
 // - 視錐台(3D。同じく物の陰でも見える): 選んでいるカメラ(いくつでも)の near から frustum_distance までの線。遠い面の上に上向きの
 //   三角。被写界深度を使う(f_stop > 0)カメラはピントの距離の面も。縦横比はゲームのパネルのもの
-// - ライトプローブの範囲(3D。同じく物の陰でも見える): 選んでいるライトプローブのボリューム(いくつでも)の枠。無効のボリュームは灰色。
+// - DDGI の範囲(3D。同じく物の陰でも見える): 選んでいる DDGI のボリューム(いくつでも)の枠。無効のボリュームは灰色。
 //   ブリックとプローブの位置はパイプラインの設定で決まるので出さない(範囲はボリュームだけで決まる)
 // - アイコンはシーンのパネルの中身に置いた canvas の要素が描く(3D の画面の画像の上、外枠の document の中)
 
@@ -66,8 +66,8 @@ namespace ne::editor
         void draw( const entt::registry& registry, entt::entity selected, const ui::world_camera& camera, scene::debug_draw& debug ) const;
         // 選んでいるカメラの視錐台を足す(aspect はゲームのパネルの縦横比)
         void draw_frustums( const entt::registry& registry, std::span<const entt::entity> selected, float aspect, scene::debug_draw& debug ) const;
-        // 選んでいるライトプローブのボリュームの範囲を足す
-        void draw_light_probes( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
+        // 選んでいる DDGI のボリュームの範囲を足す
+        void draw_ddgi( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
         // 選んでいるパーティクルのエミッターの出す形(ワールド行列で。cone・box は +Y の出す向きの矢印も)を足す
         void draw_particle_emitters( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
 

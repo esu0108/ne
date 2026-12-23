@@ -307,7 +307,7 @@ namespace ne::cook
             { "strings", &detail::cook_strings },
             { "style", &detail::cook_style_sheet },
             { "scene", &detail::cook_scene },
-            { "light_probes", &detail::cook_light_probes },
+            { "ddgi", &detail::cook_ddgi },
             { "lightmaps", &detail::cook_lightmaps },
             { "navmesh", &detail::cook_nav_mesh },
             { "render_pipeline", &detail::cook_pipeline },

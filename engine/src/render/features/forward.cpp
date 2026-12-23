@@ -1,6 +1,6 @@
 // ne.forward(lighting。影などの after_opaque の後): 常駐描画シーンを GPU 駆動で 1 パスで描き、ピクセルシェーダーで光を求める
 // (深度のプリパスも GBuffer も無い、いちばん簡単な描き方。forward.hlsl)。
-// - 光: 平行光源 1 つ・環境光(IBL か半球の色)・自己発光。点光源・ライトプローブ・GTAO は使わない(GBuffer が要る機能も置けない)
+// - 光: 平行光源 1 つ・環境光(IBL か半球の色)・自己発光。点光源・DDGI・GTAO は使わない(GBuffer が要る機能も置けない)
 // - 背景: view.background でクリアするだけ(環境の背景は ne.environment_background、空は ne.atmosphere。後の機能)
 // - 光の値の準備は lighting_common.h、シェーダーの光の計算は ne/lighting.hlsli(どちらも ne.lighting と共有)
 // 読むスロット: directional_shadow + shadow_cascades(任意。無ければ影なし)

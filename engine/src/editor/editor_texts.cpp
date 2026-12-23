@@ -558,8 +558,8 @@ namespace ne::editor
             { "feature.ne.local_shadows.summary", "近くの光の影" },
             { "feature.ne.light_clusters.title", "ライトのクラスタ" },
             { "feature.ne.light_clusters.summary", "光を空間の区画に振り分ける" },
-            { "feature.ne.light_probes.title", "ライトプローブ" },
-            { "feature.ne.light_probes.summary", "周りから届く間接光" },
+            { "feature.ne.ddgi.title", "DDGI" },
+            { "feature.ne.ddgi.summary", "周りから届く間接光" },
             { "feature.ne.lightmaps.title", "ライトマップ" },
             { "feature.ne.lightmaps.summary", "静的な物の間接光のベイク" },
             { "feature.ne.gtao.title", "アンビエントオクルージョン" },
@@ -614,8 +614,8 @@ namespace ne::editor
             { "feature.ne.debug.raytrace.summary", "レイトレーシングの結果を見せる" },
             { "feature.ne.debug.reflections.title", "反射の表示" },
             { "feature.ne.debug.reflections.summary", "反射の結果と途中を見せる" },
-            { "feature.ne.debug.light_probes.title", "ライトプローブの表示" },
-            { "feature.ne.debug.light_probes.summary", "プローブの位置と光を見せる" },
+            { "feature.ne.debug.ddgi.title", "DDGI の表示" },
+            { "feature.ne.debug.ddgi.summary", "プローブの位置と光を見せる" },
         };
 
         constexpr text_entry english[] = {
@@ -1172,8 +1172,8 @@ namespace ne::editor
             { "feature.ne.local_shadows.summary", "Shadows from point and spot lights" },
             { "feature.ne.light_clusters.title", "Light Clusters" },
             { "feature.ne.light_clusters.summary", "Sorts lights into screen-space clusters" },
-            { "feature.ne.light_probes.title", "Light Probes" },
-            { "feature.ne.light_probes.summary", "Indirect light from the surroundings" },
+            { "feature.ne.ddgi.title", "DDGI" },
+            { "feature.ne.ddgi.summary", "Indirect light from the surroundings" },
             { "feature.ne.lightmaps.title", "Lightmaps" },
             { "feature.ne.lightmaps.summary", "Baked indirect light for static objects" },
             { "feature.ne.gtao.title", "Ambient Occlusion" },
@@ -1228,8 +1228,8 @@ namespace ne::editor
             { "feature.ne.debug.raytrace.summary", "Shows ray tracing results" },
             { "feature.ne.debug.reflections.title", "Show Reflections" },
             { "feature.ne.debug.reflections.summary", "Shows reflection results and intermediate steps" },
-            { "feature.ne.debug.light_probes.title", "Show Light Probes" },
-            { "feature.ne.debug.light_probes.summary", "Shows probe positions and lighting" },
+            { "feature.ne.debug.ddgi.title", "Show DDGI" },
+            { "feature.ne.debug.ddgi.summary", "Shows probe positions and lighting" },
         };
     }
 

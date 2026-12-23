@@ -60,7 +60,7 @@ namespace ne::cook
         std::string output_file;             // 変換済みのファイル(output_dir からの相対パス)
         std::string source;                  // source_root からの相対パス(区切りは '/')
         bool skipped = false;                // 変わっていないので変換を省いた
-        std::vector<cooked_asset> sub_assets;   // 一緒に作ったアセット(モデルのスケルトン・アニメーション、ライトプローブのブリック。source は "<元ファイル>#<名前>")
+        std::vector<cooked_asset> sub_assets;   // 一緒に作ったアセット(モデルのスケルトン・アニメーション、DDGI のブリック。source は "<元ファイル>#<名前>")
     };
 
     struct cook_summary

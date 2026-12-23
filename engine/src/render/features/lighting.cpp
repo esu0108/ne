@@ -6,7 +6,7 @@
 // 読むスロット: gbuffer_a / gbuffer_b / gbuffer_c / gbuffer_d、scene_depth、scene_color、ambient_occlusion(任意)、
 //             directional_shadow + shadow_cascades(任意。無ければ影なし)、light_clusters(任意。無ければ点光源・スポットライトなし)、
 //             local_shadows + local_shadow_atlas(任意。無ければ点光源・スポットライトの影なし)、
-//             light_probes + light_probe_index(任意。あればディフューズの環境光をピクセルごとにプローブから補間する)、
+//             ddgi + ddgi_index(任意。あればディフューズの環境光をピクセルごとにプローブから補間する)、
 //             specular_reflection(任意。あればスペキュラの環境光にレイの反射を混ぜる。ne.reflections)
 // 書くスロット: scene_color(入力に光を加えた新しいテクスチャ)
 
@@ -77,8 +77,8 @@ namespace ne::render::features
                     in.local_shadows = {};
                     in.local_shadow_atlas = {};
                 }
-                in.probes = blackboard.find( slots::light_probes );
-                in.probe_index = blackboard.find( slots::light_probe_index );
+                in.probes = blackboard.find( slots::ddgi );
+                in.probe_index = blackboard.find( slots::ddgi_index );
                 if( !in.probes || !in.probe_index )
                 {
                     in.probes = {};
@@ -150,8 +150,8 @@ namespace ne::render::features
                 .light_clusters = optional_index( d.in.clusters ),
                 .local_shadows = optional_index( d.in.local_shadows ),
                 .local_shadow_atlas = optional_index( d.in.local_shadow_atlas ),
-                .light_probes = optional_index( d.in.probes ),
-                .light_probe_index = optional_index( d.in.probe_index ),
+                .ddgi = optional_index( d.in.probes ),
+                .ddgi_index = optional_index( d.in.probe_index ),
             };
         }
 

@@ -28,7 +28,7 @@ namespace ne::editor
             { "ne.directional_shadows", "shadow", g::lighting },
             { "ne.local_shadows", "spot", g::lighting },
             { "ne.light_clusters", "grid", g::lighting },
-            { "ne.light_probes", "bulb", g::lighting },
+            { "ne.ddgi", "bulb", g::lighting },
             { "ne.lightmaps", "bulb", g::lighting },
             { "ne.gtao", "shadow", g::lighting },
             { "ne.reflections", "sparkles", g::lighting },
@@ -55,7 +55,7 @@ namespace ne::editor
             { "ne.debug.circle_of_confusion", "bug", g::debug },
             { "ne.debug.raytrace", "bug", g::debug },
             { "ne.debug.reflections", "bug", g::debug },
-            { "ne.debug.light_probes", "bug", g::debug },
+            { "ne.debug.ddgi", "bug", g::debug },
         };
 
         constexpr std::array known_names = [] {

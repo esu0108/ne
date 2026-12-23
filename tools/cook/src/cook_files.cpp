@@ -1,4 +1,4 @@
-// 1 つの元ファイルから1つのアセットを作るもの: 音、フォント、スタイルシート、UI のファイル、シーン、ライトプローブ、ライトマップ
+// 1 つの元ファイルから1つのアセットを作るもの: 音、フォント、スタイルシート、UI のファイル、シーン、DDGI、ライトマップ
 
 #include "asset_cookers.h"
 #include "sound_builder.h"
@@ -7,7 +7,7 @@
 #include "ne/asset/chunk_file.h"
 #include "ne/asset/extensions.h"
 #include "ne/asset/font_format.h"
-#include "ne/asset/light_probe_file.h"
+#include "ne/asset/ddgi_file.h"
 #include "ne/asset/lightmap_file.h"
 #include "ne/asset/material_file.h"
 #include "ne/asset/runtime_settings_file.h"
@@ -294,12 +294,12 @@ namespace ne::cook::detail
         } );
     }
 
-    // ライトプローブ: 元ファイル(.nprobes。ブリックの中身を持つ)→ <GUID>.nprobes(インデックス。ブリックの GUID だけ)と、
-    // ブリックごとの子アセット <GUID>.nbrick(GUID はインデックスの GUID とブリックの番号から)
-    result<cooked_asset> cook_light_probes( const std::filesystem::path& source, const cook_options& options )
+    // DDGI: 元ファイル(.nddgi。ブリックの中身を持つ)→ <GUID>.nddgi(インデックス。ブリックの GUID だけ)と、
+    // ブリックごとの子アセット <GUID>.nddgibrick(GUID はインデックスの GUID とブリックの番号から)
+    result<cooked_asset> cook_ddgi( const std::filesystem::path& source, const cook_options& options )
     {
-        namespace lpf = asset::light_probe_format;
-        auto cook_job = begin_asset( source, options, asset::extensions::light_probes );
+        namespace dgf = asset::ddgi_format;
+        auto cook_job = begin_asset( source, options, asset::extensions::ddgi );
         if( !cook_job )
         {
             return cook_job.error();
@@ -310,13 +310,13 @@ namespace ne::cook::detail
             return bytes.error();
         }
         cooked_asset& out = cook_job->out;
-        const std::string key = content_key( lpf::version, cook_job->meta, { bytes.value() } );
+        const std::string key = content_key( dgf::version, cook_job->meta, { bytes.value() } );
         const std::filesystem::path sub_assets_path = sub_assets_path_of( cook_job.value(), options );
         if( reuse_cooked( cook_job.value(), sub_assets_path, key, options ) )
         {
             return std::move( out );
         }
-        auto view = asset::light_probe_file_view::open( bytes.value() );
+        auto view = asset::ddgi_file_view::open( bytes.value() );
         if( !view )
         {
             return make_error( std::format( "{}: {}", out.source, view.error().message ) );
@@ -325,15 +325,15 @@ namespace ne::cook::detail
         {
             return make_error( std::format( "{}: ブリックの中身がありません(変換した後のインデックスは元ファイルにできません)", out.source ) );
         }
-        std::vector<lpf::brick_entry> entries( view->bricks().begin(), view->bricks().end() );
+        std::vector<dgf::brick_entry> entries( view->bricks().begin(), view->bricks().end() );
         for( std::size_t i = 0; i < entries.size(); ++i )
         {
             cooked_asset brick;
             brick.id = derived_guid( out.id, u64{ entries[ i ].index } + 1 );
-            brick.type = "light_probe_brick";
-            brick.output_file = brick.id.to_string() + std::string( asset::extensions::light_probe_brick );
+            brick.type = "ddgi_brick";
+            brick.output_file = brick.id.to_string() + std::string( asset::extensions::ddgi_brick );
             brick.source = std::format( "{}#brick{}", out.source, entries[ i ].index );
-            const std::vector<std::byte> file = asset::write_light_probe_brick( asset::brick_contents_of( view.value(), i ), brick.id );
+            const std::vector<std::byte> file = asset::write_ddgi_brick( asset::brick_contents_of( view.value(), i ), brick.id );
             if( auto r = write_file_atomically( options.output_dir / brick.output_file, file ); !r )
             {
                 return r.error();
@@ -342,7 +342,7 @@ namespace ne::cook::detail
             out.sub_assets.push_back( std::move( brick ) );
         }
         const std::vector<std::byte> file =
-            asset::write_light_probe_file( { .info = view->info(), .bricks = entries, .inline_bricks = false }, out.id );
+            asset::write_ddgi_file( { .info = view->info(), .bricks = entries, .inline_bricks = false }, out.id );
         if( auto r = write_file_atomically( sub_assets_path, serialize_sub_assets( out.sub_assets ) ); !r )
         {
             return r.error();

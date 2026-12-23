@@ -216,7 +216,7 @@ TEST_CASE_FIXTURE( reflections_fixture, "ne.reflections: 半分の大きさで�
     CHECK( frame.max_roughness == doctest::Approx( 0.5f ) );
     CHECK( frame.fade == doctest::Approx( 0.1f ) );
     CHECK( frame.shadow_rays == 1 );
-    CHECK( traced.lighting.light_probes == shader::invalid_index );   // ライトプローブが無い
+    CHECK( traced.lighting.ddgi == shader::invalid_index );           // DDGI が無い
     CHECK( traced.screen.pyramid == shader::invalid_index );          // 既定は raytrace: 画面内を探さない
     CHECK_FALSE( fake.last_constants.contains( "ne.depth_pyramid.cs" ) );
     CHECK_FALSE( fake.last_constants.contains( "ne.reflections_trace.cs" ) );

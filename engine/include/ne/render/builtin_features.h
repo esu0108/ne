@@ -26,10 +26,10 @@ namespace ne::render
         extern const feature_type gtao;                  // ne.gtao: 画面空間のアンビエントオクルージョン(GTAO)
         extern const feature_type light_clusters;        // ne.light_clusters: 点光源・スポットライトを視錐台のクラスタに振り分ける
         extern const feature_type local_shadows;         // ne.local_shadows: 点光源・スポットライトの影(アトラス)
-        extern const feature_type light_probes;          // ne.light_probes: ライトプローブ(拡散の間接光)のベイクと配置(render/light_probes.h)
+        extern const feature_type ddgi;                  // ne.ddgi: DDGI(拡散の間接光)のベイクと配置(render/ddgi.h)
         extern const feature_type lightmaps;             // ne.lightmaps: ライトマップのベイク(render/lightmaps.h)
         extern const feature_type reflections;           // ne.reflections: レイトレーシングのスペキュラ反射(DXR 1.1)
-        extern const feature_type lighting;              // ne.lighting: GBuffer から光を求める(平行光源・点光源・環境光・ライトプローブ)
+        extern const feature_type lighting;              // ne.lighting: GBuffer から光を求める(平行光源・点光源・環境光・DDGI)
         extern const feature_type forward;               // ne.forward: 1 パスで描いて光を求める(GBuffer なし。平行光源と環境光だけ)
 
         // after_lighting / post_process
@@ -61,7 +61,7 @@ namespace ne::render
         extern const feature_type debug_ambient_occlusion;    // ne.debug.ambient_occlusion: アンビエントオクルージョンを灰色で見せる
         extern const feature_type debug_motion_vectors;       // ne.debug.motion_vectors: 画面空間の動き(モーションベクトル)の大きさを色で見せる
         extern const feature_type debug_light_clusters;       // ne.debug.light_clusters: ピクセルのクラスタの光源の数を色で重ねる
-        extern const feature_type debug_light_probes;         // ne.debug.light_probes: ライトプローブを球で見せる
+        extern const feature_type debug_ddgi;                 // ne.debug.ddgi: DDGI のプローブを球で見せる
         extern const feature_type debug_circle_of_confusion;  // ne.debug.circle_of_confusion: ぼけの大きさを色で見せる
         extern const feature_type debug_raytrace;             // ne.debug.raytrace: カメラから光線をシーンの TLAS に飛ばし、当たった面を見せる
         extern const feature_type debug_reflections;          // ne.debug.reflections: ne.reflections の途中のデータを見せる

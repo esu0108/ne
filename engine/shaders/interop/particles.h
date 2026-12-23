@@ -217,8 +217,8 @@ namespace ne
             uint   shadow_cascades;     // スロット shadow_cascades。invalid_index なら影なし
             float3 light_illuminance;   // 照度(線形 RGB)
             uint   shadow_map;          // スロット directional_shadow
-            uint   light_probes;        // スロット light_probes。invalid_index ならプローブなし(環境光だけ)
-            uint   light_probe_index;   // スロット light_probe_index
+            uint   ddgi;                // スロット ddgi。invalid_index ならプローブなし(環境光だけ)
+            uint   ddgi_index;          // スロット ddgi_index
             uint   padding0;
             uint   padding1;
             environment_light environment;

@@ -4,7 +4,7 @@
 #include "editor/scene_overlay.h"
 #include "ne/core/math.h"
 #include "ne/editor/editor_texts.h"
-#include "ne/render/light_probes.h"
+#include "ne/render/ddgi.h"
 #include "ne/scene/camera.h"
 #include "ne/scene/components.h"
 #include "ne/scene/hierarchy.h"
@@ -175,24 +175,24 @@ TEST_CASE_FIXTURE( overlay_fixture, "scene_overlay: 選んでいるカメラの�
     CHECK( debug.take( 0.016f ).overlay.size() == ( 12 + 3 + 4 ) * 2 );
 }
 
-TEST_CASE_FIXTURE( overlay_fixture, "scene_overlay: 選んでいるライトプローブのボリュームの範囲(枠の 12 本)。位置・回転・大きさはボリュームのもの。無効のボリュームは灰色" )
+TEST_CASE_FIXTURE( overlay_fixture, "scene_overlay: 選んでいる DDGI のボリュームの範囲(枠の 12 本)。位置・回転・大きさはボリュームのもの。無効のボリュームは灰色" )
 {
     const entt::entity box = registry.create();
     registry.emplace<scene::transform>( box, scene::transform{ .position = glm::vec3( 1, 2, 3 ) } );
-    registry.emplace<scene::light_probe_volume>( box, scene::light_probe_volume{ .size = glm::vec3( 4, 2, 6 ) } );
+    registry.emplace<scene::ddgi_volume>( box, scene::ddgi_volume{ .size = glm::vec3( 4, 2, 6 ) } );
     const entt::entity light = sun( glm::vec3( 0, 4, 0 ), glm::vec3( 0, -1, 0 ) );
     scene::debug_draw debug;
 
     const entt::entity none[] = { light };
-    overlay->draw_light_probes( registry, none, debug );
+    overlay->draw_ddgi( registry, none, debug );
     CHECK( debug.take( 0.016f ).empty() );
 
     const entt::entity chosen[] = { light, box };
-    overlay->draw_light_probes( registry, chosen, debug );
+    overlay->draw_ddgi( registry, chosen, debug );
     const scene::debug_lines lines = debug.take( 0.016f );
     CHECK( lines.depth_tested.empty() );   // 物の陰でも見える
     REQUIRE( lines.overlay.size() == 12 * 2 );
-    const glm::vec3 half = render::light_probe_box_size( glm::vec3( 4, 2, 6 ) ) * 0.5f;
+    const glm::vec3 half = render::ddgi_box_size( glm::vec3( 4, 2, 6 ) ) * 0.5f;
     bool corner = false;
     for( const scene::debug_vertex& v : lines.overlay )
     {
@@ -201,8 +201,8 @@ TEST_CASE_FIXTURE( overlay_fixture, "scene_overlay: 選んでいるライトプ�
     CHECK( corner );
     const u32 enabled_color = lines.overlay.front().color;
 
-    registry.get<scene::light_probe_volume>( box ).enabled = false;
-    overlay->draw_light_probes( registry, chosen, debug );
+    registry.get<scene::ddgi_volume>( box ).enabled = false;
+    overlay->draw_ddgi( registry, chosen, debug );
     const scene::debug_lines off = debug.take( 0.016f );
     REQUIRE( off.overlay.size() == 12 * 2 );
     CHECK( off.overlay.front().color != enabled_color );

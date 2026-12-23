@@ -1,8 +1,8 @@
 // 環境光(IBL)の読み方。並びは ne/asset/environment_format.h。
-// - ディフューズ: 照度 ÷ π の SH(9 係数。基底は ne/interop/sh.h で C++ と共有)。ライトプローブも同じ形で持つ
+// - ディフューズ: 照度 ÷ π の SH(9 係数。基底は ne/interop/sh.h で C++ と共有)。DDGI も同じ形で持つ
 // - スペキュラ: プリフィルタしたキューブマップ(mip = roughness × ( mip の数 − 1 ))と BRDF の表(split-sum)
 // 環境の定数は ne::shader::environment_light(ne/interop/environment.h。定数バッファから ne_read_environment() で読む)。環境マップが無ければ(cube が invalid_index)
-// 上と下の半球の色を向きの y で混ぜる。光を求める機能(ne/lighting.hlsli)とベイク(ライトプローブ・ライトマップ)が共有する:
+// 上と下の半球の色を向きの y で混ぜる。光を求める機能(ne/lighting.hlsli)とベイク(DDGI・ライトマップ)が共有する:
 // - ne_environment_radiance(): 向きの放射輝度(スペキュラ。roughness の mip)。ne_sky_radiance() は mip 0(何にも当たらなかったレイ)
 // - ne_ambient_irradiance() / ne_ambient_irradiance_pair(): 法線の向きの照度 ÷ π(ディフューズ。表面下は裏の向きも)
 #ifndef NE_ENVIRONMENT_HLSLI

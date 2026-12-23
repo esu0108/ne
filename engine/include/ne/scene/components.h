@@ -3,7 +3,7 @@
 // シーンの標準コンポーネント。POD に近い形にし、処理は system 側に置く。
 
 #include "ne/asset/asset.h"
-#include "ne/scene/light_probe_mode.h"
+#include "ne/scene/ddgi_mode.h"
 #include "ne/scene/particle_types.h"
 
 #include <glm/glm.hpp>
@@ -19,7 +19,7 @@ namespace ne::render
     struct gpu_mesh;
     struct gpu_material;
     struct gpu_environment;
-    struct light_probe_data;
+    struct ddgi_data;
     struct gpu_lightmap;
     struct gpu_texture;
 }
@@ -169,16 +169,16 @@ namespace ne::scene
         glm::vec4 scale_offset = glm::vec4( 1.0f, 1.0f, 0.0f, 0.0f );
     };
 
-    // ライトプローブのボリューム(ディフューズの間接光。ne/render/light_probes.h)。ボリュームはエンティティのローカルの [-size/2, size/2]。
-    // プローブの間隔は自動(GPU のバッファを最大まで使うように、すべてのボリュームから 1 つ決める)。描画が使うのは max_light_probe_volumes 個まで。
-    // probes はインデックス(.nprobes。render::light_probe_assets で取得する)。空か、ボリュームの配置・大きさ・数がファイルと違えば
-    // 実行中に GPU でベイクする(ne.light_probes)。その後は静的な物が足された・消された・動いたときだけ近くを描き直す。
-    // 広いボリュームはカメラの近くのブリック(4³ のプローブ)だけを読み込んで使う。mode は ne/scene/light_probe_mode.h
-    struct light_probe_volume
+    // DDGI のボリューム(ディフューズの間接光。ne/render/ddgi.h)。ボリュームはエンティティのローカルの [-size/2, size/2]。
+    // プローブの間隔は自動(GPU のバッファを最大まで使うように、すべてのボリュームから 1 つ決める)。描画が使うのは max_ddgi_volumes 個まで。
+    // probes はインデックス(.nddgi。render::ddgi_assets で取得する)。空か、ボリュームの配置・大きさ・数がファイルと違えば
+    // 実行中に GPU でベイクする(ne.ddgi)。その後は静的な物が足された・消された・動いたときだけ近くを描き直す。
+    // 広いボリュームはカメラの近くのブリック(4³ のプローブ)だけを読み込んで使う。mode は ne/scene/ddgi_mode.h
+    struct ddgi_volume
     {
         glm::vec3 size = glm::vec3( 8.0f, 4.0f, 8.0f );
-        light_probe_mode mode = light_probe_mode::baked;
-        asset::asset<render::light_probe_data> probes;
+        ddgi_mode mode = ddgi_mode::baked;
+        asset::asset<render::ddgi_data> probes;
         bool enabled = true;
     };
 
@@ -239,7 +239,7 @@ namespace ne::scene
         bool flipbook_random_start = false;   // fps のとき: 始めのコマをパーティクルごとにばらす
         particle_blend blend = particle_blend::additive;
         float soft_distance = 0.2f; // 後ろの面に近い所を薄くする幅(m。0 なら薄くしない)
-        bool lit = false;           // 光を受ける(太陽・影・ライトプローブか環境光)。色は散らす割合になる
+        bool lit = false;           // 光を受ける(太陽・影・DDGI か環境光)。色は散らす割合になる
         float scattering = 0.0f;    // 光を受けるとき: 光の散らばり方の偏り(−0.9〜0.9。正なら逆光で明るい)
         float emission = 0.0f;      // 光を受けるとき: 光と関係なく出す明るさ(色に掛ける)
     };

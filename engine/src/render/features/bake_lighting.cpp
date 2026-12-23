@@ -9,8 +9,8 @@ namespace ne::render::features
         shader::bake_lighting lighting = {};
         lighting.light_direction = glm::normalize( view.light.direction );
         lighting.light_illuminance = view.light.illuminance;
-        lighting.light_probes = shader::invalid_index;
-        lighting.light_probe_index = shader::invalid_index;
+        lighting.ddgi = shader::invalid_index;
+        lighting.ddgi_index = shader::invalid_index;
         lighting.environment = make_environment_light( view );
         return lighting;
     }

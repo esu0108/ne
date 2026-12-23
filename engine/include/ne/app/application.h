@@ -9,7 +9,7 @@
 //                     late_game  : application::late_update() → 登録した関数
 //                     audio      : 登録した関数(app::audio_module の audio::register_systems())
 //                   その後でシーンの差分(scene::extract_changes())と光(lighting_from())をパケットに入れ、モジュールの extract() を呼ぶ
-//                   (runtime_module.h。スキンの変形・環境光・ライトプローブなど)。
+//                   (runtime_module.h。スキンの変形・環境光・DDGI など)。
 //   描画スレッド:   読み込みの終わったメッシュ・テクスチャ(とモジュールのアセット)を受け取り、差分を常駐描画シーンへ入れる。
 //                   リサイズ、最小化の間の待ち、HDR の切り替えと画面の情報を扱い、パケットから render_view を作って描く。
 //                   描き終えたら render_result をゲームスレッドへ返す(次の update() の frame_context::rendered)。
@@ -119,8 +119,8 @@ namespace ne::app
         scene::camera lens;                   // カメラのレンズ(縦横比は描画スレッドがスワップチェーンから決める)
         std::array<float, 4> background = { 0.0016f, 0.0021f, 0.0032f, 1.0f };
         // 描画の機能への入力(型で引く。描くビューの parameters になる)。ui::ui_overlay、ui::world_ui_panels、render::lod_settings、
-        // render::output_settings、render::picking(ne.pick)、render::light_probe_readback / light_probe_bake / light_probe_invalidations
-        // (ne.light_probes)など。結果は render_result::outputs
+        // render::output_settings、render::picking(ne.pick)、render::ddgi_readback / ddgi_bake / ddgi_invalidations
+        // (ne.ddgi)など。結果は render_result::outputs
         render::view_parameters parameters;
         bool hdr = false;                     // HDR10 で出したい(モニターの HDR が有効なときだけ HDR10 になる)
         // 実行中に機能のパラメータを変える。描画スレッドがこのフレームを描く前に、入れた順に runtime::pipeline().set_parameter() する
@@ -159,8 +159,8 @@ namespace ne::app
         u32 height = 0;
         bool hdr = false;                          // HDR10 で出した
         rhi::display_info display;                 // モニターの情報
-        // 描画の機能の結果(型で引く。renderer::render() の view_outputs)。render::pick_hits(ne.pick)、render::light_probe_snapshots /
-        // light_probe_bake_results(ne.light_probes)など。要求したフレームより数フレーム後に出る
+        // 描画の機能の結果(型で引く。renderer::render() の view_outputs)。render::pick_hits(ne.pick)、render::ddgi_snapshots /
+        // ddgi_bake_results(ne.ddgi)など。要求したフレームより数フレーム後に出る
         render::view_outputs outputs;
         std::vector<render::view_outputs> offscreen_outputs;   // frame_packet::offscreen_views の順(描かなかったビューは空)
         // ビューによらない結果(render_feature::publish_frame()。全部のパイプラインの機能から。render::lightmap_bake_results・

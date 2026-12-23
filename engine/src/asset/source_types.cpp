@@ -18,7 +18,7 @@ namespace ne::asset
             { extensions::ui, "ui" },
             { extensions::style, "style" },
             { extensions::scene, "scene" },
-            { extensions::light_probes, "light_probes" },
+            { extensions::ddgi, "ddgi" },
             { extensions::render_pipeline, "render_pipeline" },
             { extensions::runtime_settings, "runtime_settings" },
             { extensions::input, "input" },

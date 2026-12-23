@@ -771,51 +771,51 @@ TEST_CASE( "ブレンドシェイプ: ターゲットの名前・既定の重み
     CHECK( database->find_by_source( "morph_quad.gltf#skeleton" ) == nullptr );
 }
 
-// --- ライトプローブ ---
-#include "ne/asset/light_probe_file.h"
+// --- DDGI ---
+#include "ne/asset/ddgi_file.h"
 
 #include <array>
 
-TEST_CASE( "ライトプローブ: 元ファイルをインデックスとブリックごとの子アセットに分け、GUID をメタファイルから決める。壊れたファイルは失敗する" )
+TEST_CASE( "DDGI: 元ファイルをインデックスとブリックごとの子アセットに分け、GUID をメタファイルから決める。壊れたファイルは失敗する" )
 {
-    namespace lpf = asset::light_probe_format;
+    namespace dgf = asset::ddgi_format;
     test::temp_folder output;
 
-    // ブリックのある元ファイル: ブリックごとに子アセット(.nbrick)
+    // ブリックのある元ファイル: ブリックごとに子アセット(.nddgibrick)
     test::temp_folder sources;
-    lpf::volume_info info = {};
+    dgf::volume_info info = {};
     info.counts[ 0 ] = 8;
     info.counts[ 1 ] = info.counts[ 2 ] = 1;
     info.size[ 0 ] = 8.0f;
     info.size[ 1 ] = info.size[ 2 ] = 1.0f;
     info.world[ 0 ] = info.world[ 5 ] = info.world[ 10 ] = info.world[ 15 ] = 1.0f;
-    std::array<lpf::brick_entry, 2> entries = {};
+    std::array<dgf::brick_entry, 2> entries = {};
     entries[ 0 ].index = 0;
     entries[ 1 ].index = 1;
-    entries[ 1 ].flags = lpf::brick_ambient;
+    entries[ 1 ].flags = dgf::brick_ambient;
     entries[ 1 ].ambient[ 2 ][ 1 ] = 0x3C00;   // +Y の g = 1
-    std::vector<std::byte> probes0( lpf::brick_bytes, std::byte{ 1 } );
-    std::vector<std::byte> probes1( lpf::brick_bytes, std::byte{ 2 } );
-    const std::array statics = { lpf::static_signature{ { 1, 2, 3 }, 4, 5 } };
-    const std::array contents = { asset::light_probe_brick_contents{ .index = 0, .probes = probes0, .statics = statics },
-                                  asset::light_probe_brick_contents{ .index = 1, .probes = probes1 } };
-    const std::filesystem::path baked = sources.path() / "baked.nprobes";
+    std::vector<std::byte> probes0( dgf::brick_bytes, std::byte{ 1 } );
+    std::vector<std::byte> probes1( dgf::brick_bytes, std::byte{ 2 } );
+    const std::array statics = { dgf::static_signature{ { 1, 2, 3 }, 4, 5 } };
+    const std::array contents = { asset::ddgi_brick_contents{ .index = 0, .probes = probes0, .statics = statics },
+                                  asset::ddgi_brick_contents{ .index = 1, .probes = probes1 } };
+    const std::filesystem::path baked = sources.path() / "baked.nddgi";
     {
-        const std::vector<std::byte> file = asset::write_light_probe_file( { .info = info, .bricks = entries, .contents = contents, .inline_bricks = true }, guid{} );
+        const std::vector<std::byte> file = asset::write_ddgi_file( { .info = info, .bricks = entries, .contents = contents, .inline_bricks = true }, guid{} );
         std::ofstream( baked, std::ios::binary ).write( reinterpret_cast<const char*>( file.data() ), static_cast<std::streamsize>( file.size() ) );
     }
     const cook::cook_options baked_options{ .source_root = sources.path(), .output_dir = output.path() };
     const cook::cook_summary split = cook::cook_assets( std::span( &baked, 1 ), baked_options );
     REQUIRE( split.failed == 0 );
     REQUIRE( split.assets.size() == 3 );
-    CHECK( split.assets[ 1 ].type == "light_probe_brick" );
-    CHECK( split.assets[ 2 ].source == "baked.nprobes#brick1" );
+    CHECK( split.assets[ 1 ].type == "ddgi_brick" );
+    CHECK( split.assets[ 2 ].source == "baked.nddgi#brick1" );
     auto split_database = asset::asset_database::load( output.path() );
     REQUIRE( split_database.has_value() );
-    const asset::asset_entry* index_entry = split_database->find_by_source( "baked.nprobes" );
+    const asset::asset_entry* index_entry = split_database->find_by_source( "baked.nddgi" );
     REQUIRE( index_entry != nullptr );
     const std::vector<std::byte> index_bytes = read_file( index_entry->path );
-    auto index = asset::light_probe_file_view::open( index_bytes );
+    auto index = asset::ddgi_file_view::open( index_bytes );
     REQUIRE( index );
     CHECK( index->asset_guid() == index_entry->id );   // GUID はメタファイル(初めての変換で作る)
     CHECK_FALSE( index->is_inline() );
@@ -825,7 +825,7 @@ TEST_CASE( "ライトプローブ: 元ファイルをインデックスとブリ
     const asset::asset_entry* brick_entry = split_database->find( index->bricks()[ 0 ].brick );
     REQUIRE( brick_entry != nullptr );
     const std::vector<std::byte> brick_bytes = read_file( brick_entry->path );
-    auto brick = asset::light_probe_brick_view::open( brick_bytes );
+    auto brick = asset::ddgi_brick_view::open( brick_bytes );
     REQUIRE( brick );
     CHECK( brick->asset_guid() == brick_entry->id );
     CHECK( brick->info().index == 0 );
@@ -836,7 +836,7 @@ TEST_CASE( "ライトプローブ: 元ファイルをインデックスとブリ
     CHECK( again.skipped == 1 );
     CHECK( again.assets.size() == 3 );
 
-    const std::filesystem::path broken = sources.path() / "broken.nprobes";
+    const std::filesystem::path broken = sources.path() / "broken.nddgi";
     std::ofstream( broken, std::ios::binary ) << "NELP";
     CHECK( cook::cook_assets( std::span( &broken, 1 ), baked_options ).failed == 1 );
 }

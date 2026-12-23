@@ -28,6 +28,8 @@ target_sources( ne_core
         include/ne/asset/asset.h
         include/ne/asset/asset_database.h
         include/ne/asset/asset_references.h
+        include/ne/asset/ddgi_file.h
+        include/ne/asset/ddgi_format.h
         include/ne/asset/extensions.h
         include/ne/asset/gltf_references.h
         include/ne/asset/material_file.h
@@ -41,8 +43,6 @@ target_sources( ne_core
         include/ne/asset/environment_file.h
         include/ne/asset/brdf_lut_format.h
         include/ne/asset/environment_format.h
-        include/ne/asset/light_probe_file.h
-        include/ne/asset/light_probe_format.h
         include/ne/asset/lightmap_file.h
         include/ne/asset/lightmap_format.h
         include/ne/asset/font_format.h
@@ -167,6 +167,15 @@ set_target_properties( ne_scene PROPERTIES FOLDER "engine" )
 add_library( ne_render STATIC
     src/render/blackboard.cpp
     src/render/builtin_features.cpp
+    src/render/ddgi.cpp
+    src/render/ddgi/bake_job.cpp
+    src/render/ddgi/brick_cache.cpp
+    src/render/ddgi/brick_scheduler.cpp
+    src/render/ddgi/brick_stream.cpp
+    src/render/ddgi/index_layout.cpp
+    src/render/ddgi/planner.cpp
+    src/render/ddgi/static_index.cpp
+    src/render/ddgi/volume_state.cpp
     src/render/deformer.cpp
     src/render/depth_of_field.cpp
     src/render/atmosphere.cpp
@@ -176,6 +185,12 @@ add_library( ne_render STATIC
     src/render/features/atmosphere.cpp
     src/render/features/bake_lighting.cpp
     src/render/features/background.cpp
+    src/render/features/ddgi_bake_passes.cpp
+    src/render/features/ddgi_buffers.cpp
+    src/render/features/ddgi_readback.cpp
+    src/render/features/ddgi_shadow.cpp
+    src/render/features/ddgi_statics.cpp
+    src/render/features/ddgi.cpp
     src/render/features/environment_background.cpp
     src/render/features/environment_capture.cpp
     src/render/features/bloom.cpp
@@ -188,12 +203,6 @@ add_library( ne_render STATIC
     src/render/features/gbuffer.cpp
     src/render/features/gtao.cpp
     src/render/features/light_clusters.cpp
-    src/render/features/light_probe_bake_passes.cpp
-    src/render/features/light_probe_buffers.cpp
-    src/render/features/light_probe_readback.cpp
-    src/render/features/light_probe_shadow.cpp
-    src/render/features/light_probe_statics.cpp
-    src/render/features/light_probes.cpp
     src/render/features/lighting.cpp
     src/render/features/lighting_common.cpp
     src/render/features/lightmaps.cpp
@@ -218,17 +227,8 @@ add_library( ne_render STATIC
     src/render/gpu_scene.cpp
     src/render/gpu_texture.cpp
     src/render/indirect_renderer.cpp
-    src/render/light_probes.cpp
     src/render/lightmap_atlas.cpp
     src/render/lightmaps.cpp
-    src/render/light_probes/bake_job.cpp
-    src/render/light_probes/brick_cache.cpp
-    src/render/light_probes/brick_scheduler.cpp
-    src/render/light_probes/brick_stream.cpp
-    src/render/light_probes/index_layout.cpp
-    src/render/light_probes/planner.cpp
-    src/render/light_probes/static_index.cpp
-    src/render/light_probes/volume_state.cpp
     src/render/lightmaps/bake_job.cpp
     src/render/local_shadows.cpp
     src/render/lod_states.cpp
@@ -257,6 +257,8 @@ target_sources( ne_render
     PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include" FILES
         include/ne/render/blackboard.h
         include/ne/render/builtin_features.h
+        include/ne/render/ddgi_planner.h
+        include/ne/render/ddgi.h
         include/ne/render/depth_of_field.h
         include/ne/render/depth_pyramid.h
         include/ne/render/atmosphere.h
@@ -268,8 +270,6 @@ target_sources( ne_render
         include/ne/render/gpu_scene.h
         include/ne/render/gpu_texture.h
         include/ne/render/indirect_renderer.h
-        include/ne/render/light_probe_planner.h
-        include/ne/render/light_probes.h
         include/ne/render/lightmap_atlas.h
         include/ne/render/lightmaps.h
         include/ne/render/local_lights.h
@@ -302,6 +302,7 @@ target_sources( ne_render
         shaders/interop/atmosphere_passes.h
         shaders/interop/bake_lighting.h
         shaders/interop/bloom.h
+        shaders/interop/ddgi.h
         shaders/interop/compose.h
         shaders/interop/debug_draw.h
         shaders/interop/debug_view.h
@@ -314,7 +315,6 @@ target_sources( ne_render
         shaders/interop/gtao.h
         shaders/interop/instance_cull.h
         shaders/interop/light_clusters.h
-        shaders/interop/light_probes.h
         shaders/interop/lightmaps.h
         shaders/interop/lighting.h
         shaders/interop/forward.h
@@ -332,6 +332,7 @@ target_sources( ne_render
         shaders/interop/taa.h
         shaders/interop/tonemap.h
         shaders/ne/interop/atmosphere.h
+        shaders/ne/interop/ddgi.h
         shaders/ne/interop/deform.h
         shaders/ne/interop/bc6h.h
         shaders/ne/interop/draw.h
@@ -339,7 +340,6 @@ target_sources( ne_render
         shaders/ne/interop/exposure_state.h
         shaders/ne/interop/gpu_scene.h
         shaders/ne/interop/light_clusters.h
-        shaders/ne/interop/light_probes.h
         shaders/ne/interop/local_shadows.h
         shaders/ne/interop/material.h
         shaders/ne/interop/mesh.h
@@ -354,32 +354,32 @@ target_sources( ne_render
         shaders/ne/interop/ui.h
         shaders/ne/interop/view.h
     PRIVATE FILE_SET internal TYPE HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES
+        src/render/ddgi/bake_job.h
+        src/render/ddgi/bake_schedule.h
+        src/render/ddgi/brick_cache.h
+        src/render/ddgi/brick_scheduler.h
+        src/render/ddgi/brick_stream.h
+        src/render/ddgi/common.h
+        src/render/ddgi/index_layout.h
+        src/render/ddgi/slot_allocator.h
+        src/render/ddgi/static_index.h
+        src/render/ddgi/volume_state.h
         src/render/deformer.h
         src/render/features/builtin.h
         src/render/features/class_pipelines.h
         src/render/features/common.h
         src/render/features/bake_lighting.h
-        src/render/features/light_probe_bake_passes.h
-        src/render/features/light_probe_buffers.h
-        src/render/features/light_probe_readback.h
-        src/render/features/light_probe_shadow.h
-        src/render/features/light_probe_statics.h
+        src/render/features/ddgi_bake_passes.h
+        src/render/features/ddgi_buffers.h
+        src/render/features/ddgi_readback.h
+        src/render/features/ddgi_shadow.h
+        src/render/features/ddgi_statics.h
         src/render/features/shadow_casters.h
         src/render/features/sky_environment.h
         src/render/gpu_buffers.h
         src/render/lod_states.h
         src/render/mesh_table.h
-        src/render/light_probes/bake_job.h
         src/render/lightmaps/bake_job.h
-        src/render/light_probes/bake_schedule.h
-        src/render/light_probes/brick_cache.h
-        src/render/light_probes/brick_scheduler.h
-        src/render/light_probes/brick_stream.h
-        src/render/light_probes/common.h
-        src/render/light_probes/index_layout.h
-        src/render/light_probes/slot_allocator.h
-        src/render/light_probes/static_index.h
-        src/render/light_probes/volume_state.h
         src/render/render_graph_impl.h )
 target_link_libraries( ne_render
     PUBLIC  ne_scene )
@@ -476,12 +476,13 @@ target_link_libraries( ne_ui
 ne_engine_code( ne_ui )
 set_target_properties( ne_ui PROPERTIES FOLDER "engine" )
 
-# ne_app: アプリの骨組み(runtime、app::run()、モジュール(環境光・ライトプローブ・アニメーション・音・物理・ナビゲーション)、入力の振り分け、標準のパイプライン)
+# ne_app: アプリの骨組み(runtime、app::run()、モジュール(環境光・DDGI・アニメーション・音・物理・ナビゲーション)、入力の振り分け、標準のパイプライン)
 add_library( ne_app STATIC
     src/app/animation_module.cpp
     src/app/application.cpp
     src/app/audio_module.cpp
     src/app/camera_input.cpp
+    src/app/ddgi_module.cpp
     src/app/environment_module.cpp
     src/app/particle_module.cpp
     src/app/frame_pipeline.cpp
@@ -493,7 +494,6 @@ add_library( ne_app STATIC
     src/app/pipeline_control.cpp
     src/app/pipeline_control.h
     src/app/input_focus.cpp
-    src/app/light_probe_module.cpp
     src/app/lightmap_module.cpp
     src/app/nav_module.cpp
     src/app/physics_module.cpp
@@ -520,13 +520,13 @@ target_sources( ne_app
         include/ne/app/asset_reloader.h
         include/ne/app/audio_module.h
         include/ne/app/camera_input.h
+        include/ne/app/ddgi_module.h
         include/ne/app/environment_module.h
         include/ne/app/particle_module.h
         include/ne/app/frame_pipeline.h
         include/ne/app/game_input.h
         include/ne/app/gpu_work.h
         include/ne/app/input_focus.h
-        include/ne/app/light_probe_module.h
         include/ne/app/lightmap_module.h
         include/ne/app/nav_module.h
         include/ne/app/physics_module.h
@@ -754,6 +754,7 @@ if( NE_BUILD_TOOLS )
     add_library( ne_editor STATIC
         src/editor/confirm_dialog.cpp
         src/editor/confirm_dialog.h
+        src/editor/ddgi.cpp
         src/editor/shared_style_sheet.cpp
         src/editor/shared_style_sheet.h
         src/editor/document_kinds.cpp
@@ -894,7 +895,6 @@ if( NE_BUILD_TOOLS )
         src/editor/panel_helpers.h
         src/editor/entity_label.h
         src/editor/prefab_marks.cpp
-        src/editor/light_probes.cpp
         src/editor/environment_capture_tool.cpp
         src/editor/environment_capture_tool.h
         src/editor/lightmap_tool.cpp
@@ -985,12 +985,12 @@ if( NE_BUILD_TOOLS )
     )
     target_sources( ne_editor
         PUBLIC FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include" FILES
+            include/ne/editor/ddgi.h
             include/ne/editor/editor_app.h
             include/ne/editor/editor_fonts.h
             include/ne/editor/gizmo.h
             include/ne/editor/asset_placement.h
             include/ne/editor/prefab_marks.h
-            include/ne/editor/light_probes.h
             include/ne/editor/selection.h
             include/ne/editor/selection_picker.h
             include/ne/editor/editor_texts.h
@@ -1081,12 +1081,12 @@ if( NE_FULL_BUILD )
             "shaders/material_preview.hlsl:material_preview_ps:ps_6_0:ne.material_preview.ps"
             "shaders/mesh_preview.hlsl:mesh_preview_vs:vs_6_0:ne.mesh_preview.vs"
             "shaders/mesh_preview.hlsl:mesh_preview_ps:ps_6_0:ne.mesh_preview.ps"
-            "shaders/light_probe_capture.hlsl:light_probe_capture_vs:vs_6_0:ne.light_probe_capture.vs"
-            "shaders/light_probe_capture.hlsl:light_probe_capture_ps:ps_6_0:ne.light_probe_capture.ps"
-            "shaders/light_probe_project.hlsl:light_probe_project_cs:cs_6_0:ne.light_probe_project.cs"
-            "shaders/light_probe_project.hlsl:light_probe_project_rays_cs:cs_6_0:ne.light_probe_project_rays.cs"
-            "shaders/light_probe_debug.hlsl:light_probe_debug_vs:vs_6_0:ne.light_probe_debug.vs"
-            "shaders/light_probe_debug.hlsl:light_probe_debug_ps:ps_6_0:ne.light_probe_debug.ps"
+            "shaders/ddgi_capture.hlsl:ddgi_capture_vs:vs_6_0:ne.ddgi_capture.vs"
+            "shaders/ddgi_capture.hlsl:ddgi_capture_ps:ps_6_0:ne.ddgi_capture.ps"
+            "shaders/ddgi_project.hlsl:ddgi_project_cs:cs_6_0:ne.ddgi_project.cs"
+            "shaders/ddgi_project.hlsl:ddgi_project_rays_cs:cs_6_0:ne.ddgi_project_rays.cs"
+            "shaders/ddgi_debug.hlsl:ddgi_debug_vs:vs_6_0:ne.ddgi_debug.vs"
+            "shaders/ddgi_debug.hlsl:ddgi_debug_ps:ps_6_0:ne.ddgi_debug.ps"
             "shaders/light_clusters.hlsl:light_cull_cs:cs_6_0:ne.light_cull.cs"
             "shaders/light_cluster_debug.hlsl:debug_light_clusters_cs:cs_6_0:ne.debug_light_clusters.cs"
             "shaders/shadow.hlsl:shadow_vs:vs_6_0:ne.shadow.vs"
@@ -1184,7 +1184,7 @@ if( NE_FULL_BUILD )
             "shaders/particles_sort.hlsl:particles_sort_local_cs:cs_6_0:ne.particles_sort_local.cs"
             "shaders/particles_sort.hlsl:particles_sort_merge_cs:cs_6_0:ne.particles_sort_merge.cs"
             "shaders/particles_sort.hlsl:particles_sort_local_merge_cs:cs_6_0:ne.particles_sort_local_merge.cs"
-            "shaders/light_probe_trace.hlsl:light_probe_trace_cs:cs_6_5:ne.light_probe_trace.cs"
+            "shaders/ddgi_trace.hlsl:ddgi_trace_cs:cs_6_5:ne.ddgi_trace.cs"
             "shaders/lightmap_bake.hlsl:lightmap_clear_cs:cs_6_5:ne.lightmap_clear.cs"
             "shaders/lightmap_bake.hlsl:lightmap_raster_cs:cs_6_5:ne.lightmap_raster.cs"
             "shaders/lightmap_bake.hlsl:lightmap_relocate_cs:cs_6_5:ne.lightmap_relocate.cs"
@@ -1197,10 +1197,10 @@ if( NE_FULL_BUILD )
         INCLUDE_DIRECTORIES "${NE_HARFBUZZ_SHADER_DIR}" )   # hb-gpu-fragment.hlsl(字の輪郭を塗る Slug の方法)
     set( ne_shader_sources
         shaders/ne/bindless.hlsli shaders/ne/common.hlsli shaders/ne/fullscreen.hlsli shaders/ne/brdf.hlsli shaders/ne/hair.hlsli shaders/ne/gbuffer.hlsli shaders/ne/gpu_scene.hlsli shaders/ne/material.hlsli
-        shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/light_probes.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/light_probe_capture.hlsl shaders/light_probe_project.hlsl shaders/light_probe_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
+        shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/ddgi.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/ddgi_capture.hlsl shaders/ddgi_project.hlsl shaders/ddgi_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
         shaders/shadow.hlsl shaders/gtao.hlsl shaders/debug_view.hlsl shaders/taa.hlsl shaders/depth_of_field.hlsl shaders/motion_blur.hlsl shaders/environment_capture.hlsl shaders/exposure.hlsl shaders/bloom.hlsl
         shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
-        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/ne/occlusion.hlsli shaders/raytrace_debug.hlsl shaders/light_probe_blocks.hlsli shaders/bake_shading.hlsli shaders/light_probe_shading.hlsli shaders/light_probe_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
+        shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/ne/occlusion.hlsli shaders/raytrace_debug.hlsl shaders/ddgi_blocks.hlsli shaders/bake_shading.hlsli shaders/ddgi_shading.hlsli shaders/ddgi_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl
         shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl

@@ -1,6 +1,6 @@
 // シャドウマップの 3x3 の PCF(比較サンプラーの双線形と合わせて 4x4 テクセル相当)。1 が光が当たる。
 // 平行光源のカスケード(ne/shadow.hlsli。テクスチャ配列)、点光源・スポットライトのアトラス(ne/local_shadows.hlsli)、
-// ライトプローブのベイクの影のマップ(light_probe_capture.hlsl)が使う
+// DDGI のベイクの影のマップ(ddgi_capture.hlsl)が使う
 #ifndef NE_SHADOW_PCF_HLSLI
 #define NE_SHADOW_PCF_HLSLI
 

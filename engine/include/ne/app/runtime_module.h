@@ -1,6 +1,6 @@
 #pragma once
 
-// runtime に足すモジュール。フレームの流れに加わるもの(環境光、ライトプローブ、アニメーション、音、物理、ナビゲーション)はモジュールにし、
+// runtime に足すモジュール。フレームの流れに加わるもの(環境光、DDGI、アニメーション、音、物理、ナビゲーション)はモジュールにし、
 // 使うものだけを runtime_desc::modules で足す。足さないモジュールのコードは、どこからも参照されないので実行ファイルに入らない。
 //
 //     desc.modules = { &ne::app::environment_module::type, &ne::app::animation_module::type };

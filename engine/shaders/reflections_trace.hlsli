@@ -6,11 +6,11 @@
 // - 受け持つ元のピクセル(reflections.hlsli)の面から、見える GGX の微小面の法線(ne/interop/sampling.h)で反射の向きを選ぶ。
 //   乱数はピクセルごとの interleaved gradient noise を R2 列でフレームごとにずらす
 // - 画面内(深度のピラミッドがあるとき): Hi-Z のマーチ(ne/interop/screen_trace.h)。当たった面は GBuffer から色を付ける:
-//   scene_color(自己発光とライトマップ)+ 太陽 × 影(影のマップ、無ければ DXR の影のレイ)+ ディフューズ × ライトプローブ(ライトマップの無い面)
+//   scene_color(自己発光とライトマップ)+ 太陽 × 影(影のマップ、無ければ DXR の影のレイ)+ ディフューズ × DDGI(ライトマップの無い面)
 // - DXR: 画面内で見つからない(確からしさが screen_accept 未満)なら、始点から飛ばし直す(画面内で遮られて見えない物があるため、
 //   マーチの続きからは飛ばさない)。hybrid は、前のフレームに同じ所(カメラの動きで戻した所)を DXR で求めていたら画面内を探さない
 //   (当たらないマーチを省く。8x8 のタイルごとに screen_retry_frames に 1 回は探し直す)。当たった表の面: 太陽(影のレイは shadow_rays のとき。bake_ray_shading.hlsli)+ 自己発光 +
-//   ディフューズ × ライトプローブ(無ければ環境光)。ライトプローブのレイのベイクと同じ色付け(light_probe_shading.hlsli)。裏から当たったら黒
+//   ディフューズ × DDGI(無ければ環境光)。DDGI のレイのベイクと同じ色付け(ddgi_shading.hlsli)。裏から当たったら黒
 // - 画面内だけ: 見つからなければ空、端・厚みの境目は確からしさで空と混ぜる
 // - 当たらない: 空(環境マップか半球の色)
 // 出力: u0 = 放射輝度と当たった距離、u1 = ガイド(後の段が読む面)、u2 = どこで求めたか(interop/reflections.h)
@@ -30,7 +30,7 @@
 #else
 #include "bake_shading.hlsli"
 #endif
-#include "light_probe_shading.hlsli"
+#include "ddgi_shading.hlsli"
 #include "reflections.hlsli"
 
 ConstantBuffer<ne::shader::reflections_trace_constants> g_trace : register( b0, space0 );
@@ -143,7 +143,7 @@ float3 screen_hit_radiance( int2 pixel, float3 position, float view_depth, float
     }
     if( ( s.flags & ne_gbuffer_flag_lightmap ) == 0u )
     {
-        radiance += light_probe_indirect( g_frame.lighting, s, position, v );
+        radiance += ddgi_indirect( g_frame.lighting, s, position, v );
     }
     return radiance;
 }
@@ -245,7 +245,7 @@ float3 hit_radiance( ne_hit_point surface_hit, float3 direction )
     const float3 v = -direction;
     const float3 sun = g_frame.frame.shadow_rays != 0 ? bake_traced_sun_light( g_trace.scene, lighting, surface_hit, v, ne::shader::raytracing_mask_all )
                                                        : bake_sun_light( lighting, surface_hit.surface, v );
-    return sun + light_probe_indirect( lighting, surface_hit.surface, surface_hit.position, v );
+    return sun + ddgi_indirect( lighting, surface_hit.surface, surface_hit.position, v );
 }
 
 // 面 r の origin から direction へ DXR で飛ばして書く(bias は始点を浮かせた量)

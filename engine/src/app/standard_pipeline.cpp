@@ -1,7 +1,7 @@
 #include "ne/app/standard_pipeline.h"
 
 #include "ne/app/environment_module.h"
-#include "ne/app/light_probe_module.h"
+#include "ne/app/ddgi_module.h"
 #include "ne/app/lightmap_module.h"
 #include "ne/app/particle_module.h"
 
@@ -21,7 +21,7 @@ namespace ne::app
                  &builtin::directional_shadows,
                  &builtin::light_clusters,
                  &builtin::local_shadows,
-                 &builtin::light_probes,
+                 &builtin::ddgi,
                  &builtin::lightmaps,
                  &builtin::reflections,
                  &builtin::lighting,
@@ -78,6 +78,6 @@ namespace ne::app
 
     std::vector<const module_type*> standard_modules()
     {
-        return { &environment_module::type, &light_probe_module::type, &lightmap_module::type, &particle_module::type };
+        return { &environment_module::type, &ddgi_module::type, &lightmap_module::type, &particle_module::type };
     }
 }

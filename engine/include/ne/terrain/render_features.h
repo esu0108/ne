@@ -28,7 +28,7 @@
 // - ne.terrain_canopy(after_opaque): 樹冠による空の遮り。森の密度の覆い(terrain_module::cover( cover ))と、マスごとの樹冠の上端の高さ
 //   (terrain_module::canopy()。無ければ height で一定)から、空の光(環境光のディフューズとスペキュラ)の届く割合を求めて
 //   ambient_occlusion に掛ける(無ければ作る。大きさは ambient_occlusion と同じ)。
-//   植物は環境マップ・ライトプローブ・レイの反射に入らないので、これが無いと森の中も開けた空に照らされ、明るい空が映り込む。
+//   植物は環境マップ・DDGI・レイの反射に入らないので、これが無いと森の中も開けた空に照らされ、明るい空が映り込む。
 //   葉の中を通る長さ = clamp( 樹冠の上端 − 点の地面からの高さ, 0, depth )、遮り = strength × ( 1 − e^( −density × 森の密度 × 長さ ) )。
 //   樹冠の上の葉はほとんど遮られず、中に入るほど暗い。fade_start〜fade_end(カメラからの距離)で遮りを弱めて 0 に(遠くは樹冠の上の面が見える)。
 //   パラメータ: strength・density・depth・height・fade_start・fade_end・cover。

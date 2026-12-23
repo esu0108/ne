@@ -78,7 +78,7 @@ namespace ne::render
         bool flipbook_random_start = false;           // fps のとき: 始めのコマをパーティクルごとにばらす
         particle_blend blend = particle_blend::additive;
         float soft_distance = 0.2f;                   // 後ろの面に近い所を薄くする幅(m)
-        bool lit = false;                             // 光を受ける(太陽・影・ライトプローブか環境光)
+        bool lit = false;                             // 光を受ける(太陽・影・DDGI か環境光)
         float scattering = 0.0f;                      // 光を受けるとき: 位相関数の g(−0.9〜0.9。正なら逆光で明るい)
         float emission = 0.0f;                        // 光を受けるとき: 光と関係なく出す明るさ(色に掛ける)
     };

@@ -1,4 +1,4 @@
-// レイで当たった面の太陽の光(影はレイで確認する)。ライトプローブのレイのベイク・ライトマップのベイク・ne.reflections が共有する(cs_6_5)
+// レイで当たった面の太陽の光(影はレイで確認する)。DDGI のレイのベイク・ライトマップのベイク・ne.reflections が共有する(cs_6_5)
 #ifndef NE_BAKE_RAY_SHADING_HLSLI
 #define NE_BAKE_RAY_SHADING_HLSLI
 

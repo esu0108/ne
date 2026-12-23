@@ -17,7 +17,7 @@
 #include "ne/render/environment_capture.h"
 #include "ne/render/gpu_scene.h"
 #include "ne/render/indirect_renderer.h"
-#include "ne/render/light_probes.h"
+#include "ne/render/ddgi.h"
 #include "ne/render/lightmaps.h"
 #include "ne/render/local_lights.h"
 #include "ne/render/material_assets.h"
@@ -93,7 +93,7 @@ output       output       ne.output
             "ne.bloom_downsample.cs", "ne.bloom_upsample.cs", "ne.tonemap.cs", "ne.taa.cs", "ne.motion_blur_tiles.cs", "ne.motion_blur_neighbors.cs", "ne.motion_blur_gather.cs", "ne.dof_setup.cs", "ne.dof_neighbors.cs", "ne.dof_gather.cs", "ne.dof_postfilter.cs", "ne.dof_composite.cs", "ne.debug_circle_of_confusion.cs", "ne.outline_mask.vs", "ne.outline_mask.ps", "ne.outline_seed.cs", "ne.outline_flood.cs", "ne.outline_composite.vs", "ne.outline_composite.ps", "ne.debug_motion_vectors.cs", "ne.deform.cs",
             "ne.ui.vs", "ne.ui.ps", "ne.compose.ps", "ne.light_cull.cs", "ne.debug_light_clusters.cs", "ne.debug_draw.vs", "ne.debug_draw.ps", "ne.terrain_gbuffer.vs", "ne.terrain_gbuffer.ps", "ne.terrain_grass.vs", "ne.terrain_grass.ps", "ne.terrain_shadow.vs", "ne.terrain_water.vs", "ne.terrain_water.ps", "ne.terrain_water_copy.cs", "ne.terrain_canopy.cs", "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs", "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs", "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs", "ne.foliage_count.cs", "ne.foliage_prefix.cs", "ne.foliage_write.cs", "ne.foliage.vs", "ne.foliage.ps", "ne.foliage_mask.ps", "ne.foliage_shadow.vs", "ne.foliage_shadow_mask.vs", "ne.foliage_shadow_mask.ps",
             "ne.pick.vs", "ne.pick.ps", "ne.pick_resolve.cs", "ne.local_shadow_fill.vs", "ne.local_shadow_copy.ps",
-            "ne.light_probe_capture.vs", "ne.light_probe_capture.ps", "ne.light_probe_project.cs", "ne.light_probe_debug.vs", "ne.light_probe_debug.ps", "ne.debug_raytrace.cs", "ne.reflections_trace.cs", "ne.reflections_rays.cs", "ne.particles_begin.cs", "ne.particles_simulate.cs", "ne.particles_emit.cs", "ne.particles_args.cs", "ne.particles.vs", "ne.particles.ps", "ne.particles_compose.cs", "ne.particles_sort_init.cs", "ne.particles_sort_keys.cs", "ne.particles_sort_local.cs", "ne.particles_sort_merge.cs", "ne.particles_sort_local_merge.cs", "ne.reflections_screen.cs", "ne.depth_pyramid.cs", "ne.reflections_temporal.cs", "ne.reflections_spatial.cs", "ne.reflections_upsample.cs", "ne.debug_reflections.cs", "ne.light_probe_trace.cs", "ne.light_probe_project_rays.cs",
+            "ne.ddgi_capture.vs", "ne.ddgi_capture.ps", "ne.ddgi_project.cs", "ne.ddgi_debug.vs", "ne.ddgi_debug.ps", "ne.debug_raytrace.cs", "ne.reflections_trace.cs", "ne.reflections_rays.cs", "ne.particles_begin.cs", "ne.particles_simulate.cs", "ne.particles_emit.cs", "ne.particles_args.cs", "ne.particles.vs", "ne.particles.ps", "ne.particles_compose.cs", "ne.particles_sort_init.cs", "ne.particles_sort_keys.cs", "ne.particles_sort_local.cs", "ne.particles_sort_merge.cs", "ne.particles_sort_local_merge.cs", "ne.reflections_screen.cs", "ne.depth_pyramid.cs", "ne.reflections_temporal.cs", "ne.reflections_spatial.cs", "ne.reflections_upsample.cs", "ne.debug_reflections.cs", "ne.ddgi_trace.cs", "ne.ddgi_project_rays.cs",
             "ne.environment_capture.cs", "ne.lightmap_clear.cs", "ne.lightmap_raster.cs", "ne.lightmap_relocate.cs", "ne.lightmap_trace.cs", "ne.lightmap_resolve.cs", "ne.lightmap_denoise.cs", "ne.lightmap_dilate.cs", "ne.lightmap_pack.cs", "ne.lightmap_encode.cs",
             "ne.environment_background.cs", "ne.atmosphere_transmittance.cs", "ne.atmosphere_multiple_scattering.cs", "ne.atmosphere_sky_view.cs", "ne.atmosphere_aerial.cs", "ne.atmosphere_apply.cs" };
         test::asset_folder folder;
@@ -167,11 +167,11 @@ output       output       ne.output
         std::optional<material_preview> preview;           // あれば material_preview に入れる
         std::optional<mesh_preview> mesh_view;             // あれば mesh_preview に入れる
         std::vector<pick_hit> pick_results;   // 描いたフレームの pick_hits を足していく
-        std::optional<light_probe_volumes> probe_volumes;   // あれば light_probe_volumes に入れる
-        u64 probe_readback = 0;                             // 0 でなければ light_probe_readback に入れる
-        light_probe_bake probe_bake;                        // request が 0 でなければ入れる
-        std::vector<light_probe_snapshot> probe_snapshots;  // 描いたフレームの light_probe_snapshots を足していく
-        std::vector<light_probe_bake_result> probe_bakes;   // 描いたフレームの light_probe_bake_results を足していく
+        std::optional<ddgi_volumes> probe_volumes;          // あれば ddgi_volumes に入れる
+        u64 probe_readback = 0;                             // 0 でなければ ddgi_readback に入れる
+        ddgi_bake probe_bake;                               // request が 0 でなければ入れる
+        std::vector<ddgi_snapshot> probe_snapshots;         // 描いたフレームの ddgi_snapshots を足していく
+        std::vector<ddgi_bake_result> probe_bakes;          // 描いたフレームの ddgi_bake_results を足していく
         std::optional<lightmap_bake> lightmap;              // あれば lightmap_bake に入れる
         std::optional<lightmap_view> lightmap_textures;     // あれば lightmap_view に入れる
         std::vector<lightmap_bake_result> lightmap_results; // 描いたフレームの lightmap_bake_results を足していく
@@ -242,7 +242,7 @@ output       output       ne.output
             }
             if( probe_readback != 0 )
             {
-                view.parameters.set( light_probe_readback{ probe_readback } );
+                view.parameters.set( ddgi_readback{ probe_readback } );
             }
             if( probe_bake.request != 0 )
             {
@@ -276,11 +276,11 @@ output       output       ne.output
             {
                 pick_results.insert( pick_results.end(), hits->hits.begin(), hits->hits.end() );
             }
-            if( const light_probe_snapshots* snapshots = outputs.find<light_probe_snapshots>() )
+            if( const ddgi_snapshots* snapshots = outputs.find<ddgi_snapshots>() )
             {
                 std::ranges::copy( snapshots->snapshots, std::back_inserter( probe_snapshots ) );
             }
-            if( const light_probe_bake_results* bakes = outputs.find<light_probe_bake_results>() )
+            if( const ddgi_bake_results* bakes = outputs.find<ddgi_bake_results>() )
             {
                 std::ranges::copy( bakes->results, std::back_inserter( probe_bakes ) );
             }

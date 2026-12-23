@@ -68,7 +68,7 @@ namespace ne
         struct reflections_trace_frame
         {
             reflections_frame  frame;
-            bake_lighting      lighting;   // light_probes が invalid_index なら環境光だけ
+            bake_lighting      lighting;   // ddgi が invalid_index なら環境光だけ
             reflections_screen screen;
         };
         NE_SHADER_SIZE( reflections_trace_frame, 320 );

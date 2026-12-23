@@ -3,7 +3,7 @@
 // シーンのレイトレーシングの加速構造(DXR 1.1 のインライン。device_caps::inline_raytracing())。
 //
 // - TLAS には静的なインスタンス(shader::instance_flag_static。マスク raytracing_mask_static)と、settings の dynamic_objects なら
-//   静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(ライトプローブ・ライトマップ)は静的な物のマスクだけで
+//   静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(DDGI・ライトマップ)は静的な物のマスクだけで
 //   レイを飛ばす。番号(InstanceID())は常駐描画シーンのインスタンスの番号(gpu_scene::instances() の番号)、行列は instance_data() の
 //   ワールド行列。すべて不透明(force_opaque)。
 // - BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。LOD 0 の位置(float3)とインデックスで、

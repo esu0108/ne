@@ -1,12 +1,12 @@
 // ne.lighting: GBuffer と深度から、平行光源1つ(カスケードシャドウ付き、任意)、点光源・スポットライト(クラスタと影、任意)と
-// 環境光(環境マップの IBL、無ければ半球の一定の色。ディフューズはライトプローブがあれば混ぜる。スペキュラはレイの反射があれば混ぜる。× AO)の
+// 環境光(環境マップの IBL、無ければ半球の一定の色。ディフューズは DDGI があれば混ぜる。スペキュラはレイの反射があれば混ぜる。× AO)の
 // ライティングを compute で求める。
 // 何も描かれていない所は入力の色のまま(背景は後の機能)。平行光源・環境光の計算は ne/lighting.hlsli(ne.forward と共有)。
 // 入力の scene_color(自己発光など)に加えたものを、新しい scene_color に書く(読み書きを分けるので、
 // 型付き UAV の読み取りに対応していない GPU でも動く)。
 
 #include "ne/light_clusters.hlsli"
-#include "ne/light_probes.hlsli"
+#include "ne/ddgi.hlsli"
 #include "ne/lighting.hlsli"
 #include "ne/local_shadows.hlsli"
 #include "ne/view.hlsli"
@@ -37,7 +37,7 @@ float3 local_lights( ne_surface s, float3 position, float3 v, uint2 pixel, float
     return sum;
 }
 
-// 環境光(AO を掛けた後)。ディフューズはライトプローブがあればそれと混ぜる。スペキュラはレイの反射(specular_reflection)があれば混ぜる
+// 環境光(AO を掛けた後)。ディフューズは DDGI があればそれと混ぜる。スペキュラはレイの反射(specular_reflection)があれば混ぜる
 // (レイの反射の分には AO を掛けない)
 float3 ambient_light( ne_surface s, float3 position, float3 v, int2 pixel, float ao )
 {
@@ -52,11 +52,11 @@ float3 ambient_light( ne_surface s, float3 position, float3 v, int2 pixel, float
     }
     const bool back = ne_needs_back_irradiance( s );
     ne_irradiance_pair irradiance = ne_ambient_irradiance_pair( e, s.normal, back );
-    const ne_probe_irradiance front_probe = ne_sample_light_probes( g_lighting.light_probe_index, g_lighting.light_probes, position, s.normal, v );
+    const ne_probe_irradiance front_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, s.normal, v );
     irradiance.front = lerp( irradiance.front, front_probe.irradiance, front_probe.weight );
     if( back )
     {
-        const ne_probe_irradiance back_probe = ne_sample_light_probes( g_lighting.light_probe_index, g_lighting.light_probes, position, -s.normal, v );
+        const ne_probe_irradiance back_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, -s.normal, v );
         irradiance.back = lerp( irradiance.back, back_probe.irradiance, back_probe.weight );
     }
     return ne_environment_ambient_traced( s, v, irradiance.front, irradiance.back, e, traced, ao );

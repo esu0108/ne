@@ -10,7 +10,7 @@
 // 読むスロット: scene_depth、gbuffer_b(法線・粗さ)、gbuffer_c(シェーディングモデル)、scene_tlas と常駐描画シーン(DXR)、
 //             gbuffer_a・gbuffer_d・scene_color(画面内で当たった面。scene_color は GBuffer の段が書いた自己発光とライトマップ)、
 //             directional_shadow + shadow_cascades(任意。画面内で当たった面の太陽の影)、
-//             motion_vectors(任意。粗い面の履歴を戻す)、light_probes + light_probe_index(任意。hit_lighting = probes のとき、
+//             motion_vectors(任意。粗い面の履歴を戻す)、ddgi + ddgi_index(任意。hit_lighting = probes のとき、
 //             当たった面のディフューズの光)
 // 書くスロット: specular_reflection、reflection_trace・reflection_temporal・reflection_source(デバッグ用)
 
@@ -45,7 +45,7 @@ namespace ne::render::features
         // 当たった面のディフューズの光
         enum class hit_lighting : u8
         {
-            probes,        // ライトプローブ(無ければ環境光)
+            probes,        // DDGI(無ければ環境光)
             environment,   // 環境光だけ
         };
         constexpr std::string_view hit_lighting_names[] = { "probes", "environment" };
@@ -312,8 +312,8 @@ namespace ne::render::features
                 rg_buffer probe_index;
                 if( m_settings.lighting == hit_lighting::probes )
                 {
-                    probes = blackboard.find( slots::light_probes );
-                    probe_index = blackboard.find( slots::light_probe_index );
+                    probes = blackboard.find( slots::ddgi );
+                    probe_index = blackboard.find( slots::ddgi_index );
                     if( !probes || !probe_index )
                     {
                         probes = {};
@@ -384,8 +384,8 @@ namespace ne::render::features
                             shader::reflections_trace_frame bound = frame;
                             if( d.probes )
                             {
-                                bound.lighting.light_probes = context.bindless( d.probes );
-                                bound.lighting.light_probe_index = context.bindless( d.probe_index );
+                                bound.lighting.ddgi = context.bindless( d.probes );
+                                bound.lighting.ddgi_index = context.bindless( d.probe_index );
                             }
                             if( d.screen.pyramid )
                             {

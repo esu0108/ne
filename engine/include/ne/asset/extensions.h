@@ -10,7 +10,7 @@ namespace ne::asset::extensions
     // 元ファイル(assets/ に置き、ne_cook が変換する。テキストのものは変換しても同じ拡張子)
     inline constexpr std::string_view meta = ".nmeta";               // メタファイル(<元ファイル>.nmeta)
     inline constexpr std::string_view scene = ".nscene";             // シーン・プレハブ
-    inline constexpr std::string_view light_probes = ".nprobes";     // ライトプローブ(エディタが焼く)
+    inline constexpr std::string_view ddgi = ".nddgi";               // DDGI(エディタが焼く)
     inline constexpr std::string_view lightmaps = ".nlmap";          // ライトマップ(エディタがベイクする)
     inline constexpr std::string_view navmesh = ".nnav";             // NavMesh(エディタが焼く)
     inline constexpr std::string_view ui = ".nui";                   // UI の要素の木
@@ -29,5 +29,5 @@ namespace ne::asset::extensions
     inline constexpr std::string_view font = ".nfont";
     inline constexpr std::string_view texture = ".ntex";
     inline constexpr std::string_view environment = ".nibl";            // 環境光
-    inline constexpr std::string_view light_probe_brick = ".nbrick";    // ライトプローブのブリック
+    inline constexpr std::string_view ddgi_brick = ".nddgibrick";       // DDGI のブリック
 }

@@ -1,10 +1,10 @@
 // 平行光源・環境光・背景の計算(ne.lighting と ne.forward が共有する。どちらで描いても同じ見え方にする)。
 // - ne_directional_light(): 平行光源 1 つ(カスケードシャドウ。番号が invalid_index なら影なし)
-// - ne_environment_ambient(): 環境光のディフューズとスペキュラ(AO を掛ける前)。ディフューズの照度は呼ぶ側が渡す(ライトプローブと混ぜられる)。
+// - ne_environment_ambient(): 環境光のディフューズとスペキュラ(AO を掛ける前)。ディフューズの照度は呼ぶ側が渡す(DDGI と混ぜられる)。
 //   表面下は裏(−法線)の照度も要る(ne_needs_back_irradiance() のときだけ求めればよい)。
 //   ne_environment_ambient_traced() は、下のレイヤーのスペキュラに入ってくる光をレイの反射(ne.reflections の specular_reflection)と混ぜ、
 //   AO を環境マップ・照度の分にだけ掛ける(レイの反射は遮られた結果なので掛けない)
-// - ne_preview_lighting(): 影もライトプローブも無い光(マテリアル・メッシュのプレビュー)
+// - ne_preview_lighting(): 影も DDGI も無い光(マテリアル・メッシュのプレビュー)
 // シェーディングモデルごとの式は ne/brdf.hlsli
 #ifndef NE_LIGHTING_HLSLI
 #define NE_LIGHTING_HLSLI
@@ -36,7 +36,7 @@ bool ne_needs_back_irradiance( ne_surface s )
 }
 
 // 環境光のディフューズとスペキュラ(AO を掛ける前)。irradiance は法線の向き、irradiance_back は裏の向きの照度 ÷ π
-// (ne_ambient_irradiance_pair() か、ライトプローブと混ぜたもの。裏は表面下だけが使う)。e は環境の定数(ne/interop/environment.h)。
+// (ne_ambient_irradiance_pair() か、DDGI と混ぜたもの。裏は表面下だけが使う)。e は環境の定数(ne/interop/environment.h)。
 // ne_environment_ambient_traced(): traced はレイで求めた、下のレイヤーのスペキュラに入ってくる放射輝度(rgb)と混ぜる重み(a。0 なら環境マップのまま)。
 // ao は環境マップと照度の分にだけ掛ける(AO を掛けた後の値を返す)。髪と、クリアコートの上のレイヤーは環境マップのまま
 float3 ne_environment_ambient_traced( ne_surface s, float3 v, float3 irradiance, float3 irradiance_back, ne::shader::environment_light e,
@@ -85,7 +85,7 @@ float3 ne_environment_ambient( ne_surface s, float3 v, float3 irradiance, float3
     return ne_environment_ambient_traced( s, v, irradiance, irradiance_back, e, float4( 0.0f, 0.0f, 0.0f, 0.0f ), 1.0f );
 }
 
-// 影もライトプローブも無い光(マテリアル・メッシュのプレビュー): 自己発光 + 平行光源 + 環境光(AO を掛ける)。unlit は自己発光だけ。
+// 影も DDGI も無い光(マテリアル・メッシュのプレビュー): 自己発光 + 平行光源 + 環境光(AO を掛ける)。unlit は自己発光だけ。
 // environment は定数バッファのもの(ここで一度だけローカルに読む)
 float3 ne_preview_lighting( ne_surface s, float3 v, float3 position, float3 light_direction, float3 illuminance,
                             ne::shader::environment_light environment )

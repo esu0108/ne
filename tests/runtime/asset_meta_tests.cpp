@@ -6,7 +6,7 @@
 #include "ne/asset/source_types.h"
 #include "ne/audio/sound.h"
 #include "ne/render/environment.h"
-#include "ne/render/light_probes.h"
+#include "ne/render/ddgi.h"
 #include "ne/render/material_assets.h"
 #include "ne/scene/scene_file.h"
 #include "ne/ui/font.h"
@@ -36,7 +36,7 @@ TEST_CASE( "asset::source_types: 拡張子は小文字で重ならない。種�
     }
     // ne_core は各部を読めないので、種類は文字で持つ。読める所で定数と比べる(エディタの ui・style・input はエディタのテスト)
     for( const std::string_view type : { audio::sound::asset_type, ui::font::asset_type, render::gpu_environment::asset_type,
-                                         scene::scene_document::asset_type, render::light_probe_data::asset_type, app::pipeline_asset_type,
+                                         scene::scene_document::asset_type, render::ddgi_data::asset_type, app::pipeline_asset_type,
                                          render::gpu_material::asset_type } )
     {
         CAPTURE( type );

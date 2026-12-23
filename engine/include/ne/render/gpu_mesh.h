@@ -59,7 +59,7 @@ namespace ne::render
         asset::mesh_format::bounds bounds = {};
         std::vector<std::string> material_slots;   // マテリアルのスロットの名前(サブメッシュの material_index の番号)
         std::vector<guid> default_materials;       // スロットの既定のマテリアル(.nmat の GUID。無効なら既定のマテリアル)
-        // 形の中身のハッシュ(mesh_assets が読み込んだときだけ。同じ GUID でも作り直せば変わる。ライトプローブが静的な物の変化を見分ける)
+        // 形の中身のハッシュ(mesh_assets が読み込んだときだけ。同じ GUID でも作り直せば変わる。DDGI が静的な物の変化を見分ける)
         u64 content_hash = 0;
 
         // スキン(skin が無効ならスキンの無いメッシュ)

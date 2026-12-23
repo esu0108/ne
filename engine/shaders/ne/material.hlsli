@@ -1,5 +1,5 @@
 // マテリアル(ne/interop/material.h の ne::shader::material)の読み出しと、法線マップの復元、表面の値(ne_material_surface())。
-// GBuffer(gbuffer.hlsl)・フォワード(forward.hlsl)・ライトプローブのキャプチャ(light_probe_capture.hlsl)・マテリアルの確認
+// GBuffer(gbuffer.hlsl)・フォワード(forward.hlsl)・DDGI のキャプチャ(ddgi_capture.hlsl)・マテリアルの確認
 // (material_preview.hlsl)が同じ表面を使う
 #ifndef NE_MATERIAL_HLSLI
 #define NE_MATERIAL_HLSLI

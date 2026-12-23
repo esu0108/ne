@@ -12,7 +12,7 @@
 // particles_compose_cs がレイヤーを scene_color の上に重ねて新しいテクスチャに書く(premultiplied の over は結合的なので、
 // 直接 scene_color に描いたのと同じ結果)
 #include "ne/environment.hlsli"
-#include "ne/light_probes.hlsli"
+#include "ne/ddgi.hlsli"
 #include "ne/shadow.hlsli"
 #include "ne/view.hlsli"
 
@@ -25,7 +25,7 @@ ConstantBuffer<ne::shader::particle_light> g_light : register( b1, space0 );
 float3 ambient_toward( ne::shader::environment_light environment, float3 position, float3 direction, float3 to_camera )
 {
     const float3 fallback = ne_ambient_irradiance( environment, direction );
-    const ne_probe_irradiance probe = ne_sample_light_probes( g_light.light_probe_index, g_light.light_probes, position, direction, to_camera );
+    const ne_probe_irradiance probe = ne_sample_ddgi( g_light.ddgi_index, g_light.ddgi, position, direction, to_camera );
     return lerp( fallback, probe.irradiance, probe.weight );
 }
 

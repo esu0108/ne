@@ -21,7 +21,7 @@ namespace ne
         };
         NE_SHADER_SIZE( raytracing_scene, 24 );
 
-        // TLAS のインスタンスのマスク(InstanceInclusionMask)。ベイク(ライトプローブ・ライトマップ)は静的な物だけに当てる
+        // TLAS のインスタンスのマスク(InstanceInclusionMask)。ベイク(DDGI・ライトマップ)は静的な物だけに当てる
         static const uint raytracing_mask_static = 0x01;
         static const uint raytracing_mask_dynamic = 0x02;   // 静的でない(動く)物。scene_raytracing_settings::dynamic_objects
         static const uint raytracing_mask_all = 0xFF;

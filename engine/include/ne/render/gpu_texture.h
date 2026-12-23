@@ -29,7 +29,7 @@ namespace ne::render
         u32 height = 0;
         u32 mip_count = 0;
         asset::texture_format::usage usage = asset::texture_format::usage::base_color;
-        u64 content_hash = 0;   // ファイルの中身のハッシュ(同じ GUID でも作り直せば変わる。ライトプローブが静的な物の変化を見分ける)
+        u64 content_hash = 0;   // ファイルの中身のハッシュ(同じ GUID でも作り直せば変わる。DDGI が静的な物の変化を見分ける)
     };
 
     result<gpu_texture> create_gpu_texture( rhi::device& device, const asset::texture_file_view& file, std::string_view debug_name );

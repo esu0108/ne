@@ -147,6 +147,12 @@ ne_add_test( ne_runtime_tests
     runtime/immediate_tests.cpp
     runtime/lighting_tests.cpp
     runtime/lightmap_tests.cpp
+    runtime/renderer/ddgi_bake_tests.cpp
+    runtime/renderer/ddgi_cache_tests.cpp
+    runtime/renderer/ddgi_feature_tests.cpp
+    runtime/renderer/ddgi_planner_tests.cpp
+    runtime/renderer/ddgi_tests.cpp
+    runtime/renderer/ddgi_trace_tests.cpp
     runtime/title_bar_tests.cpp
     runtime/virtual_grid_tests.cpp
     runtime/virtual_list_tests.cpp
@@ -186,15 +192,9 @@ ne_add_test( ne_runtime_tests
     runtime/renderer/material_preview_tests.cpp
     runtime/renderer/mesh_preview_tests.cpp
     runtime/renderer/light_tests.cpp
-    runtime/renderer/light_probe_bake_tests.cpp
-    runtime/renderer/light_probe_cache_tests.cpp
-    runtime/renderer/light_probe_feature_tests.cpp
-    runtime/renderer/light_probe_planner_tests.cpp
-    runtime/renderer/light_probe_tests.cpp
-    runtime/renderer/light_probe_trace_tests.cpp
-    runtime/renderer/occlusion_tests.cpp
     runtime/renderer/lightmap_bake_tests.cpp
     runtime/renderer/lod_tests.cpp
+    runtime/renderer/occlusion_tests.cpp
     runtime/renderer/outline_tests.cpp
     runtime/renderer/pick_tests.cpp
     runtime/renderer/renderer_tests.cpp
@@ -237,6 +237,7 @@ if( NE_BUILD_TOOLS )   # エディタは ne_cook を使う
         editor/build_log_tests.cpp
         editor/confirm_dialog_tests.cpp
         editor/console_panel_tests.cpp
+        editor/ddgi_save_tests.cpp
         editor/document_manager_tests.cpp
         editor/edit_history_tests.cpp
         editor/editor_app_tests.cpp
@@ -279,7 +280,6 @@ if( NE_BUILD_TOOLS )   # エディタは ne_cook を使う
         editor/scene_modules_tests.cpp
         editor/scene_overlay_tests.cpp
         editor/gizmo_tests.cpp
-        editor/light_probe_save_tests.cpp
         editor/environment_capture_tool_tests.cpp
         editor/lightmap_tool_tests.cpp
         editor/nav_tool_tests.cpp

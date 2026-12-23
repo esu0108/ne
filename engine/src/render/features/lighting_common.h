@@ -1,6 +1,6 @@
 #pragma once
 
-// 光を求める機能(ne.lighting、ne.forward、マテリアルとメッシュの確認)とベイク(ne.light_probes、ne.lightmaps)が共有する、
+// 光を求める機能(ne.lighting、ne.forward、マテリアルとメッシュの確認)とベイク(ne.ddgi、ne.lightmaps)が共有する、
 // 光の値の準備(engine/src/render/features の中だけで読む)。
 //   make_environment_light( view, brdf_lut ): 環境光の定数(shader::environment_light。シェーダーは ne/environment.hlsli で読む)
 

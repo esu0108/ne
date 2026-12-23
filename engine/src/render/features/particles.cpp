@@ -6,9 +6,9 @@
 // アルファのパーティクルは、ビューごとに 1 つの列へまとめてカメラからの距離で奥から並べ(particles.sort。バイトニックソート、
 // particles_sort.hlsl)、1 コマンドで描く(多すぎて並べられなければエミッターごとのコマンドのまま)。
 // 描くパーティクルが無ければ何も足さない。
-// 光を受けるエミッターがあれば、描画に particle_light(b1。太陽・影・ライトプローブ・環境光)を置く。
+// 光を受けるエミッターがあれば、描画に particle_light(b1。太陽・影・DDGI・環境光)を置く。
 // 読むスロット: scene_color、scene_depth(任意。隠れる所とソフトパーティクル。大きさが違えば使わない。衝突は大きさによらず使う)、
-//               光を受けるエミッターがあるとき directional_shadow + shadow_cascades・light_probes + light_probe_index(任意。無ければその光なし)
+//               光を受けるエミッターがあるとき directional_shadow + shadow_cascades・ddgi + ddgi_index(任意。無ければその光なし)
 // 書くスロット: scene_color(パーティクルを重ねたもの)
 
 #include "ne/render/builtin_features.h"
@@ -97,7 +97,7 @@ namespace ne::render::features
             shader::particle_light constants;
         };
 
-        // 光の向き・照度・環境光と、あれば影(directional_shadow + shadow_cascades)とプローブ(light_probes + light_probe_index)
+        // 光の向き・照度・環境光と、あれば影(directional_shadow + shadow_cascades)とプローブ(ddgi + ddgi_index)
         particle_lighting gather_lighting( rg_blackboard& blackboard, const render_view& view )
         {
             particle_lighting lighting;
@@ -108,8 +108,8 @@ namespace ne::render::features
                 lighting.inputs.shadow_map = {};
                 lighting.inputs.shadow_cascades = {};
             }
-            lighting.inputs.probes = blackboard.find( slots::light_probes );
-            lighting.inputs.probe_index = blackboard.find( slots::light_probe_index );
+            lighting.inputs.probes = blackboard.find( slots::ddgi );
+            lighting.inputs.probe_index = blackboard.find( slots::ddgi_index );
             if( !lighting.inputs.probes || !lighting.inputs.probe_index )
             {
                 lighting.inputs.probes = {};
@@ -121,8 +121,8 @@ namespace ne::render::features
             light.shadow_cascades = shader::invalid_index;
             light.light_illuminance = view.light.illuminance;
             light.shadow_map = shader::invalid_index;
-            light.light_probes = shader::invalid_index;
-            light.light_probe_index = shader::invalid_index;
+            light.ddgi = shader::invalid_index;
+            light.ddgi_index = shader::invalid_index;
             light.environment = make_environment_light( view );
             return lighting;
         }
@@ -326,8 +326,8 @@ namespace ne::render::features
                             const auto optional_index = [ & ]( auto handle ) { return handle ? context.bindless( handle ) : shader::invalid_index; };
                             bound->shadow_map = optional_index( d.lights.shadow_map );
                             bound->shadow_cascades = optional_index( d.lights.shadow_cascades );
-                            bound->light_probes = optional_index( d.lights.probes );
-                            bound->light_probe_index = optional_index( d.lights.probe_index );
+                            bound->ddgi = optional_index( d.lights.probes );
+                            bound->ddgi_index = optional_index( d.lights.probe_index );
                         }
                         bool light_bound = false;   // ルート引数は set_pipeline() をまたいで残るので、光の定数は 1 回だけコピーして置く
                         const auto draw_range = [ & ]( rhi::pipeline_handle pipeline, rg_buffer arguments, u32 first, u32 count ) {

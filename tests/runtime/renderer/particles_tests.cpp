@@ -662,7 +662,7 @@ output       output       ne.output
     std::memcpy( &light, found->second.data(), sizeof( light ) );
     CHECK( light.shadow_map != shader::invalid_index );
     CHECK( light.shadow_cascades != shader::invalid_index );
-    CHECK( light.light_probes == shader::invalid_index );   // ライトプローブが無い: 環境光だけ
+    CHECK( light.ddgi == shader::invalid_index );   // DDGI が無い: 環境光だけ
     CHECK( glm::length( light.light_direction ) == doctest::Approx( 1.0f ) );
     CHECK( ( table_row( 0 ).flags & shader::particle_flag_lit ) != 0u );
     CHECK( table_row( 0 ).scattering == doctest::Approx( 0.9f ) );

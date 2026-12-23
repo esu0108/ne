@@ -5,12 +5,12 @@
 //   色: 照度 ÷ π(RGB。太陽の直接光を除く。空・自己発光・太陽が他の面で跳ね返った光)
 //   向き: 主な向き × 向きの偏り(長さ 0〜1)と、ベイクした法線の half Lambert(実行時に法線マップで光を偏らせる)
 //
-// ベイク(ne.lightmaps。after_opaque、ne.light_probes の後): view.parameters に lightmap_bake を入れている間、ページの順にベイクし、
+// ベイク(ne.lightmaps。after_opaque、ne.ddgi の後): view.parameters に lightmap_bake を入れている間、ページの順にベイクし、
 // lightmap_bake_results(app::render_result::frame_outputs。render_feature::publish_frame())で進み具合と終わったページの値を返す。入れるのをやめる(か request を 0 にする)と止める。
 // request を変えると初めからやり直す。1 ページは:
 //   1. ラスター: 物の三角形をライトマップの UV でページに置き、テクセルがコピーする面の位置と法線を求める(縁にかかるだけのテクセルも)
 //   2. トレース(DXR 1.1。スロット scene_tlas_complete があるフレームだけ。無ければ待つ): テクセルごとに samples 本のレイを、
-//      1 フレームに samples_per_frame 本ずつ。当たった面は自己発光 + 太陽 × 影のレイ + ディフューズ × ライトプローブ(無ければ環境光)
+//      1 フレームに samples_per_frame 本ずつ。当たった面は自己発光 + 太陽 × 影のレイ + ディフューズ × DDGI(無ければ環境光)
 //   3. 平均 → ノイズ除去(À-trous を denoise_passes 回)→ 値の無いテクセルを dilation 回まわりから埋める → 色を BC6H にして読み戻す
 // 物のメッシュが読み込み中なら待つ。ライトマップの UV が無い・読めなかった物は飛ばす。
 //

@@ -27,7 +27,7 @@ function( ne_asset_extensions out_var )
         .png .jpg .jpeg .tga .bmp       # テクスチャ(モデルの画像も取り込みで単体のテクスチャになる)
         .nss .nui                       # UI のスタイルシートとマークアップ
         .nscene                        # シーン・プレハブ
-        .nprobes                       # ライトプローブ
+        .nddgi                         # DDGI
         .nrp                            # レンダーパイプライン
         .nrs                            # ランタイム設定(runtime.nrs)
         .ninput                         # 入力の割り当て

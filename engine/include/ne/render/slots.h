@@ -95,18 +95,18 @@ namespace ne::render::slots
     inline constexpr rg_slot<rg_texture> local_shadow_atlas{
         .name = "local_shadow_atlas", .formats = { rhi::format::d32_float }, .optional = true };
 
-    // ライトプローブ(任意。ne.light_probes が書く。無ければディフューズの環境光は環境マップか半球の色だけ)。
-    // light_probes: プローブ(DDGI。64 個ずつのスロット)、light_probe_index: インデックス(ボリューム・スロット・格子・ブリックの表・粗い代わり。
-    // ne/interop/light_probes.h、シェーダーは ne/light_probes.hlsli で読む)
-    inline constexpr rg_slot<rg_buffer> light_probes{ .name = "light_probes", .optional = true };
-    inline constexpr rg_slot<rg_buffer> light_probe_index{ .name = "light_probe_index", .optional = true };
+    // DDGI(任意。ne.ddgi が書く。無ければディフューズの環境光は環境マップか半球の色だけ)。
+    // ddgi: プローブ(DDGI。64 個ずつのスロット)、ddgi_index: インデックス(ボリューム・スロット・格子・ブリックの表・粗い代わり。
+    // ne/interop/ddgi.h、シェーダーは ne/ddgi.hlsli で読む)
+    inline constexpr rg_slot<rg_buffer> ddgi{ .name = "ddgi", .optional = true };
+    inline constexpr rg_slot<rg_buffer> ddgi_index{ .name = "ddgi_index", .optional = true };
 
     // シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。
     // 静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、
     // 三角形の組の番号(GeometryIndex())は LOD 0 のサブメッシュの番号。すべて不透明。
     // シェーダーは ne/raytracing.hlsli の NE_ACCELERATION_STRUCTURE( 番号 ) で読む。
     // scene_tlas: メッシュの BLAS を作っている途中なら、作り終えた物だけの TLAS(見た目に使うもの向け)。
-    // scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(ライトプローブのベイクのように、
+    // scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(DDGI のベイクのように、
     // 入っていない物があると結果が残ってしまうもの向け)
     inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true };
     inline constexpr rg_slot<rg_acceleration_structure> scene_tlas_complete{ .name = "scene_tlas_complete", .optional = true };

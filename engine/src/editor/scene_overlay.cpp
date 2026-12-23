@@ -2,7 +2,7 @@
 
 #include "editor_theme.h"
 
-#include "ne/editor/light_probes.h"
+#include "ne/editor/ddgi.h"
 #include "ne/scene/camera.h"
 #include "ne/scene/components.h"
 #include "ne/scene/hierarchy.h"
@@ -204,11 +204,11 @@ namespace ne::editor
         }
     }
 
-    void scene_overlay::draw_light_probes( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const
+    void scene_overlay::draw_ddgi( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const
     {
         for( const entt::entity e : selected )
         {
-            draw_light_probe_bounds( registry, e, debug );
+            draw_ddgi_bounds( registry, e, debug );
         }
     }
 

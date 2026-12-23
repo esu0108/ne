@@ -1,6 +1,6 @@
 // 環境光(IBL か半球の色)の定数。C++(render/features/lighting_common.h の make_environment_light())が作り、
 // シェーダー(ne/environment.hlsli の ne_environment_radiance() / ne_ambient_irradiance() など)が読む。
-// 光を求める機能(ne.lighting、ne.forward、マテリアルとメッシュの確認)とベイク(bake_lighting。ライトプローブ・ライトマップ)が
+// 光を求める機能(ne.lighting、ne.forward、マテリアルとメッシュの確認)とベイク(bake_lighting。DDGI・ライトマップ)が
 // 定数バッファにそのまま入れる(16 バイトの境界に置く)
 #ifndef NE_INTEROP_ENVIRONMENT_H
 #define NE_INTEROP_ENVIRONMENT_H

@@ -2,7 +2,7 @@
 
 // アセットの種類ごとの変換と、その共通の手順(src だけが読む)。
 // エントリポイント(種類の振り分け、マニフェスト)と共通の手順は cook.cpp、モデルは cook_model.cpp、
-// 1 つのファイルから1つのアセットを作るもの(音、フォント、スタイルシート、UI、シーン、ライトプローブ)は cook_files.cpp、環境は cook_environment.cpp。
+// 1 つのファイルから1つのアセットを作るもの(音、フォント、スタイルシート、UI、シーン、DDGI)は cook_files.cpp、環境は cook_environment.cpp。
 
 #include "ne/cook/cook.h"
 
@@ -94,6 +94,6 @@ namespace ne::cook::detail
     result<cooked_asset> cook_material( const std::filesystem::path& source, const cook_options& options );      // .nmat → .nmat
     result<cooked_asset> cook_texture( const std::filesystem::path& source, const cook_options& options );       // 画像 → .ntex
     result<cooked_asset> cook_environment( const std::filesystem::path& source, const cook_options& options );   // HDR のパノラマ → .nibl
-    result<cooked_asset> cook_light_probes( const std::filesystem::path& source, const cook_options& options );  // .nprobes → インデックス + ブリック(.nbrick)
+    result<cooked_asset> cook_ddgi( const std::filesystem::path& source, const cook_options& options );          // .nddgi → インデックス + ブリック(.nddgibrick)
     result<cooked_asset> cook_lightmaps( const std::filesystem::path& source, const cook_options& options );     // .nlmap → .nlmap(向きを BC7 に)
 }
