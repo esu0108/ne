@@ -31,6 +31,8 @@ target_sources( ne_core
         include/ne/asset/ddgi_file.h
         include/ne/asset/ddgi_format.h
         include/ne/asset/extensions.h
+        include/ne/asset/irradiance_volume_file.h
+        include/ne/asset/irradiance_volume_format.h
         include/ne/asset/gltf_references.h
         include/ne/asset/material_file.h
         include/ne/asset/shading_models.h
@@ -202,6 +204,7 @@ add_library( ne_render STATIC
     src/render/features/exposure.cpp
     src/render/features/gbuffer.cpp
     src/render/features/gtao.cpp
+    src/render/features/irradiance_volume.cpp
     src/render/features/light_clusters.cpp
     src/render/features/lighting.cpp
     src/render/features/lighting_common.cpp
@@ -227,6 +230,7 @@ add_library( ne_render STATIC
     src/render/gpu_scene.cpp
     src/render/gpu_texture.cpp
     src/render/indirect_renderer.cpp
+    src/render/irradiance_volume.cpp
     src/render/lightmap_atlas.cpp
     src/render/lightmaps.cpp
     src/render/lightmaps/bake_job.cpp
@@ -270,6 +274,7 @@ target_sources( ne_render
         include/ne/render/gpu_scene.h
         include/ne/render/gpu_texture.h
         include/ne/render/indirect_renderer.h
+        include/ne/render/irradiance_volume.h
         include/ne/render/lightmap_atlas.h
         include/ne/render/lightmaps.h
         include/ne/render/local_lights.h
@@ -339,6 +344,7 @@ target_sources( ne_render
         shaders/ne/interop/environment.h
         shaders/ne/interop/exposure_state.h
         shaders/ne/interop/gpu_scene.h
+        shaders/ne/interop/irradiance_volume.h
         shaders/ne/interop/light_clusters.h
         shaders/ne/interop/local_shadows.h
         shaders/ne/interop/material.h
@@ -483,6 +489,7 @@ add_library( ne_app STATIC
     src/app/audio_module.cpp
     src/app/camera_input.cpp
     src/app/ddgi_module.cpp
+    src/app/irradiance_volume_module.cpp
     src/app/environment_module.cpp
     src/app/particle_module.cpp
     src/app/frame_pipeline.cpp
@@ -521,6 +528,7 @@ target_sources( ne_app
         include/ne/app/audio_module.h
         include/ne/app/camera_input.h
         include/ne/app/ddgi_module.h
+        include/ne/app/irradiance_volume_module.h
         include/ne/app/environment_module.h
         include/ne/app/particle_module.h
         include/ne/app/frame_pipeline.h
@@ -1186,6 +1194,8 @@ if( NE_FULL_BUILD )
             "shaders/particles_sort.hlsl:particles_sort_local_merge_cs:cs_6_0:ne.particles_sort_local_merge.cs"
             "shaders/ddgi_trace.hlsl:ddgi_trace_cs:cs_6_5:ne.ddgi_trace.cs"
             "shaders/lightmap_bake.hlsl:lightmap_clear_cs:cs_6_5:ne.lightmap_clear.cs"
+            "shaders/lightmap_bake.hlsl:irradiance_probe_clear_cs:cs_6_5:ne.irradiance_probe_clear.cs"
+            "shaders/lightmap_bake.hlsl:irradiance_probe_trace_cs:cs_6_5:ne.irradiance_probe_trace.cs"
             "shaders/lightmap_bake.hlsl:lightmap_raster_cs:cs_6_5:ne.lightmap_raster.cs"
             "shaders/lightmap_bake.hlsl:lightmap_relocate_cs:cs_6_5:ne.lightmap_relocate.cs"
             "shaders/lightmap_bake.hlsl:lightmap_trace_cs:cs_6_5:ne.lightmap_trace.cs"
@@ -1197,7 +1207,7 @@ if( NE_FULL_BUILD )
         INCLUDE_DIRECTORIES "${NE_HARFBUZZ_SHADER_DIR}" )   # hb-gpu-fragment.hlsl(字の輪郭を塗る Slug の方法)
     set( ne_shader_sources
         shaders/ne/bindless.hlsli shaders/ne/common.hlsli shaders/ne/fullscreen.hlsli shaders/ne/brdf.hlsli shaders/ne/hair.hlsli shaders/ne/gbuffer.hlsli shaders/ne/gpu_scene.hlsli shaders/ne/material.hlsli
-        shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/ddgi.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/ddgi_capture.hlsl shaders/ddgi_project.hlsl shaders/ddgi_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
+        shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/ddgi.hlsli shaders/ne/irradiance_volume.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/ddgi_capture.hlsl shaders/ddgi_project.hlsl shaders/ddgi_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
         shaders/shadow.hlsl shaders/gtao.hlsl shaders/debug_view.hlsl shaders/taa.hlsl shaders/depth_of_field.hlsl shaders/motion_blur.hlsl shaders/environment_capture.hlsl shaders/exposure.hlsl shaders/bloom.hlsl
         shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
         shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/ne/occlusion.hlsli shaders/raytrace_debug.hlsl shaders/ddgi_blocks.hlsli shaders/bake_shading.hlsli shaders/ddgi_shading.hlsli shaders/ddgi_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli

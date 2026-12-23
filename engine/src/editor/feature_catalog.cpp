@@ -30,6 +30,7 @@ namespace ne::editor
             { "ne.light_clusters", "grid", g::lighting },
             { "ne.ddgi", "bulb", g::lighting },
             { "ne.lightmaps", "bulb", g::lighting },
+            { "ne.irradiance_volume", "bulb", g::lighting },
             { "ne.gtao", "shadow", g::lighting },
             { "ne.reflections", "sparkles", g::lighting },
             { "ne.environment_background", "image", g::lighting },

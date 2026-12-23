@@ -1,6 +1,7 @@
 // ne.lightmaps のベイク: lightmap_bake を入れている間、ページごとに ラスター → パストレーシング(samples_per_frame ずつ)→ 最終処理 → 読み戻し。
 // ne.gbuffer はライトマップ(lightmap_view)を読み終わっていれば、ページの表をフレームの定数に入れる
-// 加速構造(scene_tlas_complete)が無いフレームは待つ。DXR に対応していなければ失敗
+// 加速構造(scene_tlas_complete)が無いフレームは待つ。DXR に対応していなければ失敗。
+// 照度のボリュームのプローブ(lightmap_bake::probes)は、ページの後に まとまりごとに 位置を送る → トレース → 読み戻し
 
 #include "renderer_fixture.h"
 #include "support/wait.h"
@@ -20,7 +21,7 @@ namespace
 prepare      scene_upload ne.scene_upload
 prepare      raytracing   ne.scene_raytracing
 opaque       opaque       ne.gbuffer
-after_opaque lightmaps    ne.lightmaps samples=4 samples_per_frame=2 bounces=3 denoise_passes=2 dilation=1
+after_opaque lightmaps    ne.lightmaps samples=4 samples_per_frame=2 bounces=3 denoise_passes=2 dilation=1 probe_samples=4 probe_samples_per_frame=2
 lighting     lighting     ne.lighting
 output       output       ne.output
 )";
@@ -223,4 +224,49 @@ output   output       ne.output
     CHECK( frame.lightmap_page_count == 2 );
     CHECK( frame.instance_lightmaps != shader::invalid_index );
     lightmap_textures.reset();
+}
+
+TEST_CASE_FIXTURE( lightmap_fixture, "ne.lightmaps: 照度のボリュームのプローブを 位置を送る → 0 にしてトレース → トレース → 読み戻し でベイクし、まとまりの値を返す" )
+{
+    enable_raytracing();
+    const entt::entity e = scene.registry().create();   // 加速構造に入る静的な物
+    scene.registry().emplace<scene::transform>( e );
+    scene.registry().emplace<scene::mesh_renderer>( e, scene::mesh_renderer{ .mesh = floor, .static_object = true } );
+    lightmap = lightmap_bake{ .request = 9,
+                              .page_resolution = 16,
+                              .page_count = 0,
+                              .targets = {},
+                              .probes = { glm::vec3( 0.0f, 1.0f, 0.0f ), glm::vec3( 1.0f, 1.0f, 0.0f ), glm::vec3( 2.0f, 1.0f, 0.0f ) } };
+    const auto p = create_pipeline( lightmap_pipeline );
+
+    std::vector<std::string> order;
+    for( int frame = 0; frame < 60 && ( lightmap_results.empty() || lightmap_results.back().state != lightmap_bake_state::finished ); ++frame )
+    {
+        render( *p );
+        INFO( fake.dump() );
+        if( ran( "ne.irradiance_probe_clear.cs" ) )
+        {
+            order.emplace_back( "clear" );
+        }
+        if( ran( "ne.irradiance_probe_trace.cs" ) )
+        {
+            order.emplace_back( "trace" );
+            const std::vector<u32>& trace = fake.last_constants.at( "ne.irradiance_probe_trace.cs" );   // shader::irradiance_probe_trace_constants
+            REQUIRE( trace.size() == 11 );
+            CHECK( trace[ 0 ] >= 2000 );   // 偽の rhi の TLAS の番号
+            CHECK( trace[ 7 ] == 3 );      // probe_count
+            CHECK( trace[ 9 ] == 2 );      // samples(このフレーム)
+            CHECK( trace[ 10 ] == 3 );     // bounces
+            CHECK( fake.last_constant_buffers.contains( "ne.irradiance_probe_trace.cs" ) );   // 当たった面を照らす光
+        }
+        CHECK_FALSE( ran( "ne.lightmap_raster.cs" ) );   // ページは無い
+    }
+    REQUIRE_FALSE( lightmap_results.empty() );
+    CHECK( lightmap_results.back().state == lightmap_bake_state::finished );
+    CHECK( order == std::vector<std::string>{ "clear", "trace", "trace" } );
+    const auto with_probes = std::ranges::find_if( lightmap_results, []( const lightmap_bake_result& r ) { return r.probes.has_value(); } );
+    REQUIRE( with_probes != lightmap_results.end() );
+    CHECK( with_probes->probes->first == 0 );
+    CHECK( with_probes->probes->sh.size() == 3 );
+    CHECK( with_probes->probes->back_ratio.size() == 3 );
 }

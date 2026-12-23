@@ -153,6 +153,8 @@ ne_add_test( ne_runtime_tests
     runtime/renderer/ddgi_planner_tests.cpp
     runtime/renderer/ddgi_tests.cpp
     runtime/renderer/ddgi_trace_tests.cpp
+    runtime/renderer/irradiance_volume_feature_tests.cpp
+    runtime/renderer/irradiance_volume_tests.cpp
     runtime/title_bar_tests.cpp
     runtime/virtual_grid_tests.cpp
     runtime/virtual_list_tests.cpp

@@ -4,19 +4,31 @@
 
 namespace ne::render::lightmaps
 {
-    bake_job::bake_job( u32 pages, u32 samples, u32 samples_per_frame ) noexcept
-        : m_page_count( pages ), m_samples( std::max( samples, 1u ) ), m_samples_per_frame( std::max( samples_per_frame, 1u ) ),
-          m_stage( pages == 0 ? stage::done : stage::raster )
+    bake_job::bake_job( const bake_job_desc& desc ) noexcept : m_desc( desc )
     {
+        m_desc.samples = std::max( m_desc.samples, 1u );
+        m_desc.samples_per_frame = std::max( m_desc.samples_per_frame, 1u );
+        m_desc.probe_samples = std::max( m_desc.probe_samples, 1u );
+        m_desc.probe_samples_per_frame = std::max( m_desc.probe_samples_per_frame, 1u );
+        m_stage = first_stage();
+    }
+
+    bake_job::stage bake_job::first_stage() const noexcept
+    {
+        if( m_unit >= m_desc.pages + m_desc.probe_batches )
+        {
+            return stage::done;
+        }
+        return probes() ? stage::upload : stage::raster;
     }
 
     bake_job::step bake_job::next() const noexcept
     {
-        step s{ .kind = m_stage, .page = m_page };
+        step s{ .kind = m_stage, .page = probes() ? batch() : m_unit, .probes = probes() };
         if( m_stage == stage::trace )
         {
             s.first_sample = m_traced;
-            s.samples = std::min( m_samples_per_frame, m_samples - m_traced );
+            s.samples = std::min( samples_per_frame(), sample_count() - m_traced );
         }
         return s;
     }
@@ -26,12 +38,13 @@ namespace ne::render::lightmaps
         switch( m_stage )
         {
         case stage::raster:
+        case stage::upload:
             m_traced = 0;
             m_stage = stage::trace;
             break;
         case stage::trace:
-            m_traced += std::min( m_samples_per_frame, m_samples - m_traced );
-            if( m_traced >= m_samples )
+            m_traced += std::min( samples_per_frame(), sample_count() - m_traced );
+            if( m_traced >= sample_count() )
             {
                 m_stage = stage::finish;
             }
@@ -51,19 +64,20 @@ namespace ne::render::lightmaps
         {
             return;
         }
-        ++m_page;
-        m_stage = m_page < m_page_count ? stage::raster : stage::done;
+        ++m_unit;
+        m_stage = first_stage();
     }
 
     float bake_job::progress() const noexcept
     {
-        if( m_page_count == 0 || m_stage == stage::done )
+        const u32 units = m_desc.pages + m_desc.probe_batches;
+        if( units == 0 || m_stage == stage::done )
         {
             return 1.0f;
         }
-        const float in_page = m_stage == stage::raster ? 0.0f
-                              : m_stage == stage::trace ? static_cast<float>( m_traced ) / static_cast<float>( m_samples )
+        const float in_unit = m_stage == stage::raster || m_stage == stage::upload ? 0.0f
+                              : m_stage == stage::trace ? static_cast<float>( m_traced ) / static_cast<float>( sample_count() )
                                                         : 1.0f;
-        return ( static_cast<float>( m_page ) + in_page ) / static_cast<float>( m_page_count );
+        return ( static_cast<float>( m_unit ) + in_unit ) / static_cast<float>( units );
     }
 }

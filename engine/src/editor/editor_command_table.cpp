@@ -177,7 +177,8 @@ namespace ne::editor
                     log_error( "ライトマップをベイクできません: {}", started.error().message );
                     return;
                 }
-                log_info( "ライトマップをベイクします: {} 個の物、ページ {} 枚({}×{})", started->targets, started->pages, started->resolution, started->resolution );
+                log_info( "ライトマップをベイクします: {} 個の物、ページ {} 枚({}×{})、照度のボリューム {} 個(プローブ {} 個)", started->targets, started->pages,
+                          started->resolution, started->resolution, started->volumes, started->probes );
             },
             [ &lightmap, &session ] { return lightmap.available() && !lightmap.baking() && !session.playing(); } );
         add_simple( commands, cancel_lightmaps, [ &lightmap ] { lightmap.cancel(); }, [ &lightmap ] { return lightmap.baking(); } );

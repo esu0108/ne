@@ -2,7 +2,9 @@
 
 #include "editor_theme.h"
 
+#include "ne/app/irradiance_volume_module.h"
 #include "ne/editor/ddgi.h"
+#include "ne/render/irradiance_volume.h"
 #include "ne/scene/camera.h"
 #include "ne/scene/components.h"
 #include "ne/scene/hierarchy.h"
@@ -24,6 +26,9 @@ namespace ne::editor
         constexpr glm::vec4 frustum_color = { 0.2f, 0.85f, 1.0f, 1.0f };
         constexpr glm::vec4 focus_color = { 1.0f, 0.45f, 0.75f, 0.8f };
         constexpr glm::vec4 emitter_color = { 1.0f, 0.55f, 0.15f, 1.0f };
+        constexpr glm::vec4 irradiance_volume_color = { 0.95f, 0.8f, 0.3f, 1.0f };
+        constexpr glm::vec4 irradiance_volume_stale_color = { 1.0f, 0.3f, 0.2f, 1.0f };   // ベイクしたときと配置・形が違う(ベイクし直す)
+        constexpr u32 max_irradiance_bricks = 4096;   // 選んだ照度のボリュームで描く葉のブリックの数の上限
         constexpr float emitter_point_size = 0.15f;      // point の十字の半分の長さ(ローカル、m)
         constexpr float emitter_direction_length = 1.0f;   // 出す向きの矢印と、cone の先の円の高さ(ローカル、m)
         constexpr float emitter_max_cone_angle = 1.396f;   // cone の先の円を広げる角度の上限(80 度)
@@ -209,6 +214,47 @@ namespace ne::editor
         for( const entt::entity e : selected )
         {
             draw_ddgi_bounds( registry, e, debug );
+        }
+    }
+
+    void scene_overlay::draw_irradiance_volumes( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const
+    {
+        for( const entt::entity e : selected )
+        {
+            if( !registry.valid( e ) || !registry.all_of<scene::irradiance_volume, scene::world_transform>( e ) )
+            {
+                continue;
+            }
+            const scene::irradiance_volume& volume = registry.get<scene::irradiance_volume>( e );
+            const glm::mat4 world = registry.get<scene::world_transform>( e ).matrix();
+            const render::irradiance_volume_data* data = volume.data.get();
+            const bool stale = data != nullptr && !render::irradiance_volume_matches( app::irradiance_volume_shape_of( volume, world ), *data );
+            debug.box( world, 0.5f * volume.size,
+                       { .color = stale ? irradiance_volume_stale_color : irradiance_volume_color, .depth_test = false, .width = 1.5f } );
+            if( data == nullptr )
+            {
+                continue;
+            }
+            // 葉のブリック(細かいレベルほど明るく)。描くのと同じ、ベイクしたときの配置に置く。多すぎるときは細かいレベルのものから描く
+            const render::irradiance_volume_layout& layout = data->layout;
+            u32 drawn = 0;
+            for( u32 level = layout.levels; level-- > 0 && drawn < max_irradiance_bricks; )
+            {
+                const float t = layout.levels > 1 ? static_cast<float>( level ) / static_cast<float>( layout.levels - 1 ) : 1.0f;
+                const scene::debug_style style{ .color = glm::vec4( glm::mix( glm::vec3( 0.2f, 0.4f, 0.9f ), glm::vec3( 1.0f, 0.85f, 0.3f ), t ), 0.6f ),
+                                                .width = 1.0f };
+                const float half = 0.5f * layout.spacing( level ) * 4.0f;
+                for( u32 brick = 0; brick < layout.bricks.size() && drawn < max_irradiance_bricks; ++brick )
+                {
+                    if( layout.bricks[ brick ].level != level )
+                    {
+                        continue;
+                    }
+                    const glm::vec3 center = layout.brick_origin( brick ) + glm::vec3( half );
+                    debug.box( data->world * glm::translate( glm::mat4( 1.0f ), center ), glm::vec3( half ), style );
+                    ++drawn;
+                }
+            }
         }
     }
 

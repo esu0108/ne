@@ -12,6 +12,7 @@ namespace ne::asset::extensions
     inline constexpr std::string_view scene = ".nscene";             // シーン・プレハブ
     inline constexpr std::string_view ddgi = ".nddgi";               // DDGI(エディタが焼く)
     inline constexpr std::string_view lightmaps = ".nlmap";          // ライトマップ(エディタがベイクする)
+    inline constexpr std::string_view irradiance_volume = ".nirvol"; // 照度のボリューム(エディタがライトマップと一緒にベイクする)
     inline constexpr std::string_view navmesh = ".nnav";             // NavMesh(エディタが焼く)
     inline constexpr std::string_view ui = ".nui";                   // UI の要素の木
     inline constexpr std::string_view style = ".nss";                // UI のスタイルシート

@@ -309,6 +309,7 @@ namespace ne::cook
             { "scene", &detail::cook_scene },
             { "ddgi", &detail::cook_ddgi },
             { "lightmaps", &detail::cook_lightmaps },
+            { "irradiance_volume", &detail::cook_irradiance_volume },
             { "navmesh", &detail::cook_nav_mesh },
             { "render_pipeline", &detail::cook_pipeline },
             { "input", &detail::cook_input_map },

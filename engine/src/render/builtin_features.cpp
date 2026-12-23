@@ -15,6 +15,7 @@ namespace ne::render
                  &builtin::local_shadows,
                  &builtin::ddgi,
                  &builtin::lightmaps,
+                 &builtin::irradiance_volume,
                  &builtin::reflections,
                  &builtin::lighting,
                  &builtin::forward,

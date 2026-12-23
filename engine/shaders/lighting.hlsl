@@ -1,5 +1,5 @@
 // ne.lighting: GBuffer と深度から、平行光源1つ(カスケードシャドウ付き、任意)、点光源・スポットライト(クラスタと影、任意)と
-// 環境光(環境マップの IBL、無ければ半球の一定の色。ディフューズは DDGI があれば混ぜる。スペキュラはレイの反射があれば混ぜる。× AO)の
+// 環境光(環境マップの IBL、無ければ半球の一定の色。ディフューズは DDGI と照度のボリュームがあれば混ぜる。スペキュラはレイの反射があれば混ぜる。× AO)の
 // ライティングを compute で求める。
 // 何も描かれていない所は入力の色のまま(背景は後の機能)。平行光源・環境光の計算は ne/lighting.hlsli(ne.forward と共有)。
 // 入力の scene_color(自己発光など)に加えたものを、新しい scene_color に書く(読み書きを分けるので、
@@ -7,6 +7,7 @@
 
 #include "ne/light_clusters.hlsli"
 #include "ne/ddgi.hlsli"
+#include "ne/irradiance_volume.hlsli"
 #include "ne/lighting.hlsli"
 #include "ne/local_shadows.hlsli"
 #include "ne/view.hlsli"
@@ -37,8 +38,8 @@ float3 local_lights( ne_surface s, float3 position, float3 v, uint2 pixel, float
     return sum;
 }
 
-// 環境光(AO を掛けた後)。ディフューズは DDGI があればそれと混ぜる。スペキュラはレイの反射(specular_reflection)があれば混ぜる
-// (レイの反射の分には AO を掛けない)
+// 環境光(AO を掛けた後)。ディフューズは DDGI があればそれと混ぜ、照度のボリュームの中ならさらにそれと混ぜる(ボリュームが先)。
+// スペキュラはレイの反射(specular_reflection)があれば混ぜる(レイの反射の分には AO を掛けない)
 float3 ambient_light( ne_surface s, float3 position, float3 v, int2 pixel, float ao )
 {
     const ne::shader::environment_light e = ne_read_environment( g_frame.environment );
@@ -52,12 +53,25 @@ float3 ambient_light( ne_surface s, float3 position, float3 v, int2 pixel, float
     }
     const bool back = ne_needs_back_irradiance( s );
     ne_irradiance_pair irradiance = ne_ambient_irradiance_pair( e, s.normal, back );
-    const ne_probe_irradiance front_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, s.normal, v );
-    irradiance.front = lerp( irradiance.front, front_probe.irradiance, front_probe.weight );
-    if( back )
+    // 照度のボリュームが先(重みが 1 なら DDGI は読まない)。ボリュームの外と端では DDGI → 環境光へ戻す
+    const ne_irradiance_volume_sample volume = ne_sample_irradiance_volume( g_frame.irradiance_volumes, position, s.normal, v );
+    if( volume.weight < 1.0f )
     {
-        const ne_probe_irradiance back_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, -s.normal, v );
-        irradiance.back = lerp( irradiance.back, back_probe.irradiance, back_probe.weight );
+        const ne_probe_irradiance front_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, s.normal, v );
+        irradiance.front = lerp( irradiance.front, front_probe.irradiance, front_probe.weight );
+        if( back )
+        {
+            const ne_probe_irradiance back_probe = ne_sample_ddgi( g_lighting.ddgi_index, g_lighting.ddgi, position, -s.normal, v );
+            irradiance.back = lerp( irradiance.back, back_probe.irradiance, back_probe.weight );
+        }
+    }
+    if( volume.weight > 0.0f )
+    {
+        irradiance.front = lerp( irradiance.front, ne::shader::sh_l1::irradiance( volume.sh, s.normal ), volume.weight );
+        if( back )
+        {
+            irradiance.back = lerp( irradiance.back, ne::shader::sh_l1::irradiance( volume.sh, -s.normal ), volume.weight );
+        }
     }
     return ne_environment_ambient_traced( s, v, irradiance.front, irradiance.back, e, traced, ao );
 }

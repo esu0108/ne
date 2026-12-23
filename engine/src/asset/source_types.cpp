@@ -26,6 +26,7 @@ namespace ne::asset
             { extensions::strings, "strings" },
             { extensions::navmesh, "navmesh" },
             { extensions::lightmaps, "lightmaps" },
+            { extensions::irradiance_volume, "irradiance_volume" },
         };
         return types;
     }

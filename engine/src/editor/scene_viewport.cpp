@@ -186,6 +186,7 @@ namespace ne::editor
         m_overlay.draw( m_registry, primary, m_camera, m_lines );
         m_overlay.draw_frustums( m_registry, selected.entities(), m_game_aspect, m_lines );   // 選んだカメラの視錐台
         m_overlay.draw_ddgi( m_registry, selected.entities(), m_lines );                       // 選んだ DDGI の範囲
+        m_overlay.draw_irradiance_volumes( m_registry, selected.entities(), m_lines );   // 選んだ照度のボリュームとブリック
         m_overlay.draw_particle_emitters( m_registry, selected.entities(), m_lines );          // 選んだエミッターの出す形
         if( m_tool != nullptr )
         {

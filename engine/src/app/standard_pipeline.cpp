@@ -2,6 +2,7 @@
 
 #include "ne/app/environment_module.h"
 #include "ne/app/ddgi_module.h"
+#include "ne/app/irradiance_volume_module.h"
 #include "ne/app/lightmap_module.h"
 #include "ne/app/particle_module.h"
 
@@ -23,6 +24,7 @@ namespace ne::app
                  &builtin::local_shadows,
                  &builtin::ddgi,
                  &builtin::lightmaps,
+                 &builtin::irradiance_volume,
                  &builtin::reflections,
                  &builtin::lighting,
                  &builtin::environment_background,
@@ -78,6 +80,6 @@ namespace ne::app
 
     std::vector<const module_type*> standard_modules()
     {
-        return { &environment_module::type, &ddgi_module::type, &lightmap_module::type, &particle_module::type };
+        return { &environment_module::type, &ddgi_module::type, &lightmap_module::type, &irradiance_volume_module::type, &particle_module::type };
     }
 }

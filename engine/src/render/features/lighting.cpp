@@ -7,7 +7,8 @@
 //             directional_shadow + shadow_cascades(任意。無ければ影なし)、light_clusters(任意。無ければ点光源・スポットライトなし)、
 //             local_shadows + local_shadow_atlas(任意。無ければ点光源・スポットライトの影なし)、
 //             ddgi + ddgi_index(任意。あればディフューズの環境光をピクセルごとにプローブから補間する)、
-//             specular_reflection(任意。あればスペキュラの環境光にレイの反射を混ぜる。ne.reflections)
+//             specular_reflection(任意。あればスペキュラの環境光にレイの反射を混ぜる。ne.reflections)、
+//             irradiance_volumes(任意。あればライトマップの無いピクセルのディフューズの環境光を、ボリュームの中ではそこから読む)
 // 書くスロット: scene_color(入力に光を加えた新しいテクスチャ)
 
 #include "ne/render/builtin_features.h"
@@ -32,6 +33,7 @@ namespace ne::render::features
             frame.light_direction = glm::normalize( view.light.direction );
             frame.light_illuminance = view.light.illuminance;
             frame.specular_reflection = shader::invalid_index;   // パスの中で設定する
+            frame.irradiance_volumes = shader::invalid_index;
             frame.environment = make_environment_light( view, brdf_lut );
             return frame;
         }
@@ -48,6 +50,7 @@ namespace ne::render::features
             rg_buffer probes;
             rg_buffer probe_index;
             rg_texture reflection;
+            rg_buffer irradiance_volumes;
 
             static std::optional<lighting_inputs> from( rg_blackboard& blackboard )
             {
@@ -85,6 +88,7 @@ namespace ne::render::features
                     in.probe_index = {};
                 }
                 in.reflection = blackboard.find( slots::specular_reflection );
+                in.irradiance_volumes = blackboard.find( slots::irradiance_volumes );
                 return in;
             }
         };
@@ -127,6 +131,10 @@ namespace ne::render::features
             if( in.reflection )
             {
                 d.reflection = builder.read( in.reflection );
+            }
+            if( in.irradiance_volumes )
+            {
+                d.irradiance_volumes = builder.read( in.irradiance_volumes );
             }
             return d;
         }
@@ -183,6 +191,7 @@ namespace ne::render::features
                         const shader::lighting_constants constants = make_constants( d, context );
                         shader::lighting_frame bound = frame;
                         bound.specular_reflection = d.in.reflection ? context.bindless( d.in.reflection ) : shader::invalid_index;
+                        bound.irradiance_volumes = d.in.irradiance_volumes ? context.bindless( d.in.irradiance_volumes ) : shader::invalid_index;
                         rhi::command_context& commands = bind_compute( context, pipeline, constants, { context.uav( d.color_out ) } );
                         commands.set_constant_buffer( bound );
                         dispatch_pixels( commands, constants.width, constants.height, shader::lighting_group_size );

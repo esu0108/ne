@@ -4,6 +4,7 @@
 #include "support/test_assets.h"
 
 #include "ne/asset/asset_database.h"
+#include "ne/asset/irradiance_volume_file.h"
 #include "ne/asset/lightmap_file.h"
 #include "ne/asset/material_file.h"
 #include "ne/asset/mesh_file.h"
@@ -988,6 +989,40 @@ TEST_CASE( "ライトマップの UV: メタファイルの lightmap_uv。source
     check_mesh( auto_mesh.value(), true );
 
     CHECK_FALSE( cook_with( "uv2" ) );
+}
+
+TEST_CASE( "照度のボリューム: 元ファイル(.nirvol)は中身をそのまま、GUID をマニフェストのものにして書く。マニフェストに irradiance_volume として載る" )
+{
+    namespace ivf = asset::irradiance_volume_format;
+    const test::temp_folder sources;
+    const test::temp_folder output;
+    const std::filesystem::path source = sources.path() / "level_irradiance0.nirvol";
+    ivf::volume_info info = {};
+    info.size[ 0 ] = info.size[ 1 ] = info.size[ 2 ] = 4.0f;
+    info.levels = 1;
+    info.world[ 0 ] = info.world[ 5 ] = info.world[ 10 ] = info.world[ 15 ] = 1.0f;
+    info.coarse_spacing = 1.0f;
+    info.top_counts[ 0 ] = info.top_counts[ 1 ] = info.top_counts[ 2 ] = 1;
+    info.brick_count = 1;
+    const std::vector<u32> top = { 0 };
+    const ivf::brick_info brick{ .level = 0, .coord = { 0, 0, 0 } };
+    std::vector<ivf::probe> probes( ivf::brick_probe_count, ivf::probe{} );
+    probes[ 7 ].values[ 0 ] = 0x3c00;   // half の 1
+    const std::vector<std::byte> raw =
+        asset::write_irradiance_volume_file( { .info = info, .top = top, .nodes = {}, .bricks = std::span( &brick, 1 ), .probes = probes }, guid{ 4, 4 } );
+    std::ofstream( source, std::ios::binary ).write( reinterpret_cast<const char*>( raw.data() ), static_cast<std::streamsize>( raw.size() ) );
+    const cook::cook_options options{ .source_root = sources.path(), .output_dir = output.path() };
+    REQUIRE( cook::cook_assets( std::span( &source, 1 ), options ).failed == 0 );
+    const auto database = asset::asset_database::load( output.path() );
+    REQUIRE( database );
+    const asset::asset_entry* entry = database->find_by_source( "level_irradiance0.nirvol" );
+    REQUIRE( entry != nullptr );
+    CHECK( entry->type == "irradiance_volume" );
+    const std::vector<std::byte> bytes = read_file( entry->path );
+    const auto cooked = asset::irradiance_volume_file_view::open( bytes );
+    REQUIRE( cooked );
+    CHECK( cooked->asset_guid() == entry->id );
+    CHECK( cooked->contents().probes[ 7 ].values[ 0 ] == 0x3c00 );
 }
 
 TEST_CASE( "ライトマップ: 元ファイル(.nlmap。向きは RGBA8)の向きを BC7 にし、色はそのまま。マニフェストに lightmaps として載る" )

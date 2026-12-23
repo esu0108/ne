@@ -5,6 +5,8 @@
 //   lightmaps.trace(パストレーシング。経路を samples_per_frame ずつ。スロット scene_tlas_complete が無いフレームは待つ)
 //   lightmaps.resolve → lightmaps.denoise × denoise_passes → lightmaps.dilate × dilation → lightmaps.pack(向き)→ lightmaps.encode(色を BC6H)
 //   → lightmaps.readback
+// 続けて照度のボリュームのプローブ(lightmap_bake::probes)を max_probe_batch 個ずつ:
+//   lightmaps.probe_upload(位置)→ lightmaps.probe_clear → lightmaps.probe_trace(経路を probe_samples_per_frame ずつ)→ lightmaps.probe_readback
 // 読むスロット: scene_tlas_complete。書くスロットは無い。
 // 結果は publish_frame() で lightmap_bake_results に出す(読み戻しは frames_in_flight フレーム後。待つ間は waiting())
 
@@ -23,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <iterator>
 #include <optional>
 #include <vector>
@@ -33,6 +36,7 @@ namespace ne::render::features
     {
         constexpr u32 max_page_resolution = 4096;
         constexpr u64 texel_bytes = 32;     // lightmap_texel / lightmap_accum / lightmap_value
+        constexpr u64 probe_position_bytes = 16;   // float4
 
         // 詰めたもの(BC6H の色と RGBA8 の向き)のバイト数
         u64 packed_size( u32 resolution ) noexcept
@@ -53,8 +57,8 @@ namespace ne::render::features
 
         result<rhi::unique_buffer> make_buffer( rhi::device& device, u64 size, const char* name, rhi::memory_type memory = rhi::memory_type::gpu )
         {
-            const rhi::buffer_usage usage = memory == rhi::memory_type::readback ? rhi::buffer_usage::none
-                                                                                  : rhi::buffer_usage::shader_resource | rhi::buffer_usage::unordered_access;
+            const rhi::buffer_usage usage = memory != rhi::memory_type::gpu ? rhi::buffer_usage::none
+                                                                            : rhi::buffer_usage::shader_resource | rhi::buffer_usage::unordered_access;
             auto created = device.create_buffer( { .size = size, .usage = usage, .memory = memory, .debug_name = name } );
             if( !created )
             {
@@ -93,6 +97,48 @@ namespace ne::render::features
                 *r.buffer = std::move( made ).value();
             }
             created.resolution = resolution;
+            buffers = std::move( created );
+            return {};
+        }
+
+        // プローブのバッファ(1 回にベイクする数が増えたら作り直す)
+        struct probe_buffers
+        {
+            rhi::unique_buffer upload;      // 位置(CPU が書く)
+            rhi::unique_buffer positions;   // 位置(GPU)
+            rhi::unique_buffer accum;
+            rhi::unique_buffer readback;
+            u32 capacity = 0;
+        };
+
+        result<void> ensure_probe_buffers( rhi::device& device, probe_buffers& buffers, u32 capacity )
+        {
+            if( buffers.capacity >= capacity )
+            {
+                return {};
+            }
+            const u64 accum_bytes = u64{ capacity } * sizeof( shader::irradiance_probe_accum );
+            probe_buffers created;
+            struct request
+            {
+                rhi::unique_buffer* buffer;
+                u64 size;
+                const char* name;
+                rhi::memory_type memory;
+            };
+            for( const request& r : { request{ &created.upload, capacity * probe_position_bytes, "ne.lightmaps.probe_upload", rhi::memory_type::upload },
+                                      request{ &created.positions, capacity * probe_position_bytes, "ne.lightmaps.probe_positions", rhi::memory_type::gpu },
+                                      request{ &created.accum, accum_bytes, "ne.lightmaps.probe_accum", rhi::memory_type::gpu },
+                                      request{ &created.readback, accum_bytes, "ne.lightmaps.probe_readback", rhi::memory_type::readback } } )
+            {
+                auto made = make_buffer( device, r.size, r.name, r.memory );
+                if( !made )
+                {
+                    return made.error();
+                }
+                *r.buffer = std::move( made ).value();
+            }
+            created.capacity = capacity;
             buffers = std::move( created );
             return {};
         }
@@ -160,6 +206,8 @@ namespace ne::render::features
             rhi::unique_pipeline dilate;
             rhi::unique_pipeline pack;
             rhi::unique_pipeline encode;
+            rhi::unique_pipeline probe_clear;
+            rhi::unique_pipeline probe_trace;
         };
 
         class lightmaps_feature final : public render_feature
@@ -175,6 +223,8 @@ namespace ne::render::features
                 list.add( "denoise_passes", m_settings.denoise_passes, 0u, 5u );
                 list.add( "dilation", m_settings.dilation, 0u, 16u );
                 list.add( "inside_ratio", m_settings.inside_ratio, 0.0f, 1.0f );
+                list.add( "probe_samples", m_settings.probe_samples, 1u, 65536u );
+                list.add( "probe_samples_per_frame", m_settings.probe_samples_per_frame, 1u, 1024u );
             }
 
             void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
@@ -205,11 +255,28 @@ namespace ne::render::features
                 case lightmaps::bake_job::stage::raster:
                     add_raster( graph, *bake, step.page );
                     break;
+                case lightmaps::bake_job::stage::upload:
+                    add_probe_upload( graph, *bake, step.page );
+                    break;
                 case lightmaps::bake_job::stage::trace:
-                    add_trace( graph, blackboard, view, step );
+                    if( step.probes )
+                    {
+                        add_probe_trace( graph, blackboard, view, step );
+                    }
+                    else
+                    {
+                        add_trace( graph, blackboard, view, step );
+                    }
                     break;
                 case lightmaps::bake_job::stage::finish:
-                    add_finish( graph );
+                    if( step.probes )
+                    {
+                        add_probe_finish( graph );
+                    }
+                    else
+                    {
+                        add_finish( graph );
+                    }
                     break;
                 case lightmaps::bake_job::stage::wait_readback:
                 case lightmaps::bake_job::stage::done:
@@ -240,13 +307,31 @@ namespace ne::render::features
                     fail( "レイトレーシング(DXR 1.1)に対応していないので、ライトマップをベイクできません" );
                     return false;
                 }
-                const u32 resolution = std::clamp( bake.page_resolution / 4 * 4, 4u, max_page_resolution );
-                if( auto ready = ensure_page_buffers( m_device, m_buffers, resolution ); !ready )
+                if( bake.page_count > 0 )
                 {
-                    fail( ready.error().message );
-                    return false;
+                    const u32 resolution = std::clamp( bake.page_resolution / 4 * 4, 4u, max_page_resolution );
+                    if( auto ready = ensure_page_buffers( m_device, m_buffers, resolution ); !ready )
+                    {
+                        fail( ready.error().message );
+                        return false;
+                    }
                 }
-                m_job.emplace( bake.page_count, m_settings.samples, m_settings.samples_per_frame );
+                const u32 probe_count = static_cast<u32>( bake.probes.size() );
+                if( probe_count > 0 )
+                {
+                    if( auto ready = ensure_probe_buffers( m_device, m_probe_buffers, std::min( probe_count, max_probe_batch ) ); !ready )
+                    {
+                        fail( ready.error().message );
+                        return false;
+                    }
+                }
+                m_job.emplace( lightmaps::bake_job_desc{ .pages = bake.page_count,
+                                                         .samples = m_settings.samples,
+                                                         .samples_per_frame = m_settings.samples_per_frame,
+                                                         .probe_batches = ( probe_count + max_probe_batch - 1 ) / max_probe_batch,
+                                                         .probe_samples = m_settings.probe_samples,
+                                                         .probe_samples_per_frame = m_settings.probe_samples_per_frame } );
+                m_probe_total = probe_count;
                 if( m_job->done() )
                 {
                     report( lightmap_bake_state::finished );
@@ -271,7 +356,7 @@ namespace ne::render::features
                 m_job.reset();
             }
 
-            // 読み戻したページ(コピーしてから frames_in_flight フレーム後。GPU はもう書き終えている)
+            // 読み戻したページかプローブのまとまり(コピーしてから frames_in_flight フレーム後。GPU はもう書き終えている)
             void collect()
             {
                 if( !m_readback_frame || m_device.frame_number() < *m_readback_frame + rhi::frames_in_flight )
@@ -279,6 +364,11 @@ namespace ne::render::features
                     return;
                 }
                 m_readback_frame.reset();
+                if( m_job->probes() )
+                {
+                    collect_probes();
+                    return;
+                }
                 const u32 resolution = m_buffers.resolution;
                 const std::byte* data = m_device.mapped_data( m_buffers.readback.get() );
                 if( data == nullptr )
@@ -292,6 +382,158 @@ namespace ne::render::features
                 values.direction.assign( data + color_bytes, data + packed_size( resolution ) );
                 m_job->page_read();
                 report( m_job->done() ? lightmap_bake_state::finished : lightmap_bake_state::baking, std::move( values ) );
+            }
+
+            // 読み戻したプローブの集計を、SH(見本の数で割って全方向の立体角 4π を掛ける)と裏の割合にする
+            void collect_probes()
+            {
+                const std::byte* data = m_device.mapped_data( m_probe_buffers.readback.get() );
+                if( data == nullptr )
+                {
+                    fail( "プローブの値を読み戻せませんでした" );
+                    return;
+                }
+                const u32 first = m_job->batch() * max_probe_batch;
+                const u32 count = std::min( m_probe_total - first, max_probe_batch );
+                const float samples = static_cast<float>( m_job->sample_count() );
+                const float weight = 4.0f * 3.14159265358979f / samples;
+                irradiance_probe_values values{ .first = first, .sh = {}, .back_ratio = {} };
+                values.sh.resize( count );
+                values.back_ratio.resize( count );
+                for( u32 i = 0; i < count; ++i )
+                {
+                    shader::irradiance_probe_accum a;
+                    std::memcpy( &a, data + std::size_t( i ) * sizeof( a ), sizeof( a ) );
+                    values.sh[ i ] = { .r = a.r * weight, .g = a.g * weight, .b = a.b * weight };
+                    values.back_ratio[ i ] = a.back.x / samples;
+                }
+                m_job->page_read();
+                m_results.push_back( { .request = m_request,
+                                       .state = m_job->done() ? lightmap_bake_state::finished : lightmap_bake_state::baking,
+                                       .page = m_job->page(),
+                                       .page_count = m_job->page_count(),
+                                       .progress = m_job->progress(),
+                                       .values = std::nullopt,
+                                       .probes = std::move( values ),
+                                       .error = {} } );
+            }
+
+            // まとまり batch の位置を送る
+            void add_probe_upload( render_graph& graph, const lightmap_bake& bake, u32 batch )
+            {
+                const u32 first = batch * max_probe_batch;
+                const u32 count = std::min( m_probe_total - first, max_probe_batch );
+                std::byte* mapped = m_device.mapped_data( m_probe_buffers.upload.get() );
+                if( mapped == nullptr || bake.probes.size() < std::size_t( first ) + count )
+                {
+                    fail( "プローブの位置を送れませんでした" );
+                    return;
+                }
+                for( u32 i = 0; i < count; ++i )
+                {
+                    const glm::vec4 p( bake.probes[ first + i ], 1.0f );
+                    std::memcpy( mapped + std::size_t( i ) * probe_position_bytes, &p, sizeof( p ) );
+                }
+                m_probe_count = count;
+                struct upload_data
+                {
+                    rg_buffer positions;
+                };
+                const rg_buffer positions = graph.import_buffer( "lightmaps.probe_positions", m_probe_buffers.positions.get() );
+                graph.add_pass<upload_data>(
+                    "lightmaps.probe_upload", queue_type::graphics,
+                    [ & ]( rg_builder& builder, upload_data& d ) {
+                        d.positions = builder.write( positions, rg_access::copy_dest );
+                        builder.side_effect();
+                    },
+                    [ upload = m_probe_buffers.upload.get(), size = u64{ count } * probe_position_bytes ]( const upload_data& d, rg_context& context ) {
+                        context.commands().copy_buffer( context.buffer( d.positions ), 0, upload, 0, size );
+                    } );
+                m_job->advance();
+                report( lightmap_bake_state::baking );
+            }
+
+            void add_probe_trace( render_graph& graph, rg_blackboard& blackboard, const render_view& view, const lightmaps::bake_job::step& step )
+            {
+                const scene_source source = view.parameters.get<scene_source>();
+                const rg_acceleration_structure tlas = blackboard.find( slots::scene_tlas_complete );
+                if( source.scene == nullptr || !tlas )
+                {
+                    report( lightmap_bake_state::waiting );
+                    return;
+                }
+                const shader::bake_lighting lighting = make_bake_lighting( view );
+                const rg_buffer positions = graph.import_buffer( "lightmaps.probe_positions", m_probe_buffers.positions.get() );
+                rg_buffer accum = graph.import_buffer( "lightmaps.probe_accum", m_probe_buffers.accum.get() );
+                const u32 count = m_probe_count;
+                if( step.first_sample == 0 )
+                {
+                    struct clear_data
+                    {
+                        rg_buffer accum;
+                    };
+                    const clear_data& cleared = graph.add_pass<clear_data>(
+                        "lightmaps.probe_clear", queue_type::graphics,
+                        [ & ]( rg_builder& builder, clear_data& d ) {
+                            d.accum = builder.write( accum );
+                            builder.side_effect();
+                        },
+                        [ pipeline = m_pipelines.probe_clear.get(), count ]( const clear_data& d, rg_context& context ) {
+                            const shader::irradiance_probe_trace_constants constants{ .probe_count = count };
+                            bind_compute( context, pipeline, constants, { context.uav( d.accum ) } )
+                                .dispatch( rhi::group_count( count, shader::irradiance_probe_group_size ) );
+                        } );
+                    accum = cleared.accum;
+                }
+                struct trace_data
+                {
+                    rg_raytracing_scene scene;
+                    rg_buffer positions;
+                    rg_buffer accum;
+                };
+                graph.add_pass<trace_data>(
+                    "lightmaps.probe_trace", queue_type::graphics,
+                    [ & ]( rg_builder& builder, trace_data& d ) {
+                        d.scene = rg_raytracing_scene::read( builder, graph, *source.scene, tlas );
+                        d.positions = builder.read( positions );
+                        d.accum = builder.write( accum );
+                        builder.side_effect();
+                    },
+                    [ pipeline = m_pipelines.probe_trace.get(), lighting, count, step, bounces = m_settings.bounces ]( const trace_data& d, rg_context& context ) {
+                        const shader::irradiance_probe_trace_constants constants{ .scene = d.scene.bind( context ),
+                                                                                  .positions = context.bindless( d.positions ),
+                                                                                  .probe_count = count,
+                                                                                  .first_sample = step.first_sample,
+                                                                                  .samples = step.samples,
+                                                                                  .bounces = std::max( bounces, 1u ) };
+                        rhi::command_context& commands = bind_compute( context, pipeline, constants, { context.uav( d.accum ) } );
+                        commands.set_constant_buffer( lighting );
+                        commands.dispatch( rhi::group_count( count, shader::irradiance_probe_group_size ) );
+                    } );
+                m_job->advance();
+                report( lightmap_bake_state::baking );
+            }
+
+            void add_probe_finish( render_graph& graph )
+            {
+                struct copy_data
+                {
+                    rg_buffer accum;
+                };
+                const rg_buffer accum = graph.import_buffer( "lightmaps.probe_accum", m_probe_buffers.accum.get() );
+                graph.add_pass<copy_data>(
+                    "lightmaps.probe_readback", queue_type::graphics,
+                    [ & ]( rg_builder& builder, copy_data& d ) {
+                        d.accum = builder.read( accum, rg_access::copy_source );
+                        builder.side_effect();   // 読み戻しのバッファはグラフの外
+                    },
+                    [ readback = m_probe_buffers.readback.get(), size = u64{ m_probe_count } * sizeof( shader::irradiance_probe_accum ) ]( const copy_data& d,
+                                                                                                                                       rg_context& context ) {
+                        context.commands().copy_buffer( readback, 0, context.buffer( d.accum ), 0, size );
+                    } );
+                m_readback_frame = m_device.frame_number();
+                m_job->advance();
+                report( lightmap_bake_state::baking );
             }
 
             void add_raster( render_graph& graph, const lightmap_bake& bake, u32 page )
@@ -560,6 +802,9 @@ namespace ne::render::features
             pipelines m_pipelines;
             lightmap_bake_settings m_settings;
             page_buffers m_buffers;
+            probe_buffers m_probe_buffers;
+            u32 m_probe_total = 0;   // ベイクするプローブの数
+            u32 m_probe_count = 0;   // 今のまとまりのプローブの数
             rhi::unique_buffer m_table;
             u64 m_table_bytes = 0;
             u64 m_request = 0;
@@ -572,7 +817,7 @@ namespace ne::render::features
     static feature_result create_lightmaps( const feature_context& context )
     {
         pipelines made;
-        const std::array<std::pair<rhi::unique_pipeline*, std::string_view>, 9> all = { {
+        const std::array<std::pair<rhi::unique_pipeline*, std::string_view>, 11> all = { {
             { &made.clear, "ne.lightmap_clear.cs" },
             { &made.raster, "ne.lightmap_raster.cs" },
             { &made.relocate, "ne.lightmap_relocate.cs" },
@@ -582,6 +827,8 @@ namespace ne::render::features
             { &made.dilate, "ne.lightmap_dilate.cs" },
             { &made.pack, "ne.lightmap_pack.cs" },
             { &made.encode, "ne.lightmap_encode.cs" },
+            { &made.probe_clear, "ne.irradiance_probe_clear.cs" },
+            { &made.probe_trace, "ne.irradiance_probe_trace.cs" },
         } };
         // どれもシェーダーモデル 6.5(レイトレーシングと同じファイル)なので、DXR 1.1 に対応しているときだけ作る(trace が無ければベイクできない)
         if( context.device.caps().inline_raytracing() )

@@ -35,6 +35,7 @@ function( ne_asset_extensions out_var )
         .ntxt                           # 文字の表(ローカライズ)
         .nnav                          # NavMesh(エディタが焼く)
         .nlmap                     # ライトマップ(エディタがベイクする)
+        .nirvol                    # 照度のボリューム(エディタがライトマップと一緒にベイクする)
         PARENT_SCOPE )
 endfunction()
 

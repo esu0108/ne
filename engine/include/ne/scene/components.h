@@ -20,6 +20,7 @@ namespace ne::render
     struct gpu_material;
     struct gpu_environment;
     struct ddgi_data;
+    struct irradiance_volume_data;
     struct gpu_lightmap;
     struct gpu_texture;
 }
@@ -179,6 +180,19 @@ namespace ne::scene
         glm::vec3 size = glm::vec3( 8.0f, 4.0f, 8.0f );
         ddgi_mode mode = ddgi_mode::baked;
         asset::asset<render::ddgi_data> probes;
+        bool enabled = true;
+    };
+
+    // 照度のボリューム(ディフューズの間接光。ne/render/irradiance_volume.h)。光が変わらない場面で、ライトマップと組んで
+    // 動的な物とライトマップの無い物を照らす。ボリュームはエンティティのローカルの [-size/2, size/2]。プローブはレベル 0 を coarse_spacing、
+    // 静的な物から surface_distance 以内を fine_spacing まで細かくする。data はベイクした値(.nirvol)
+    struct irradiance_volume
+    {
+        glm::vec3 size = glm::vec3( 16.0f, 8.0f, 16.0f );
+        float coarse_spacing = 8.0f;
+        float fine_spacing = 1.0f;
+        float surface_distance = 2.0f;
+        asset::asset<render::irradiance_volume_data> data;
         bool enabled = true;
     };
 

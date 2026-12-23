@@ -68,6 +68,8 @@ namespace ne::editor
         void draw_frustums( const entt::registry& registry, std::span<const entt::entity> selected, float aspect, scene::debug_draw& debug ) const;
         // 選んでいる DDGI のボリュームの範囲を足す
         void draw_ddgi( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
+        // 選んだ照度のボリュームの範囲と、ベイクした葉のブリック(レベルごとの色。max_irradiance_bricks 個まで)
+        void draw_irradiance_volumes( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
         // 選んでいるパーティクルのエミッターの出す形(ワールド行列で。cone・box は +Y の出す向きの矢印も)を足す
         void draw_particle_emitters( const entt::registry& registry, std::span<const entt::entity> selected, scene::debug_draw& debug ) const;
 

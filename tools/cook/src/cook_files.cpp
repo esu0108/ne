@@ -8,6 +8,7 @@
 #include "ne/asset/extensions.h"
 #include "ne/asset/font_format.h"
 #include "ne/asset/ddgi_file.h"
+#include "ne/asset/irradiance_volume_file.h"
 #include "ne/asset/lightmap_file.h"
 #include "ne/asset/material_file.h"
 #include "ne/asset/runtime_settings_file.h"
@@ -406,6 +407,23 @@ namespace ne::cook::detail
                                      info.direction = lmf::direction_encoding::bc7;
                                      return built_file{ .bytes = asset::write_lightmap_file( info, color, direction, cook_job.out.id ),
                                                         .summary = std::format( "{}×{}、ページ {}", resolution, resolution, info.page_count ) };
+                                 } );
+    }
+
+    // 照度のボリューム: 元ファイル(.nirvol)→ <GUID>.nirvol(中身はそのまま。読めるか確かめ、GUID を書き直す)
+    result<cooked_asset> cook_irradiance_volume( const std::filesystem::path& source, const cook_options& options )
+    {
+        namespace ivf = asset::irradiance_volume_format;
+        return cook_single_file( source, options, asset::extensions::irradiance_volume, ivf::version, {},
+                                 []( const asset_job& cook_job, std::span<const std::byte> bytes ) -> result<built_file> {
+                                     auto view = asset::irradiance_volume_file_view::open( bytes );
+                                     if( !view )
+                                     {
+                                         return view.error();
+                                     }
+                                     const asset::irradiance_volume_file_contents& contents = view->contents();
+                                     return built_file{ .bytes = asset::write_irradiance_volume_file( contents, cook_job.out.id ),
+                                                        .summary = std::format( "ブリック {} 個、{} レベル", contents.info.brick_count, contents.info.levels ) };
                                  } );
     }
 }

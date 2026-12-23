@@ -18,6 +18,7 @@
 #include "ne/render/gpu_scene.h"
 #include "ne/render/indirect_renderer.h"
 #include "ne/render/ddgi.h"
+#include "ne/render/irradiance_volume.h"
 #include "ne/render/lightmaps.h"
 #include "ne/render/local_lights.h"
 #include "ne/render/material_assets.h"
@@ -94,7 +95,7 @@ output       output       ne.output
             "ne.ui.vs", "ne.ui.ps", "ne.compose.ps", "ne.light_cull.cs", "ne.debug_light_clusters.cs", "ne.debug_draw.vs", "ne.debug_draw.ps", "ne.terrain_gbuffer.vs", "ne.terrain_gbuffer.ps", "ne.terrain_grass.vs", "ne.terrain_grass.ps", "ne.terrain_shadow.vs", "ne.terrain_water.vs", "ne.terrain_water.ps", "ne.terrain_water_copy.cs", "ne.terrain_canopy.cs", "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs", "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs", "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs", "ne.foliage_count.cs", "ne.foliage_prefix.cs", "ne.foliage_write.cs", "ne.foliage.vs", "ne.foliage.ps", "ne.foliage_mask.ps", "ne.foliage_shadow.vs", "ne.foliage_shadow_mask.vs", "ne.foliage_shadow_mask.ps",
             "ne.pick.vs", "ne.pick.ps", "ne.pick_resolve.cs", "ne.local_shadow_fill.vs", "ne.local_shadow_copy.ps",
             "ne.ddgi_capture.vs", "ne.ddgi_capture.ps", "ne.ddgi_project.cs", "ne.ddgi_debug.vs", "ne.ddgi_debug.ps", "ne.debug_raytrace.cs", "ne.reflections_trace.cs", "ne.reflections_rays.cs", "ne.particles_begin.cs", "ne.particles_simulate.cs", "ne.particles_emit.cs", "ne.particles_args.cs", "ne.particles.vs", "ne.particles.ps", "ne.particles_compose.cs", "ne.particles_sort_init.cs", "ne.particles_sort_keys.cs", "ne.particles_sort_local.cs", "ne.particles_sort_merge.cs", "ne.particles_sort_local_merge.cs", "ne.reflections_screen.cs", "ne.depth_pyramid.cs", "ne.reflections_temporal.cs", "ne.reflections_spatial.cs", "ne.reflections_upsample.cs", "ne.debug_reflections.cs", "ne.ddgi_trace.cs", "ne.ddgi_project_rays.cs",
-            "ne.environment_capture.cs", "ne.lightmap_clear.cs", "ne.lightmap_raster.cs", "ne.lightmap_relocate.cs", "ne.lightmap_trace.cs", "ne.lightmap_resolve.cs", "ne.lightmap_denoise.cs", "ne.lightmap_dilate.cs", "ne.lightmap_pack.cs", "ne.lightmap_encode.cs",
+            "ne.environment_capture.cs", "ne.lightmap_clear.cs", "ne.lightmap_raster.cs", "ne.lightmap_relocate.cs", "ne.lightmap_trace.cs", "ne.lightmap_resolve.cs", "ne.lightmap_denoise.cs", "ne.lightmap_dilate.cs", "ne.lightmap_pack.cs", "ne.lightmap_encode.cs", "ne.irradiance_probe_clear.cs", "ne.irradiance_probe_trace.cs",
             "ne.environment_background.cs", "ne.atmosphere_transmittance.cs", "ne.atmosphere_multiple_scattering.cs", "ne.atmosphere_sky_view.cs", "ne.atmosphere_aerial.cs", "ne.atmosphere_apply.cs" };
         test::asset_folder folder;
         asset::asset_database database = create_test_assets( folder );
@@ -174,6 +175,7 @@ output       output       ne.output
         std::vector<ddgi_bake_result> probe_bakes;          // 描いたフレームの ddgi_bake_results を足していく
         std::optional<lightmap_bake> lightmap;              // あれば lightmap_bake に入れる
         std::optional<lightmap_view> lightmap_textures;     // あれば lightmap_view に入れる
+        std::optional<irradiance_volumes> irradiance;       // あれば irradiance_volumes に入れる
         std::vector<lightmap_bake_result> lightmap_results; // 描いたフレームの lightmap_bake_results を足していく
         std::optional<environment_capture_request> capture;   // あれば入れる
         std::optional<particle_frame> particles;              // あれば入れる
@@ -255,6 +257,10 @@ output       output       ne.output
             if( lightmap_textures )
             {
                 view.parameters.set( *lightmap_textures );
+            }
+            if( irradiance )
+            {
+                view.parameters.set( *irradiance );
             }
             if( capture )
             {

@@ -96,4 +96,5 @@ namespace ne::cook::detail
     result<cooked_asset> cook_environment( const std::filesystem::path& source, const cook_options& options );   // HDR のパノラマ → .nibl
     result<cooked_asset> cook_ddgi( const std::filesystem::path& source, const cook_options& options );          // .nddgi → インデックス + ブリック(.nddgibrick)
     result<cooked_asset> cook_lightmaps( const std::filesystem::path& source, const cook_options& options );     // .nlmap → .nlmap(向きを BC7 に)
+    result<cooked_asset> cook_irradiance_volume( const std::filesystem::path& source, const cook_options& options );   // .nirvol → .nirvol(そのまま)
 }

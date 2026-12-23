@@ -28,6 +28,7 @@ namespace ne::render
         extern const feature_type local_shadows;         // ne.local_shadows: 点光源・スポットライトの影(アトラス)
         extern const feature_type ddgi;                  // ne.ddgi: DDGI(拡散の間接光)のベイクと配置(render/ddgi.h)
         extern const feature_type lightmaps;             // ne.lightmaps: ライトマップのベイク(render/lightmaps.h)
+        extern const feature_type irradiance_volume;     // ne.irradiance_volume: 照度のボリュームを GPU に置く(render/irradiance_volume.h)
         extern const feature_type reflections;           // ne.reflections: レイトレーシングのスペキュラ反射(DXR 1.1)
         extern const feature_type lighting;              // ne.lighting: GBuffer から光を求める(平行光源・点光源・環境光・DDGI)
         extern const feature_type forward;               // ne.forward: 1 パスで描いて光を求める(GBuffer なし。平行光源と環境光だけ)

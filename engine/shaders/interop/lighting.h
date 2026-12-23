@@ -39,7 +39,7 @@ namespace ne
             float3   light_direction;     // 光が進む向き(正規化済み)
             uint     specular_reflection;   // スロット specular_reflection(ne.reflections)。invalid_index ならスペキュラは環境のまま
             float3   light_illuminance;   // 照度(線形 RGB)
-            float    padding1;
+            uint     irradiance_volumes;  // スロット irradiance_volumes(ne.irradiance_volume)。invalid_index なら照度のボリュームなし
             environment_light environment;   // 環境光
         };
         NE_SHADER_SIZE( lighting_frame, 224 );

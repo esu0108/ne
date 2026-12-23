@@ -34,6 +34,7 @@ after_opaque   light_clusters ne.light_clusters
 after_opaque   local_shadows  ne.local_shadows
 after_opaque   ddgi           ne.ddgi
 after_opaque   lightmaps      ne.lightmaps
+after_opaque   irradiance     ne.irradiance_volume
 after_opaque   reflections    ne.reflections
 lighting       lighting       ne.lighting
 after_lighting background     ne.environment_background
@@ -107,7 +108,7 @@ output         output     ne.output
     void register_mesh_preview_features( render::feature_registry& registry );
 
     // standard_pipeline の機能に光を渡すモジュール: 環境光(app::environment_module)、DDGI(app::ddgi_module)、
-    // ライトマップ(app::lightmap_module)。
+    // ライトマップ(app::lightmap_module)、照度のボリューム(app::irradiance_volume_module)。
     // 空と大気は ne.atmosphere のパラメータ(シーンのコンポーネントは要らない)。
     // スキンやブレンドシェイプを描くなら app::animation_module も足す
     std::vector<const module_type*> standard_modules();

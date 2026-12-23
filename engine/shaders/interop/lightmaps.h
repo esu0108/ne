@@ -5,6 +5,9 @@
 //   集計(accum)       : lightmap_accum。レイの和(トレースがフレームごとに足す)
 //   結果(resolved)    : lightmap_value。平均 → ノイズ除去 → 隙間を埋める(ピンポン)
 //   詰めたもの(packed): 色 BC6H(4×4 のブロックの行の順)、続けて向き RGBA8 × テクセル数(読み戻す)
+// 照度のボリュームのプローブ(まとまりごと):
+//   位置(positions)       : float4 × プローブ(xyz ワールドの位置)
+//   集計(probe accum)     : irradiance_probe_accum × プローブ(読み戻す)
 #ifndef NE_INTEROP_LIGHTMAP_PASSES_H
 #define NE_INTEROP_LIGHTMAP_PASSES_H
 
@@ -112,6 +115,29 @@ namespace ne
             uint padding1;
         };
         NE_SHADER_SIZE( lightmap_filter_constants, 32 );
+
+        static const uint irradiance_probe_group_size = 64;   // プローブ: 1 スレッド 1 プローブ
+
+        struct irradiance_probe_accum
+        {
+            float4 r;      // 赤の放射輝度 × SH L1 の基底の和(並びは ne/interop/sh.h)
+            float4 g;
+            float4 b;
+            float4 back;   // x 最初に裏から当たった経路の数
+        };
+        NE_SHADER_SIZE( irradiance_probe_accum, 64 );
+
+        // プローブのトレースと 0 にする(ルート定数、b1 = bake_lighting(トレースだけ)、u0 = accum)
+        struct irradiance_probe_trace_constants
+        {
+            raytracing_scene scene;
+            uint positions;
+            uint probe_count;
+            uint first_sample;   // これまでの見本の数
+            uint samples;        // このフレームの見本の数(プローブごと)
+            uint bounces;
+        };
+        NE_SHADER_SIZE( irradiance_probe_trace_constants, 44 );
     }
 }
 

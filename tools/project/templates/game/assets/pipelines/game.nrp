@@ -9,6 +9,7 @@ after_opaque   light_clusters ne.light_clusters
 after_opaque   local_shadows  ne.local_shadows
 after_opaque   ddgi           ne.ddgi
 after_opaque   lightmaps      ne.lightmaps
+after_opaque   irradiance     ne.irradiance_volume
 after_opaque   reflections    ne.reflections
 lighting       lighting       ne.lighting
 after_lighting background     ne.environment_background

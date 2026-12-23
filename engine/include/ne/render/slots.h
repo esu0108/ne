@@ -101,6 +101,10 @@ namespace ne::render::slots
     inline constexpr rg_slot<rg_buffer> ddgi{ .name = "ddgi", .optional = true };
     inline constexpr rg_slot<rg_buffer> ddgi_index{ .name = "ddgi_index", .optional = true };
 
+    // 照度のボリューム(任意。ne.irradiance_volume が書く。並びは ne/interop/irradiance_volume.h、シェーダーは ne/irradiance_volume.hlsli で読む)。
+    // ne.lighting はライトマップの無いピクセルのディフューズの環境光を、ボリュームの中ではこれから読む(DDGI より先)
+    inline constexpr rg_slot<rg_buffer> irradiance_volumes{ .name = "irradiance_volumes", .optional = true };
+
     // シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。
     // 静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、
     // 三角形の組の番号(GeometryIndex())は LOD 0 のサブメッシュの番号。すべて不透明。

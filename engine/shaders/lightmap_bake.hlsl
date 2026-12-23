@@ -15,10 +15,15 @@
 //   lightmap_dilate_cs  : 値の無いテクセルを、周りの値のあるテクセルの平均で埋める(チャートの外側へ広げる)
 //   lightmap_encode_cs  : 色を BC6H にする(1 スレッド 1 ブロック。ne/bc6h_encode.hlsli)
 //   lightmap_pack_cs    : 向きを RGBA8 にする(BC6H の後に続けて置く。両方を読み戻す)
+// 照度のボリュームのプローブ(まとまりごと):
+//   irradiance_probe_clear_cs: 集計を 0 にする
+//   irradiance_probe_trace_cs: プローブの位置から全方向(球に一様)に経路をたどり(ライトマップと同じ trace_path())、放射輝度を
+//                              SH L1 の基底を掛けて足す。最初に裏から当たった経路を数える(物の中のプローブを見分ける)
 
 #include "ne/bc6h_encode.hlsli"
 #include "ne/environment.hlsli"
 #include "ne/interop/sampling.h"
+#include "ne/interop/sh.h"
 #include "ne/raytracing.hlsli"
 
 #include "bake_ray_shading.hlsli"
@@ -264,8 +269,8 @@ float random01( inout uint state ) { return float( next_random( state ) >> 8 ) *
 
 static const uint roulette_from = 2;   // 3 つ目の面からロシアンルーレット
 
-// 経路を 1 本たどった放射輝度(origin から direction へ)。最初の面に裏から当たったら back(テクセルは物の中かもしれない)
-float3 trace_path( float3 origin, float3 direction, inout uint random, out bool back )
+// 経路を 1 本たどった放射輝度(origin から direction へ。面は bounces まで)。最初の面に裏から当たったら back(始まりは物の中かもしれない)
+float3 trace_path( ne::shader::raytracing_scene scene, uint bounces, float3 origin, float3 direction, inout uint random, out bool back )
 {
     const ne::shader::bake_lighting lighting = g_lighting;
     RayDesc ray;
@@ -276,9 +281,9 @@ float3 trace_path( float3 origin, float3 direction, inout uint random, out bool 
     float3 radiance = float3( 0.0f, 0.0f, 0.0f );
     float3 throughput = float3( 1.0f, 1.0f, 1.0f );
     back = false;
-    [loop] for( uint bounce = 0; bounce < g_trace.bounces; ++bounce )
+    [loop] for( uint bounce = 0; bounce < bounces; ++bounce )
     {
-        const ne_ray_hit hit = ne_trace_closest( g_trace.scene, ray, ne::shader::raytracing_mask_static );
+        const ne_ray_hit hit = ne_trace_closest( scene, ray, ne::shader::raytracing_mask_static );
         if( !hit.hit )
         {
             radiance += throughput * ne_sky_radiance( lighting.environment, ray.Direction );
@@ -289,9 +294,9 @@ float3 trace_path( float3 origin, float3 direction, inout uint random, out bool 
             back = bounce == 0;   // 後の面の裏は光を返さない
             break;
         }
-        const ne_hit_point surface_hit = ne_hit_surface( g_trace.scene, hit, ray, 0.0f, 0.05f );   // テクスチャは少しぼかして読む
+        const ne_hit_point surface_hit = ne_hit_surface( scene, hit, ray, 0.0f, 0.05f );   // テクスチャは少しぼかして読む
         const ne_surface s = surface_hit.surface;
-        radiance += throughput * ( s.emissive + bake_traced_sun_light( g_trace.scene, lighting, surface_hit, -ray.Direction, ne::shader::raytracing_mask_static ) );
+        radiance += throughput * ( s.emissive + bake_traced_sun_light( scene, lighting, surface_hit, -ray.Direction, ne::shader::raytracing_mask_static ) );
 
         // ディフューズで跳ね返る(余弦の向きに選ぶので、重みはディフューズ色だけ)
         throughput *= ne_surface_diffuse( s ) * s.ao;
@@ -342,12 +347,64 @@ void lightmap_trace_cs( uint3 id : SV_DispatchThreadID )
         const float3 direction = ne::shader::sampling::cosine_direction( n, sample_at( sample_index, index ) );
         uint random = hash( index ^ hash( sample_index * 0x9e3779b9u + 0x632be5abu ) );
         bool back;
-        const float3 radiance = trace_path( origin, direction, random, back );
+        const float3 radiance = trace_path( g_trace.scene, g_trace.bounces, origin, direction, random, back );
         const float weight = ne_luminance( radiance );
         sum.radiance += float4( radiance, back ? 1.0f : 0.0f );
         sum.direction += float4( direction * weight, weight );
     }
     g_output.Store<ne::shader::lightmap_accum>( address, sum );
+}
+
+// --------------------------------------------------------------------------------------------------------------------
+// 照度のボリュームのプローブ
+
+ConstantBuffer<ne::shader::irradiance_probe_trace_constants> g_probe : register( b0, space0 );
+
+// [0, 1)² を球の上に一様に
+float3 uniform_sphere( float2 u )
+{
+    const float y = 1.0f - 2.0f * u.x;
+    const float r = sqrt( max( 0.0f, 1.0f - y * y ) );
+    const float phi = 6.28318530718f * u.y;
+    return float3( r * cos( phi ), y, r * sin( phi ) );
+}
+
+[numthreads( ne::shader::irradiance_probe_group_size, 1, 1 )]
+void irradiance_probe_clear_cs( uint3 id : SV_DispatchThreadID )
+{
+    if( id.x < g_probe.probe_count )
+    {
+        [unroll] for( uint i = 0; i < 4; ++i )
+        {
+            g_output.Store4( id.x * sizeof( ne::shader::irradiance_probe_accum ) + i * 16, uint4( 0, 0, 0, 0 ) );
+        }
+    }
+}
+
+[numthreads( ne::shader::irradiance_probe_group_size, 1, 1 )]
+void irradiance_probe_trace_cs( uint3 id : SV_DispatchThreadID )
+{
+    if( id.x >= g_probe.probe_count )
+    {
+        return;
+    }
+    const float3 origin = asfloat( g_buffers[ g_probe.positions ].Load3( id.x * 16 ) );
+    const uint address = id.x * sizeof( ne::shader::irradiance_probe_accum );
+    ne::shader::irradiance_probe_accum sum = g_output.Load<ne::shader::irradiance_probe_accum>( address );
+    [loop] for( uint i = 0; i < g_probe.samples; ++i )
+    {
+        const uint sample_index = g_probe.first_sample + i;
+        const float3 direction = uniform_sphere( sample_at( sample_index, id.x + 0x40000000u ) );   // テクセルとは別の列のずれ
+        uint random = hash( id.x ^ hash( sample_index * 0x9e3779b9u + 0x2545f491u ) );
+        bool back;
+        const float3 radiance = trace_path( g_probe.scene, g_probe.bounces, origin, direction, random, back );
+        const float4 basis = ne::shader::sh_l1::basis_at( direction );
+        sum.r += basis * radiance.x;
+        sum.g += basis * radiance.y;
+        sum.b += basis * radiance.z;
+        sum.back.x += back ? 1.0f : 0.0f;
+    }
+    g_output.Store<ne::shader::irradiance_probe_accum>( address, sum );
 }
 
 // --------------------------------------------------------------------------------------------------------------------
