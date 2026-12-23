@@ -10,9 +10,17 @@
 //   apply : 面ごとに、水の出ていく側のセルの割合を掛ける(面を書くのは面を持つタイルだけ)
 //   depth : 水深(面の出入り、湧く水、地図の縁の外との出入り)と、タイルの状態
 // reset は新しく持ったタイルの枠を水の無い状態にする(fresh の枠の並びごとに 1 グループ)。
-// falls は持っているタイルごと: 流れのある面で、両側の水面の差が大きい所を滝の面として並べる(u9 = shallow_water_fall の並び、u10 = 数)。
+// falls は持っているタイルごと: 流れのある面で、両側の水面の差が大きい所を滝の面として並べる(u11 = shallow_water_fall の並び、u12 = 数)。
 //   CPU が読み戻し、隣どうしをまとめて滝(terrain::waterfall)にする
-// 水は水深だけを持つ。描く側(terrain_common.hlsli の水面・岸)はタイルの表・水深・水面を保つサンプルから水面を作る
+// 描く側のための段(水が変わったタイルとその隣だけ。list はタイルの番号):
+//   wet   : サンプルの水面(水の中だけ。水の外は shallow_water_no_level)と、水際までの距離を u9 へ(shallow_water_wet)。
+//           水の中 = 水深が wet_depth 以上か、水面を保つサンプル(海)か、流れている薄い水(単位幅の流量が thin_flow 以上。地面の film_depth 上に描く。
+//           細い沢の急な所は水深が数 mm)。水際 = 乾いた隣(周り 8 サンプル)へ向かう線の上で、水面が地面(サンプルの間は線形)と交わる所
+//   shore : 水際までの距離(m)と近くの水面を u10 へ(shallow_water_shore)。水の中のサンプルは −(水際までの距離)と自分の水面。
+//           水の外は、周り shore_radius サンプルの四角の中の水の中のサンプルについての「まっすぐな距離 − そのサンプルから水際まで」の一番小さい値
+//           (水際は水の中のサンプルの並びより滑らかなので、水辺の帯の縁が格子の階段にならない)。無ければ shallow_water_no_shore。
+//           水面は一番近い水の中のサンプルのもの。隣(周り 8 サンプル)はどれも同じ近さとし、その中の一番高い水面を取る
+// 水は水深だけを持つ。描く側(terrain_common.hlsli の水面・岸)は shore の結果から描く水面を作る
 #ifndef NE_INTEROP_SHALLOW_WATER_H
 #define NE_INTEROP_SHALLOW_WATER_H
 
@@ -44,9 +52,9 @@ namespace ne
             float face_depth;   // 面の水深の一番大きな値(m。faces が書く)
             float max_depth;    // 水深の一番大きな値(m)
             float drain;        // 地図の縁から外へ流れ出た水の速さ(m³/s)
+            float shore_moved;  // shore の値が前に作ったときから動いた量の一番大きな値(shore が書く。1 で「見た目に出るだけ動いた」)
             uint  padding0;
             uint  padding1;
-            uint  padding2;
         };
         NE_SHADER_SIZE( shallow_water_tile_status, 32 );
 
@@ -58,8 +66,35 @@ namespace ne
         };
         NE_SHADER_SIZE( shallow_water_source, 8 );
 
+        // 描く側のための段の値
+        static const float shallow_water_no_level = -3.0e38f;   // wet: 水の外(terrain::no_water)
+        static const float shallow_water_no_shore = 3.0e38f;    // shore: 近くに水が無い
+        // shore_moved の 1 にあたる動き: 水面(m)と、水際までの距離(m)。水が現れた・消えた所は shallow_water_shore_replaced。
+        // CPU がタイルごとに足し、1 に届いたら「動いた」と知らせる(gpu_shallow_water::shore_moved_since()。
+        // 地面の見た目をためたページ(ne.terrain)が作り直す)
+        static const float shallow_water_moved_level = 0.002f;
+        static const float shallow_water_moved_distance = 0.1f;
+        static const float shallow_water_shore_replaced = 1000.0f;
+
+        // wet の結果(サンプルごと)
+        struct shallow_water_wet
+        {
+            float level;   // 水面(m。水の外は shallow_water_no_level)
+            float inset;   // 水際までの距離(m。水の中だけ。乾いた隣が無ければサンプルの間隔)
+        };
+        NE_SHADER_SIZE( shallow_water_wet, 8 );
+
+        // shore の結果(サンプルごと)
+        struct shallow_water_shore
+        {
+            float distance;   // 水際まで(m。水の中は負か 0、水の外は正。近くに水が無ければ shallow_water_no_shore)
+            float level;      // 近くの水面(m。近くに無ければ shallow_water_no_level)
+        };
+        NE_SHADER_SIZE( shallow_water_shore, 8 );
+
         // ステップの定数(b1)。UAV は u0 = depth、u1 = east、u2 = south、u3 = east_old、u4 = south_old、u5 = limit(枠ごとに tile_cells 個の float)、
-        // u6 = west、u7 = north(枠ごとに shallow_water_tile 個)、u8 = shallow_water_tile_status(枠ごと)
+        // u6 = west、u7 = north(枠ごとに shallow_water_tile 個)、u8 = shallow_water_tile_status(枠ごと)、
+        // u9 = wet(枠ごとに tile_cells 個の shallow_water_wet)、u10 = shore(枠ごとに tile_cells 個の shallow_water_shore)
         struct shallow_water_constants
         {
             uint  tiles;          // タイルの表(タイルの番号ごとに uint: 枠の番号 | shallow_water_asleep。持っていなければ shallow_water_no_slot)
@@ -87,9 +122,9 @@ namespace ne
             float source_scale;      // 湧く量に掛ける(大雨・干ばつ)
             uint  edges;             // 地図の縁の外の水(shallow_water_edge の並び。edge_index_z・edge_index_x の順。無ければ invalid_index)
             float edge_distance;     // 縁のサンプルから、edges の水面の所までの距離(m)
-            uint  padding0;
-            uint  padding1;
-            uint  padding2;
+            float thin_flow;         // wet: 流れている薄い水の単位幅の流量(m²/s。0 なら薄い水は水の外)
+            float film_depth;        // wet: 薄い水を描く、地面からの高さ(m)
+            uint  shore_radius;      // shore: 探す範囲(サンプル)
         };
         NE_SHADER_SIZE( shallow_water_constants, 112 );
 

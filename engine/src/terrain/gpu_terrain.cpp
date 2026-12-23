@@ -41,13 +41,43 @@ namespace ne::terrain
         return out;
     }
 
+    void change_log::add( const world_rect& rect )
+    {
+        m_rects.push_back( rect );
+        ++m_next;
+        if( m_rects.size() > max_entries )
+        {
+            m_rects.pop_front();
+        }
+    }
+
+    void change_log::add_all()
+    {
+        m_rects.clear();
+        ++m_next;
+        m_all = m_next;
+    }
+
+    bool change_log::since( u64& cursor, std::vector<world_rect>& out ) const
+    {
+        const u64 first = m_next - m_rects.size();
+        const bool all = cursor < m_all || cursor < first;
+        if( !all )
+        {
+            out.insert( out.end(), m_rects.begin() + static_cast<std::ptrdiff_t>( cursor - first ), m_rects.end() );
+        }
+        cursor = m_next;
+        return !all;
+    }
+
     gpu_terrain::gpu_terrain( rhi::device& device )
-        : m_device( device ), m_cells( device, "terrain.cells", "ne.terrain.cells" ),
-          m_covers{ gpu_cell_map( device, "terrain.cover0", "ne.terrain.cover0" ), gpu_cell_map( device, "terrain.cover1", "ne.terrain.cover1" ),
-                    gpu_cell_map( device, "terrain.cover2", "ne.terrain.cover2" ) },
+        : m_device( device ), m_cells( device, "terrain.cells", "ne.terrain.cells", &m_changes ),
+          m_covers{ gpu_cell_map( device, "terrain.cover0", "ne.terrain.cover0", &m_changes ), gpu_cell_map( device, "terrain.cover1", "ne.terrain.cover1", &m_changes ),
+                    gpu_cell_map( device, "terrain.cover2", "ne.terrain.cover2", &m_changes ), gpu_cell_map( device, "terrain.cover3", "ne.terrain.cover3", &m_changes ),
+                    gpu_cell_map( device, "terrain.cover4", "ne.terrain.cover4", &m_changes ), gpu_cell_map( device, "terrain.cover5", "ne.terrain.cover5", &m_changes ) },
           m_canopy( device, "terrain.canopy", "ne.terrain.canopy" )
     {
-        static_assert( max_covers == 3 );
+        static_assert( max_covers == 6 );
     }
 
     gpu_terrain::~gpu_terrain() = default;
@@ -58,9 +88,12 @@ namespace ne::terrain
         // 高さだけを入れ替える(マスの塗りは reset_cells() で。流れの速さは水面と組なので消す)
         m_heights.reset();
         m_flow.reset();
+        m_node_tops.reset();
         m_tree.reset();
+        m_sent_tops_tree.reset();
         m_pending.clear();
         m_desc = {};
+        m_changes.add_all();
         if( heights.empty() || heights.size() != surface.size() || !new_tree || new_tree->empty() )
         {
             return;
@@ -78,9 +111,21 @@ namespace ne::terrain
             log_error( "地形の高さのバッファを作成できません: {}", created.error().message );
             return;
         }
+        new_tree->copy_tops( m_sent_tops );
+        auto tops = m_device.create_buffer(
+            { .size = m_sent_tops.size() * sizeof( float ), .usage = rhi::buffer_usage::shader_resource, .debug_name = "ne.terrain.node_tops" },
+            std::as_bytes( std::span( m_sent_tops ) ) );
+        if( !tops )
+        {
+            m_device.destroy( created.value() );
+            log_error( "地形のノードの高さのバッファを作成できません: {}", tops.error().message );
+            return;
+        }
         m_heights = rhi::unique_buffer( m_device, created.value() );
+        m_node_tops = rhi::unique_buffer( m_device, tops.value() );
         m_desc = field_desc;
         m_tree = std::move( new_tree );
+        m_sent_tops_tree = m_tree;
     }
 
     void gpu_terrain::update( std::vector<height_patch> patches, std::shared_ptr<const lod_tree> new_tree )
@@ -101,9 +146,12 @@ namespace ne::terrain
 
     void gpu_terrain::clear()
     {
+        m_changes.add_all();
         m_heights.reset();
         m_flow.reset();
+        m_node_tops.reset();
         m_tree.reset();
+        m_sent_tops_tree.reset();
         m_pending.clear();
         m_desc = {};
         m_cell_grid = {};
@@ -160,6 +208,10 @@ namespace ne::terrain
         m_pending.clear();
         m_desc = {};
         m_pitch = 0;
+        if( m_changes != nullptr )
+        {
+            m_changes->add_all();
+        }
         const u32 pitch = ( paint_desc.cells_x + 3u ) & ~3u;
         if( values.empty() || paint_desc.cells_x == 0 || paint_desc.cells_z == 0 || values.size() != std::size_t( pitch ) * paint_desc.cells_z )
         {
@@ -200,6 +252,14 @@ namespace ne::terrain
         }
         std::vector<cell_row> rows( std::make_move_iterator( m_pending.begin() ), std::make_move_iterator( m_pending.end() ) );
         m_pending.clear();
+        if( m_changes != nullptr )
+        {
+            for( const cell_row& row : rows )
+            {
+                const float z = m_desc.origin.y + float( row.z ) * m_desc.cell_size;
+                m_changes->add( { .min = { m_desc.origin.x, z }, .max = { m_desc.origin.x + float( m_desc.cells_x ) * m_desc.cell_size, z + m_desc.cell_size } } );
+            }
+        }
 
         struct upload_data
         {
@@ -220,6 +280,60 @@ namespace ne::terrain
             .cells;
     }
 
+    render::rg_buffer gpu_terrain::import_node_tops( render::render_graph& graph )
+    {
+        const render::rg_buffer buffer = graph.import_buffer( "terrain.node_tops", m_node_tops.get() );
+        if( m_sent_tops_tree == m_tree )
+        {
+            return buffer;
+        }
+        // 変わった所だけを、続いている分ずつまとめて送る(ノードの数は変わらない)
+        struct changed_tops
+        {
+            std::size_t first = 0;
+            std::vector<float> values;
+        };
+        std::vector<float> tops;
+        m_tree->copy_tops( tops );
+        NE_ASSERT( tops.size() == m_sent_tops.size() );
+        std::vector<changed_tops> changes;
+        for( std::size_t i = 0; i < tops.size(); ++i )
+        {
+            if( tops[ i ] == m_sent_tops[ i ] )
+            {
+                continue;
+            }
+            if( changes.empty() || changes.back().first + changes.back().values.size() != i )
+            {
+                changes.push_back( { i, {} } );
+            }
+            changes.back().values.push_back( tops[ i ] );
+        }
+        m_sent_tops = std::move( tops );
+        m_sent_tops_tree = m_tree;
+        if( changes.empty() )
+        {
+            return buffer;
+        }
+
+        struct upload_data
+        {
+            render::rg_buffer tops;
+        };
+        return graph
+            .add_pass<upload_data>(
+                "terrain.node_tops.upload", render::queue_type::graphics,
+                [ & ]( render::rg_builder& builder, upload_data& d ) { d.tops = builder.write( buffer, render::rg_access::copy_dest ); },
+                [ changes = std::move( changes ) ]( const upload_data& d, render::rg_context& context ) {
+                    const rhi::buffer_handle target = context.buffer( d.tops );
+                    for( const changed_tops& c : changes )
+                    {
+                        context.commands().update_buffer( target, c.first * sizeof( float ), std::as_bytes( std::span( c.values ) ) );
+                    }
+                } )
+            .tops;
+    }
+
     render::rg_buffer gpu_terrain::import( render::render_graph& graph )
     {
         const render::rg_buffer heights = graph.import_buffer( "terrain.heights", m_heights.get() );
@@ -233,6 +347,10 @@ namespace ne::terrain
         for( const height_patch& patch : patches )
         {
             m_sent.push_back( patch.rect );
+            // サンプルの長方形 [x0, x1) のサンプルが変わった: ワールドの x0 から x1 − 1 まで
+            const glm::vec2 low = m_desc.origin + glm::vec2( patch.rect.x0, patch.rect.z0 ) * m_desc.spacing;
+            const glm::vec2 high = m_desc.origin + glm::vec2( patch.rect.x1 - 1u, patch.rect.z1 - 1u ) * m_desc.spacing;
+            m_changes.add( { .min = low, .max = high } );
         }
         if( m_sent.size() > 1024 )   // 誰も受け取らない(水の計算が無い)ときに増え続けない: 囲む 1 つに
         {

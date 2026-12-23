@@ -18,7 +18,8 @@ namespace ne
     {
         static const uint foliage_max_lods = 8;
         static const uint foliage_max_views = 4;           // 1 回のカリングの視点(メインは 1、影はカスケードの数)
-        static const uint foliage_group_size = 64;         // カリング: 1 スレッドが 1 本
+        static const uint foliage_group_size = 64;         // カリング: 1 スレッドが 1 本(1 グループが foliage_job 1 つ)
+        static const uint foliage_max_groups_x = 65535u;   // 1 回のディスパッチの x のグループの上限(越えた分は y へ)
         static const float foliage_scale_unit = 1.0f / 32.0f;   // 倍率の単位(8 ビット: 0〜7.97。0 は描かない)
 
         // 可視リストの 1 つ(u32): 下位 23 ビットがインスタンスの番号、23〜29 がディザで残す割合(0〜127)、
@@ -96,21 +97,32 @@ namespace ne
             uint bucket_count;    // 1 つの視点の組の数
             uint view_count;
             uint visible_stride;  // 1 つの視点の可視リストの大きさ(要素)
-            uint padding0;
-            uint padding1;
-            uint padding2;
+            uint jobs;            // バインドレス番号: foliage_job の並び
+            uint job_count;
+            uint pyramid;         // 隠れているかを調べる深度のピラミッド(ne/occlusion.hlsli。バインドレス。影と、調べないときは invalid_index)
         };
         NE_SHADER_SIZE( foliage_cull_constants, 48 );
+
+        // カリングの仕事: 視点 view で調べる、続いた最大 foliage_group_size 本(C++ が塊ごとにふるって並べる)
+        struct foliage_job
+        {
+            uint first;
+            uint count;
+            uint view;
+            uint padding;
+        };
+        NE_SHADER_SIZE( foliage_job, 16 );
 
         struct foliage_cull_view
         {
             float4 planes[ 6 ];     // 内側が dot( n, p ) + d >= 0(ne::math::extract_frustum)
+            float4 receivers[ 6 ];  // 影だけ: 影が見える所に届かない物を捨てる面(render::shadow_cascade::receivers。使わない面は 0, 0, 0, 1)
             float max_distance;     // カメラからこれより遠くは描かない(0 なら種類の max_distance だけ)
             uint shadow;            // 1 なら影: ディザを使わず、近いほうの LOD を 1 つだけ。影を落とさない種類は描かない
             uint lod_offset;        // 選んだ LOD に足す(影は粗くてよい。lod_settings::shadow_offset)
             float padding;
         };
-        NE_SHADER_SIZE( foliage_cull_view, 112 );
+        NE_SHADER_SIZE( foliage_cull_view, 208 );
 
         // カリングの b1
         struct foliage_cull_frame
@@ -121,9 +133,9 @@ namespace ne
             float far_grow;         // 遠くの木を大きくする割合(foliage_frame と同じ。境界の球も大きくする)
             float grow_start;
             float grow_end;
-            float padding;
+            float wind;             // 風の強さ(foliage_draw_constants と同じ。境界の球を、揺れる分だけ広げる)
         };
-        NE_SHADER_SIZE( foliage_cull_frame, 480 );
+        NE_SHADER_SIZE( foliage_cull_frame, 864 );
 
         // 描くときのルート定数(b0。draw_id は ExecuteIndirect がコマンドごとに書き換える)
         struct foliage_draw_constants
@@ -170,6 +182,50 @@ namespace ne
             terrain_overlay overlay;   // 地形の重ねて描くもの(foliage_kind::overlay の種類に描く。GBuffer のパスだけ)
         };
         NE_SHADER_SIZE( foliage_frame, 160 + 256 );
+
+        // 風の揺れ(頂点シェーダー、カリングの境界、テストが同じ式を使う)
+        namespace foliage_wind
+        {
+#ifndef __HLSL_VERSION
+            using glm::clamp;
+            using glm::dot;
+            using glm::max;
+            using glm::sin;
+#endif
+
+            static const float sway = 0.0018f;       // しなり: 風の強さ 1 で、高さ(メートル)の 2 乗のこの倍だけ動く
+            static const float sway_most = 1.25f;    // offset() のしなりの波の一番大きい値(0.6 + 0.4 + 0.25)
+            static const float flutter = 0.05f;      // 葉の震えの幅(メートル)
+            static const float flutter_most = 1.0f;  // offset() の震えの一番大きい値(波 0.5 + 0.3 と、向きの長さ 1.24)
+
+            // 頂点の動き。from_root は根元から見た頂点(ワールドの向き)、base は根元、direction は風の向き(x, z。単位)、wind は 0〜1
+            NE_FOLIAGE_FN float3 offset( float3 from_root, float3 base, float phase, bool leaf, float2 direction, float wind, float time )
+            {
+                if( wind <= 0.0f )
+                {
+                    return float3( 0.0f, 0.0f, 0.0f );
+                }
+                const float h = max( from_root.y, 0.0f );
+                // しなり: 高さの 2 乗(根元は動かない)。ゆっくりの揺れと速い揺れを重ねる。風下へ少し傾けたまま揺らす
+                const float s = 0.6f + 0.4f * sin( time * 0.9f + phase ) + 0.25f * sin( time * 2.3f + phase * 1.7f );
+                float3 moved = float3( direction.x, 0.0f, direction.y ) * ( wind * h * h * sway * s );
+                if( leaf )
+                {
+                    // 葉の震え: 場所ごとに位相をずらした速い小さな揺れ
+                    const float3 world = base + from_root;
+                    const float f = sin( time * 5.3f + dot( world, float3( 1.7f, 1.1f, 1.3f ) ) ) * 0.5f + sin( time * 8.1f + dot( world, float3( -1.2f, 2.1f, 0.7f ) ) ) * 0.3f;
+                    moved += float3( 0.6f, 1.0f, 0.4f ) * ( wind * flutter * f * clamp( h * 0.5f, 0.0f, 1.0f ) );
+                }
+                return moved;
+            }
+
+            // 高さ height(根元から。メートル)までの頂点が動く一番大きい距離(高いほど大きい)
+            NE_FOLIAGE_FN float reach( float height, float wind )
+            {
+                const float h = max( height, 0.0f );
+                return wind * ( h * h * sway * sway_most + flutter * flutter_most );
+            }
+        }
 
         // 遠くの木を大きくする倍率(foliage.hlsl とカリングで同じ)
         NE_FOLIAGE_FN float foliage_far_scale( float reach, float far_grow, float grow_start, float grow_end )

@@ -45,7 +45,7 @@ namespace ne::terrain
         u32 level = 0;
     };
 
-    // lod_tree の外から足す、水のあるノードの印(水の計算が持つタイル。LOD ごとに nodes_x × nodes_z、x が先)
+    // lod_tree の外から足す、水のあるノードのフラグ(水の計算が持つタイル。LOD ごとに nodes_x × nodes_z、x が先)
     struct water_node_mask
     {
         std::vector<std::vector<u8>> levels;
@@ -62,7 +62,7 @@ namespace ne::terrain
         math::frustum frustum;                           // 見える範囲(外のノードは描かない)
         lod_settings settings;
         bool water = false;                              // 水のあるノードだけを選ぶ(水面を描く)
-        const water_node_mask* extra_water = nullptr;    // water のとき、これに印のあるノードも選ぶ(大きさは木と同じ)
+        const water_node_mask* extra_water = nullptr;    // water のとき、これにフラグのあるノードも選ぶ(大きさは木と同じ)
         // 穴(遠景の層で、内側の層が描く長方形。ワールドの x, z)。穴の縁より内側に収まるノードは選ばない
         // (縁に触れるノードは選ぶ: 縁の内側の三角形がスカートになる。terrain_frame::hole)。hole_min >= hole_max なら穴は無い
         glm::vec2 hole_min = { 0.0f, 0.0f };
@@ -83,6 +83,9 @@ namespace ne::terrain
         u32 nodes_z( u32 level ) const noexcept { return m_levels[ level ].nodes_z; }
         glm::vec2 height_range( u32 level, u32 x, u32 z ) const noexcept;   // (地面の最小, 地面と描く水面の最大)
         bool has_water( u32 level, u32 x, u32 z ) const noexcept;           // 水の中のサンプルがある
+        // 全部のノードの一番高い所(height_range().y)を LOD 0 から順に並べる(LOD の中は x が先)。first_node( level ) は LOD level の最初の番号
+        void copy_tops( std::vector<float>& out ) const;
+        u32 first_node( u32 level ) const noexcept;
         // ノードを囲む箱(ワールド。x, z は地形の外にはみ出さない)
         void node_bounds( u32 level, u32 x, u32 z, glm::vec3& min, glm::vec3& max ) const noexcept;
 

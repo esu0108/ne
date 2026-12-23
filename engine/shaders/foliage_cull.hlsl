@@ -1,5 +1,5 @@
-// ne.foliage・ne.foliage_shadows のカリング(dispatch の y が視点)。
-// 1. count_cs  : 1 本ずつ距離と視錐台を見て LOD を選び、種類と LOD の組ごとに数える(LOD の切り替えの幅では 2 つの LOD に数える)
+// ne.foliage・ne.foliage_shadows のカリング。count・write の 1 グループは仕事 1 つ(視点と、続いた 64 本まで。塊ごとのふるいは C++)。
+// 1. count_cs  : 1 本ずつ距離・視錐台と、先に描いた深度に隠れているか(メインのカメラだけ)を見て LOD を選び、種類と LOD の組ごとに数える(LOD の切り替えの幅では 2 つの LOD に数える)
 // 2. prefix_cs : 視点ごとに組の可視リストの先頭を決め(数を順に足す)、描くもの(種類・LOD・サブメッシュ)ごとの間接描画の引数を書く
 // 3. write_cs  : 同じ選び方で、可視リストに番号を書く(組の書く位置を足して取る)
 //
@@ -8,6 +8,7 @@
 // u2: 間接描画の引数(視点ごとに draw_count 個の foliage_arguments)
 
 #include "ne/bindless.hlsli"
+#include "ne/occlusion.hlsli"
 
 #include "interop/foliage.h"
 
@@ -65,7 +66,8 @@ foliage_selection select_foliage( uint index, uint view_index )
     // 境界球(向きで回らないよう、中心の横のずれは半径に入れる)
     const float grown = scale * ne::shader::foliage_far_scale( length( instance.position - g_frame.lod_camera ), g_frame.far_grow, g_frame.grow_start, g_frame.grow_end );
     const float3 center = instance.position + float3( 0.0f, kind.bounds_center.y * grown, 0.0f );
-    const float radius = ( kind.bounds_radius + length( kind.bounds_center.xz ) ) * grown;   // 遠くで大きくした分も(foliage.hlsl と同じ)
+    const float still = ( kind.bounds_radius + length( kind.bounds_center.xz ) ) * grown;   // 遠くで大きくした分も(foliage.hlsl と同じ)
+    const float radius = still + ne::shader::foliage_wind::reach( kind.bounds_center.y * grown + still, g_frame.wind );   // 風で揺れる分も
     const float reach = length( center - g_frame.lod_camera );   // カメラからの距離(distance は組み込みの関数の名前)
     if( reach > kind.max_distance || ( view.max_distance > 0.0f && reach - radius > view.max_distance ) )
     {
@@ -79,6 +81,24 @@ foliage_selection select_foliage( uint index, uint view_index )
         {
             return s;
         }
+    }
+    if( view.shadow != 0 )
+    {
+        // 影が、カメラに見えている所へ届かない
+        [unroll]
+        for( uint r = 0; r < 6; ++r )
+        {
+            const float4 plane = view.receivers[ r ];
+            if( dot( plane.xyz, center ) + plane.w < -radius )
+            {
+                return s;
+            }
+        }
+    }
+
+    if( ne_occluded( float4( center, radius ), g_cull.pyramid ) )
+    {
+        return s;
     }
 
     // LOD: 使い始める距離を越えた中で一番粗い LOD
@@ -145,12 +165,28 @@ uint first_bucket_of( uint index )
     return g_buffers[ g_cull.kinds ].Load<ne::shader::foliage_kind>( kind_index * sizeof( ne::shader::foliage_kind ) ).first_bucket;
 }
 
-[numthreads( ne::shader::foliage_group_size, 1, 1 )]
-void foliage_count_cs( uint3 thread : SV_DispatchThreadID )
+// このスレッドが調べる 1 本(無ければ false)
+bool job_instance( uint3 group, uint thread, out uint index, out uint view )
 {
-    const uint index = thread.x;
-    const uint view = thread.y;
-    if( index >= g_cull.instance_count || view >= g_cull.view_count )
+    index = 0u;
+    view = 0u;
+    const uint j = group.y * ne::shader::foliage_max_groups_x + group.x;
+    if( j >= g_cull.job_count )
+    {
+        return false;
+    }
+    const ne::shader::foliage_job job = g_buffers[ g_cull.jobs ].Load<ne::shader::foliage_job>( j * sizeof( ne::shader::foliage_job ) );
+    index = job.first + thread;
+    view = job.view;
+    return thread < job.count;
+}
+
+[numthreads( ne::shader::foliage_group_size, 1, 1 )]
+void foliage_count_cs( uint3 group : SV_GroupID, uint thread : SV_GroupIndex )
+{
+    uint index;
+    uint view;
+    if( !job_instance( group, thread, index, view ) )
     {
         return;
     }
@@ -198,11 +234,11 @@ void foliage_prefix_cs( uint3 thread : SV_DispatchThreadID )
 }
 
 [numthreads( ne::shader::foliage_group_size, 1, 1 )]
-void foliage_write_cs( uint3 thread : SV_DispatchThreadID )
+void foliage_write_cs( uint3 group : SV_GroupID, uint thread : SV_GroupIndex )
 {
-    const uint index = thread.x;
-    const uint view = thread.y;
-    if( index >= g_cull.instance_count || view >= g_cull.view_count )
+    uint index;
+    uint view;
+    if( !job_instance( group, thread, index, view ) )
     {
         return;
     }

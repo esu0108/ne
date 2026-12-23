@@ -5,7 +5,12 @@
 #include "ne/terrain/gpu_shallow_water.h"
 #include "ne/terrain/gpu_terrain.h"
 
+#include "interop/terrain.h"
+
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <numbers>
 #include <string_view>
 
 namespace ne::terrain
@@ -17,14 +22,21 @@ namespace ne::terrain
         using render::rg_blackboard;
         using render::rg_buffer;
 
-        constexpr std::array<std::string_view, 7> shader_names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs",
+        constexpr std::array<std::string_view, 9> shader_names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs",
                                                                    "ne.shallow_water_limit.cs", "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs",
-                                                                   "ne.shallow_water_falls.cs" };
+                                                                   "ne.shallow_water_falls.cs", "ne.shallow_water_wet.cs",   "ne.shallow_water_shore.cs" };
+
+        // 水の中のサンプルを探す範囲(サンプル): 水際から、沈める深さが変わる所の終わり(shader::terrain_shore_first サンプル + range メートル)まで。
+        // 水際は水の中のサンプルから最大で斜めの隣(√2 サンプル)まで離れるので、その分を足す
+        u32 shore_radius( float range, float spacing )
+        {
+            return static_cast<u32>( std::ceil( shader::terrain_shore_first + std::max( range, 0.0f ) / std::max( spacing, 1e-3f ) + std::numbers::sqrt2_v<float> ) );
+        }
 
         class water_simulation_feature final : public render::render_feature
         {
         public:
-            explicit water_simulation_feature( std::array<rhi::unique_pipeline, 7> pipelines ) : m_pipelines( std::move( pipelines ) ) {}
+            explicit water_simulation_feature( std::array<rhi::unique_pipeline, 9> pipelines ) : m_pipelines( std::move( pipelines ) ) {}
 
             void build( render_graph& graph, rg_blackboard&, const render_view& view ) override
             {
@@ -44,18 +56,31 @@ namespace ne::terrain
                 {
                     water.wake( rect );
                 }
+                // 描く水面の作り方(水の見た目の設定から): 水際の外 1 サンプル(斜めも)の先、shore_range まで探す
+                drawn_water_settings drawn = water.drawn_water();
+                drawn.thin_flow = source->water.thin_flow;
+                drawn.film_depth = source->water.film_depth;
+                drawn.shore_radius = shore_radius( source->water.shore_range, gpu.desc().spacing );
+                water.set_drawn_water( drawn );
                 water.add_passes( graph, heights, source->simulation.seconds,
-                                  { m_pipelines[ 0 ].get(), m_pipelines[ 1 ].get(), m_pipelines[ 2 ].get(), m_pipelines[ 3 ].get(), m_pipelines[ 4 ].get(),
-                                    m_pipelines[ 5 ].get(), m_pipelines[ 6 ].get() } );
+                                  { .reset = m_pipelines[ 0 ].get(),
+                                    .copy = m_pipelines[ 1 ].get(),
+                                    .faces = m_pipelines[ 2 ].get(),
+                                    .limit = m_pipelines[ 3 ].get(),
+                                    .apply = m_pipelines[ 4 ].get(),
+                                    .depth = m_pipelines[ 5 ].get(),
+                                    .falls = m_pipelines[ 6 ].get(),
+                                    .wet = m_pipelines[ 7 ].get(),
+                                    .shore = m_pipelines[ 8 ].get() } );
             }
 
         private:
-            std::array<rhi::unique_pipeline, 7> m_pipelines;
+            std::array<rhi::unique_pipeline, 9> m_pipelines;
         };
 
         result<std::unique_ptr<render::render_feature>> create_water_simulation( const render::feature_context& context )
         {
-            std::array<rhi::unique_pipeline, 7> pipelines;
+            std::array<rhi::unique_pipeline, 9> pipelines;
             for( std::size_t i = 0; i < shader_names.size(); ++i )
             {
                 auto pipeline = context.create_compute_pipeline( shader_names[ i ] );

@@ -12,6 +12,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <array>
 #include <glm/glm.hpp>
 #include <cstring>
@@ -28,21 +30,22 @@ namespace
         std::unique_ptr<rhi::device> device = test::create_fake_device();
         test::fake_device& fake = test::fake( *device );
         render::rg_resource_pool pool{ *device };
-        std::array<rhi::unique_pipeline, 7> pipelines;
+        std::array<rhi::unique_pipeline, 9> pipelines;
         terrain::shallow_water_pipelines handles;
         rhi::unique_buffer heights;
 
         water_fixture()
         {
-            constexpr std::array<std::string_view, 7> names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs",
-                                                                "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs" };
+            constexpr std::array<std::string_view, 9> names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs",
+                                                                "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs",
+                                                                "ne.shallow_water_wet.cs",   "ne.shallow_water_shore.cs" };
             const std::array<std::byte, 4> code{};
             for( std::size_t i = 0; i < names.size(); ++i )
             {
                 pipelines[ i ] = rhi::adopt( *device, device->create_compute_pipeline( { .compute_shader = code, .debug_name = names[ i ] } ) ).value();
             }
             handles = { pipelines[ 0 ].get(), pipelines[ 1 ].get(), pipelines[ 2 ].get(), pipelines[ 3 ].get(), pipelines[ 4 ].get(), pipelines[ 5 ].get(),
-                        pipelines[ 6 ].get() };
+                        pipelines[ 6 ].get(), pipelines[ 7 ].get(), pipelines[ 8 ].get() };
         }
 
         void make_heights( u32 samples )
@@ -131,7 +134,7 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 湧く所のタイルと�
     CHECK( frame( water, 0.3f ) == 1u );   // たまった
     CHECK( water.tiles().live().size() == 4u );   // タイル 0 と周り(1、3、4)
     CHECK( water.statistics().awake == 4u );
-    CHECK( fake.count( "dispatch 4 1 1" ) == 7 );   // reset + 5 段 + 滝の面を探す
+    CHECK( fake.count( "dispatch 4 1 1" ) == 9 );   // reset + 5 段 + 滝の面を探す + 描く側のための値(wet・shore)
     CHECK( fake.last_constant_buffers.contains( "ne.shallow_water_depth.cs" ) );
     shader::shallow_water_constants constants{};
     std::memcpy( &constants, fake.last_constant_buffers.find( "ne.shallow_water_depth.cs" )->second.data(), sizeof( constants ) );
@@ -159,7 +162,7 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 湧く所のタイルと�
     CHECK( fake.errors.empty() );
 }
 
-TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 読み戻した状態で眠り(表に印、ディスパッチしない)、wake() で起きる" )
+TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 読み戻した状態で眠り(表にフラグ、ディスパッチしない)、wake() で起きる" )
 {
     make_heights( 65 );
     terrain::gpu_shallow_water water( *device, 65, 65, 2.0f, { .sleep = { .sleep_after = 2.0f } } );
@@ -168,11 +171,22 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 読み戻した状態で�
     // 偽の GPU は何も書かない: 変わる速さ 0 のまま、遅れて読み戻す
     CHECK( frame( water, 0.5f ) == 1u );
     REQUIRE( water.tiles().awake_count() == 4u );
+    {
+        // 調べる用の状態: 持っているタイルごと(番号の昇順)。湧く所のタイルにフラグ
+        const std::vector<terrain::water_tile_report> report = water.tiles().report();
+        REQUIRE( report.size() == 4u );
+        CHECK( report[ 0 ].tile == 0u );
+        CHECK( report[ 0 ].source );
+        CHECK( !report[ 1 ].source );
+        CHECK( report[ 0 ].awake );
+    }
     for( int i = 0; i < 10 && water.tiles().awake_count() > 0; ++i )
     {
         frame( water, 0.5f );
     }
     REQUIRE( water.tiles().awake_count() == 0u );
+    CHECK( !water.tiles().report()[ 0 ].awake );
+    CHECK( water.tiles().report()[ 0 ].calm >= 2.0f );
     const int before = dispatches();
     CHECK( frame( water, 0.5f ) == 0u );
     CHECK( dispatches() == before );   // 全部眠っている
@@ -222,7 +236,7 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: fill_from の水深を枠�
     water.request_capture();
     frame( water, 0.0f );   // 進めずに送るだけ
     CHECK( fake.has( "dispatch 6 1 1" ) );   // reset: 水のタイル 3 つ(x < 20)と周り 3 つ
-    // 初めの水深と海の印は初期データ付きのバッファで送る(フレームの一時領域 8 MB は地図全体の水に足りない)
+    // 初めの水深と海かどうかの表は初期データ付きのバッファで送る(フレームの一時領域 8 MB は地図全体の水に足りない)
     REQUIRE( buffer( "ne.shallow_water.fill" ) != nullptr );
     CHECK( buffer( "ne.shallow_water.fill" )->data.size() == 3u * 32u * 32u * 4u );
     device->wait_idle();
@@ -235,6 +249,34 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: fill_from の水深を枠�
     CHECK( ( *depth )[ 64 * 65 + 5 ] == 1.5f );    // タイル 2 段目(z = 64)
     CHECK( read<u32>( "ne.shallow_water.fixed", 0 ) == 0b111u );
     CHECK( fake.errors.empty() );
+}
+
+TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 海岸のタイル(海のサンプルから、描く側が水を探す範囲以内)は、水が無くても持つ。周りは持たない" )
+{
+    make_heights( 97 );
+    terrain::gpu_shallow_water water( *device, 97, 97, 2.0f );   // タイル 4 × 4(最後の列と行はサンプル 1 つ)
+    water.set_drawn_water( { .shore_radius = 3 } );
+    std::vector<u8> sea( 97 * 97, 0 );
+    for( u32 z = 0; z < 25; ++z )
+    {
+        sea[ z * 97 + 30 ] = 1;   // タイル 0 の東の縁の近く(x = 30)。3 サンプル先(x = 33)は隣のタイル 1
+    }
+    water.set_fixed( sea, 1.5f );
+    frame( water, 0.0f );
+    const terrain::water_tiles& tiles = water.tiles();
+    CHECK( tiles.slot( 0 ) != terrain::water_tiles::no_slot );
+    CHECK( tiles.slot( 1 ) != terrain::water_tiles::no_slot );
+    CHECK( tiles.slot( 2 ) == terrain::water_tiles::no_slot );   // 海から遠い
+    CHECK( tiles.slot( 4 ) == terrain::water_tiles::no_slot );   // 海は z < 25 まで(3 サンプル先でも z = 27)
+    CHECK( tiles.live().size() == 2u );
+    CHECK( water.statistics().shore_tiles == 2u );   // 新しく持ったタイルの、描く側のための値を作る
+
+    // 探す範囲を広げると、届くタイルが増える
+    water.set_drawn_water( { .shore_radius = 12 } );
+    frame( water, 0.0f );
+    CHECK( tiles.slot( 4 ) != terrain::water_tiles::no_slot );   // z = 24 + 12 = 36 は次の行
+    CHECK( tiles.slot( 5 ) != terrain::water_tiles::no_slot );
+    CHECK( tiles.live().size() == 4u );
 }
 
 TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 水深のスナップショット(ゲームの判定用)は、計算したタイルを読み戻して作り、変わらないタイルは前のスナップショットと共有する" )
@@ -273,6 +315,76 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 水深のスナップシ�
         frame( water, 0.0f );
     }
     CHECK( water.snapshot() == first );
+    CHECK( fake.errors.empty() );
+}
+
+TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 作り直した水際の値の動きをタイルごとに足し、見た目に出るだけたまったら知らせる" )
+{
+    make_heights( 161 );
+    terrain::gpu_shallow_water water( *device, 161, 161, 2.0f );   // タイル 6 × 6
+    water.fall_settings().interval = 0;
+    water.set_drawn_water( { .shore_radius = 4, .interval = 1 } );
+    const terrain::water_source source{ .x = 80, .z = 80, .flow = 1.0f };   // タイル 14 と周り 8 つ
+    water.set_sources( std::span( &source, 1 ) );
+    // 偽の GPU の状態: 枠 slot の shore_moved(本物なら shore の段が書く)
+    const auto move = [ & ]( u32 slot, float amount ) {
+        const std::size_t at = slot * sizeof( shader::shallow_water_tile_status ) + offsetof( shader::shallow_water_tile_status, shore_moved );
+        for( auto& [ handle, record ] : fake.buffers )
+        {
+            if( record.name == "ne.shallow_water.status" && record.data.size() >= at + sizeof( float ) )
+            {
+                std::memcpy( record.data.data() + at, &amount, sizeof( amount ) );
+            }
+        }
+    };
+    for( int i = 0; i < 4; ++i )
+    {
+        frame( water, 0.5f );
+    }
+    u64 cursor = 0;
+    std::vector<u32> moved;
+    water.shore_moved_since( cursor, moved );
+    CHECK( moved.empty() );   // 動いていない(起きていても知らせない)
+    REQUIRE( water.tiles().awake_count() == 9u );
+
+    // 小さい動き(0.3)は、たまって 1 に届いてから知らせる(1 つのタイルだけ)
+    move( water.tiles().slot( 14 ), 0.3f );
+    int frames = 0;
+    while( moved.empty() && frames < 20 )
+    {
+        frame( water, 0.5f );
+        ++frames;
+        water.shore_moved_since( cursor, moved );
+    }
+    CHECK( frames >= 4 );
+    CHECK( frames < 20 );
+    CHECK( moved == std::vector<u32>{ 14u } );
+    const u64 told = cursor;
+    moved.clear();
+    water.shore_moved_since( cursor, moved );
+    CHECK( moved.empty() );   // 読んだ分は返さない
+    CHECK( cursor == told );
+    u64 other = 0;            // 別の読む側は、自分の cursor から
+    water.shore_moved_since( other, moved );
+    CHECK( moved == std::vector<u32>{ 14u } );
+    for( const terrain::water_tile_report& r : water.report() )
+    {
+        CHECK( r.shore_moves == ( r.tile == 14u ? 1u : 0u ) );
+    }
+
+    // 計算を作り直しても、古い cursor より後の番号になる
+    terrain::gpu_shallow_water again( *device, 161, 161, 2.0f );
+    again.fall_settings().interval = 0;
+    again.set_sources( std::span( &source, 1 ) );
+    frame( again, 0.5f );
+    move( again.tiles().slot( 14 ), shader::shallow_water_shore_replaced );
+    moved.clear();
+    for( int i = 0; i < 12; ++i )
+    {
+        frame( again, 0.5f );
+    }
+    again.shore_moved_since( cursor, moved );
+    CHECK( std::ranges::find( moved, 14u ) != moved.end() );
     CHECK( fake.errors.empty() );
 }
 
@@ -363,6 +475,63 @@ TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 滝の面を間隔ごと�
     REQUIRE( water.falls().size() == 1u );
     CHECK( water.falls()[ 0 ].width == 4.0f );
     CHECK( water.falls_version() >= 1u );
+    CHECK( fake.errors.empty() );
+}
+
+TEST_CASE_FIXTURE( water_fixture, "gpu_shallow_water: 描く側のための値(一番近い水までの距離とその水面)は、水が変わったタイルとその隣だけを間隔ごとに作り直す" )
+{
+    make_heights( 161 );
+    terrain::gpu_shallow_water water( *device, 161, 161, 2.0f, { .sleep = { .sleep_after = 2.0f } } );   // タイル 6 × 6
+    water.fall_settings().interval = 0;
+    water.set_drawn_water( { .thin_flow = 0.002f, .film_depth = 0.03f, .shore_radius = 4, .interval = 3 } );
+    const terrain::water_source source{ .x = 80, .z = 80, .flow = 1.0f };   // タイル 14(2, 2)
+    water.set_sources( std::span( &source, 1 ) );
+
+    // 新しく持ったタイル(14 と周り 8 つ)の水面(wet)と近くの水(shore)を作る。持っていない隣のタイルは作らない
+    frame( water, 0.5f );
+    CHECK( water.tiles().live().size() == 9u );
+    CHECK( water.statistics().shore_tiles == 9u );
+    CHECK( fake.count( "dispatch 9 1 1" ) == 8 );   // reset + 5 段 + wet + shore
+    REQUIRE( fake.last_constant_buffers.contains( "ne.shallow_water_wet.cs" ) );
+    REQUIRE( fake.last_constant_buffers.contains( "ne.shallow_water_shore.cs" ) );
+    shader::shallow_water_constants constants{};
+    std::memcpy( &constants, fake.last_constant_buffers.find( "ne.shallow_water_shore.cs" )->second.data(), sizeof( constants ) );
+    CHECK( constants.count == 9u );
+    CHECK( constants.thin_flow == 0.002f );
+    CHECK( constants.film_depth == 0.03f );
+    CHECK( constants.shore_radius == 4u );
+    CHECK( read<u32>( "ne.shallow_water.shore_list", 0 ) == 7u );   // タイルの番号の昇順(7、8、9、13、…)
+
+    // 間隔の間は作らず、その間に動いたタイルを次にまとめて作る
+    frame( water, 0.5f );
+    CHECK( water.statistics().shore_tiles == 0u );
+    frame( water, 0.5f );
+    CHECK( water.statistics().shore_tiles == 0u );
+    frame( water, 0.5f );
+    CHECK( water.statistics().shore_tiles == 9u );
+
+    // 眠れば作らない
+    for( int i = 0; i < 12 && water.tiles().awake_count() > 0; ++i )
+    {
+        frame( water, 0.5f );
+    }
+    REQUIRE( water.tiles().awake_count() == 0u );
+    for( int i = 0; i < 4; ++i )
+    {
+        frame( water, 0.5f );   // 眠る前に動いた分を作り終える
+    }
+    const int before = dispatches();
+    for( int i = 0; i < 4; ++i )
+    {
+        frame( water, 0.5f );
+        CHECK( water.statistics().shore_tiles == 0u );
+    }
+    CHECK( dispatches() == before );
+
+    // 作り方を変えると、持っているタイル全部を作り直す
+    water.set_drawn_water( { .thin_flow = 0.002f, .film_depth = 0.03f, .shore_radius = 2, .interval = 3 } );
+    frame( water, 0.5f );
+    CHECK( water.statistics().shore_tiles == 9u );
     CHECK( fake.errors.empty() );
 }
 

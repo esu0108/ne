@@ -3,7 +3,10 @@
 // 浅水方程式で水を流すときの、タイルの持ち方(CPU 版 shallow_water と GPU 版 gpu_shallow_water で同じ)。
 //
 // - 地形のサンプルを tile × tile のタイルに分け、水のあるタイルとその周り 1 つだけを持つ(枠 = slot に入れる。枠の番号は使い回す)。
-//   湧く所のあるタイルはいつも持つ。全部が水面を保つ所(海)のタイルは持たない。
+//   水が無くても持つタイルを 2 通り決められる:
+//   - 湧く所のあるタイル(set_source_tiles()): 周り 1 つも持つ(水が広がる先)。決め直すと全部起こす
+//   - 水際を描くために持つタイル(set_shore_tiles()): そのタイルだけ。起こさない(海岸。描く側が岸の値を読む。gpu_shallow_water)
+//   全部が水面を保つ所(海)のタイルは持たない(set_excluded())。
 // - 眠る: 起きているタイルの、ステップの結果(water_tile_status)の水深の変わる速さが sleep_rate より小さいまま sleep_after 秒たったら眠る。
 //   起きているタイルの水深が wake_rate より速く変わると、周りのタイルを起こす。wake() でも起きる(地形を変えたとき)。
 // - 計算はしない。計算する側が、ステップの前に keep_ring()・collect_awake() を呼び、ステップの後に結果を status() に入れて finish_step() を呼ぶ。
@@ -34,6 +37,19 @@ namespace ne::terrain
         float wake_rate = 1e-3f;    // 起きているタイルの水深がこれより速く変わったら周りを起こす(m/s)
     };
 
+    // 持っているタイルの今の状態(調べる用。water_tiles::report())
+    struct water_tile_report
+    {
+        u32 tile = 0;              // タイルの番号(z * tiles_x + x)
+        bool awake = false;
+        bool source = false;       // 湧く所のあるタイル
+        bool shore = false;        // 水際を描くために持つタイル
+        float calm = 0.0f;         // 水深の変わる速さが sleep_rate より小さいままの時間(秒)
+        u32 wakes = 0;             // 起こされた回数(枠を貸してから。周りのタイルの揺れ・地形の変更で起きる)
+        u32 shore_moves = 0;       // 水際が動いたと知らせた回数(gpu_shallow_water::report() が入れる)
+        water_tile_status status;  // 最後に読み戻したステップの結果
+    };
+
     class water_tiles
     {
     public:
@@ -61,8 +77,10 @@ namespace ne::terrain
         std::span<const u32> awake() const noexcept { return m_awake; }   // そのうち起きているタイル(collect_awake() で作る)
         u32 awake_count() const noexcept;
 
-        // いつも持つタイル(湧く所のあるタイル)。持っているタイルは全部起こす
-        void set_kept( std::vector<u32> tiles );
+        // 湧く所のあるタイル: 水が無くても、周り(keep_ring() の radius)と一緒に持つ。持っているタイルは全部起こす(湧く量が変わった)
+        void set_source_tiles( std::vector<u32> tiles );
+        // 水際を描くために持つタイル: 水が無くても、そのタイルだけ持つ(周りは持たない。起こさない)。次の keep_ring() から
+        void set_shore_tiles( std::vector<u32> tiles );
         // 持たないタイル(全部が海。0 でないもの。tile_count() 個か空)。持っていれば手放す
         void set_excluded( std::vector<u8> excluded );
 
@@ -73,7 +91,7 @@ namespace ne::terrain
         // 前に呼んでから手放したタイル(GPU 版が水面を乾いた形に書き直す)
         std::vector<u32> take_released() { return std::exchange( m_released, {} ); }
 
-        // 水のあるタイル(status().wet)と kept の周り radius 個を持ち、ほかを手放す。新しく持ったタイルを返す(計算する側が水の無い状態にする)
+        // 水のあるタイル(status().wet)と湧く所のあるタイルの周り radius 個、水際を描くために持つタイルを持ち、ほかを手放す。新しく持ったタイルを返す(計算する側が水の無い状態にする)
         std::vector<u32> keep_ring( u32 radius = 1 );
         void collect_awake();
 
@@ -85,6 +103,7 @@ namespace ne::terrain
         // 枠を起こした回数(遅れて読み戻した結果が、起こす前のステップのものかを見分ける。起こす前の結果では眠らせない)
         u32 wakes( u32 index ) const noexcept { return m_sleep[ index ].wakes; }
         double sleeping_drain() const noexcept;   // 眠っているタイルの縁から流れ出る速さの合計(m³/s)
+        std::vector<water_tile_report> report() const;   // 持っているタイルの状態(番号の昇順。調べる用)
 
         // rect(サンプル)にかかるタイルとその周り 1 つを起こす
         void wake( sample_rect rect );
@@ -98,8 +117,8 @@ namespace ne::terrain
         struct sleep_state
         {
             bool asleep = false;
-            float calm = 0.0f;
-            u32 wakes = 0;   // 水深の変わる速さが sleep_rate より小さい間の時間(秒)
+            float calm = 0.0f;   // 水深の変わる速さが sleep_rate より小さい間の時間(秒)
+            u32 wakes = 0;       // 起こした回数
         };
 
         void wake_tile( u32 t );
@@ -115,7 +134,8 @@ namespace ne::terrain
         std::vector<u32> m_free;
         std::vector<u32> m_live;
         std::vector<u32> m_awake;
-        std::vector<u32> m_kept;
+        std::vector<u32> m_source_tiles;
+        std::vector<u32> m_shore_tiles;
         std::vector<u32> m_released;
         u64 m_live_version = 0;
         std::vector<u8> m_excluded;

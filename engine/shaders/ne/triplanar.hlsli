@@ -10,10 +10,17 @@ static const float ne_triplanar_far_amount = 0.3f;
 // 割合がこれより小さい投影は読まない
 static const float ne_triplanar_min_weight = 0.02f;
 
-// 3 つの投影の割合(法線の向きの 4 乗。足して 1。小さいものは 0)
+// 投影の割合(法線の向きの 4 乗から決める。足して 1)。読むのは割合の大きい 2 つだけ(biplanar。3 方向の 2/3 の読み込み):
+// 一番小さい割合を 3 つから引くので、2 番目と 3 番目が入れ替わる所で 2 番目の割合が 0 になり、模様が途切れない。
+// 残った割合が ne_triplanar_min_weight より小さい投影も 0(読まない)
 float3 ne_triplanar_weights( float3 n )
 {
     float3 w = pow( abs( n ), 4.0f );
+    w -= min( w.x, min( w.y, w.z ) );
+    if( w.x + w.y + w.z <= 1e-6f )
+    {
+        return float3( 0.0f, 1.0f, 0.0f );   // 3 つの軸から同じ角度(どれを読んでも同じ)
+    }
     w /= w.x + w.y + w.z;
     w *= step( ne_triplanar_min_weight, w );
     return w / ( w.x + w.y + w.z );

@@ -1952,8 +1952,11 @@ TEST_CASE( "app::terrain_module: 遠景の層を描画スレッドへ送り、�
 
     module.field() = terrain::height_field( { .cells_x = 64, .cells_z = 64, .spacing = 2.0f } );   // 128 m 四方
     std::vector<terrain::far_layer_source> layers;
+    const terrain::cell_paint_desc band_cells{ .cells_x = 64, .cells_z = 64, .cell_size = 8.0f, .origin = { -192.0f, -192.0f } };
     layers.push_back( { .field = terrain::height_field( { .cells_x = 32, .cells_z = 32, .spacing = 16.0f, .origin = { -192.0f, -192.0f } } ),
-                        .cover = terrain::cell_paint( { .cells_x = 64, .cells_z = 64, .cell_size = 8.0f, .origin = { -192.0f, -192.0f } } ) } );
+                        .covers = { terrain::cell_paint( band_cells ), terrain::cell_paint(),   // 覆い 0、覆い 1 は無し
+                                    terrain::cell_paint( { .cells_x = 8, .cells_z = 8, .cell_size = 64.0f } ),   // 覆い 2 は格子が違うので使わない
+                                    terrain::cell_paint( band_cells ) } } );   // 覆い 3(砂浜など)
     layers.push_back( { .field = terrain::height_field( { .cells_x = 32, .cells_z = 32, .spacing = 64.0f, .origin = { -960.0f, -960.0f } } ) } );
     layers.emplace_back();   // 空の層は入れない
     const u64 revision = module.asset_revision();
@@ -1970,6 +1973,9 @@ TEST_CASE( "app::terrain_module: 遠景の層を描画スレッドへ送り、�
     CHECK( band.hole_max == glm::vec2( 128.0f ) );
     CHECK( band.lod_scale == 8.0f );
     CHECK( band.terrain->has_cover( 0 ) );   // 塗りが無くても覆い 0 の格子で使う
+    CHECK_FALSE( band.terrain->has_cover( 1 ) );
+    CHECK_FALSE( band.terrain->has_cover( 2 ) );   // ほかの覆いと格子が違う
+    CHECK( band.terrain->has_cover( 3 ) );         // 覆い 0 のほかの覆いも層ごとに持てる
     CHECK( band.terrain->cell_grid().cells_x == 64u );
     CHECK_FALSE( band.terrain->has_cells() );
     const terrain::terrain_far_layer& outer = view->far[ 1 ];

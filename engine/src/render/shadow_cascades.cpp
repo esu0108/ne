@@ -24,7 +24,13 @@ namespace ne::render
         const glm::vec3 up = std::abs( direction.y ) > 0.99f ? glm::vec3( 0.0f, 0.0f, 1.0f ) : glm::vec3( 0.0f, 1.0f, 0.0f );
         const float resolution = static_cast<float>( std::max( settings.resolution, 1u ) );
 
+        // 影を受ける所の横の 4 つの面(画面の左右・下上)と、カメラの前方向(receivers)
+        const math::frustum screen = math::extract_frustum( projection * view );
+        const glm::vec3 eye( camera_to_world[ 3 ] );
+        const glm::vec3 forward = -glm::normalize( glm::vec3( camera_to_world[ 2 ] ) );
+
         float split_near = near_plane;
+        float receive_near = 0.0f;   // このカスケードを読み始める距離(前のカスケードの終わりの混ぜる幅から)
         for( u32 i = 0; i < out.count; ++i )
         {
             const float t = static_cast<float>( i + 1 ) / static_cast<float>( out.count );
@@ -81,6 +87,19 @@ namespace ne::render
             cascade.split_far = split_far;
             cascade.radius = radius;
             cascade.texel_size = 2.0f * radius / resolution;
+            // 影を読む位置は、法線の向きに normal_offset テクセルと、まわりを混ぜて読む幅(約 3 テクセル)だけ外へずれうる
+            const float margin = ( std::max( settings.normal_offset, 0.0f ) + 3.0f ) * cascade.texel_size;
+            const std::array<glm::vec4, 6> faces = { screen.planes[ 0 ], screen.planes[ 1 ], screen.planes[ 2 ], screen.planes[ 3 ],
+                                                     glm::vec4( forward, -glm::dot( forward, eye ) - receive_near ),
+                                                     glm::vec4( -forward, glm::dot( forward, eye ) + split_far ) };
+            for( std::size_t f = 0; f < faces.size(); ++f )
+            {
+                if( glm::dot( glm::vec3( faces[ f ] ), direction ) <= 0.0f )   // 光が面の内側へ向かうなら、外の物の影も入りうる
+                {
+                    cascade.receivers[ f ] = faces[ f ] + glm::vec4( 0.0f, 0.0f, 0.0f, margin );
+                }
+            }
+            receive_near = split_far - ( split_far - split_near ) * std::clamp( settings.blend_ratio, 0.0f, 1.0f );
             split_near = split_far;
         }
         return out;

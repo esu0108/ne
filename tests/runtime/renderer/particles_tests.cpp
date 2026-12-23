@@ -170,7 +170,7 @@ TEST_CASE_FIXTURE( particles_fixture, "ne.particles: 衝突を使うエミッタ
     CHECK( fake.errors.empty() );
 }
 
-TEST_CASE_FIXTURE( particles_fixture, "particle_system: ローカル空間は加速度をエミッターの空間へコピー、逆行列を送る" )
+TEST_CASE_FIXTURE( particles_fixture, "particle_system: ローカル空間は加速度をエミッターの空間へ変換し、逆行列を送る" )
 {
     const auto pipeline = create_pipeline( particles_pipeline );
     REQUIRE( pipeline );

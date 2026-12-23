@@ -35,7 +35,7 @@ namespace ne::terrain
     void shallow_water::set_sources( std::span<const water_source> sources )
     {
         m_source.clear();
-        std::vector<u32> kept;
+        std::vector<u32> source_tiles;
         for( const water_source& s : sources )
         {
             if( s.x >= samples_x() || s.z >= samples_z() || s.flow <= 0.0f )
@@ -47,9 +47,9 @@ namespace ne::terrain
                 m_source.assign( std::size_t( samples_x() ) * samples_z(), 0.0f );
             }
             m_source[ std::size_t( s.z ) * samples_x() + s.x ] += s.flow;
-            kept.push_back( m_tiles.tile_of( s.x, s.z ) );
+            source_tiles.push_back( m_tiles.tile_of( s.x, s.z ) );
         }
-        m_tiles.set_kept( std::move( kept ) );   // 湧く量が変わった(全部起こす)
+        m_tiles.set_source_tiles( std::move( source_tiles ) );   // 湧く量が変わった(全部起こす)
     }
 
     void shallow_water::set_source_scale( float scale )

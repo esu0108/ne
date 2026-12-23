@@ -20,12 +20,18 @@
 namespace ne::terrain::detail
 {
     // ビューの見た目と LOD の定数(穴なし。遠景の層は set_layer で入れる)。view_projection は影のパスのカスケード(GBuffer のパスは単位行列)
-    shader::terrain_frame make_frame( const terrain_view& source, const render::render_view& view, const glm::mat4& view_projection, bool show_lod );
+    shader::terrain_frame make_frame( const terrain_view& source, const render::render_view& view, const glm::mat4& view_projection, u32 debug );
 
     // 水の計算のバッファ(地形の水面・岸の色・草が水深から水面を作る)。計算が無ければ空
     water_flow_buffers import_water( render::render_graph& graph, const terrain_view& source );
     void read_water( render::rg_builder& builder, const water_flow_buffers& water );
     void bind_water( shader::terrain_frame& frame, const water_flow_buffers& water, render::rg_context& context );
+
+    // 覆い 2 以降のバッファ(番号をフレームの定数 terrain_frame::covers に入れる。無い覆いは無効)
+    using frame_covers = std::array<render::rg_buffer, max_covers - shader::terrain_draw_covers>;
+    frame_covers import_frame_covers( render::render_graph& graph, gpu_terrain& gpu );
+    frame_covers read_frame_covers( render::rg_builder& builder, const frame_covers& covers );
+    void bind_frame_covers( shader::terrain_frame& frame, const frame_covers& covers, render::rg_context& context );
 
     // 地形の格子の定数(バインドレスの番号はパスの中で入れる)
     shader::terrain_draw_constants draw_constants( const gpu_terrain& gpu, u32 first_node );
@@ -56,12 +62,13 @@ namespace ne::terrain::detail
     // 本体の地形と、使える遠景の層(内側から続いている分。途中に空の層があれば、その先は内側の層が分からないので使わない)
     terrain_layers layers_of( const terrain_view& source );
 
-    // 層の番号ごとのグラフのバッファ: 高さ(全部の層。外の層の穴の縁と中の頂点が内側の層の高さを読む)と、遠景の層の覆い 0(森)・
-    // 水面の流れの速さ(gpu_terrain::reset_flow)。無ければ無効
+    // 層の番号ごとのグラフのバッファ: 高さ(全部の層。外の層の穴の縁と中の頂点が内側の層の高さを読む)と、遠景の層の覆い(0 は covers、
+    // 2 以降は more_covers。森・砂浜など)・水面の流れの速さ(gpu_terrain::reset_flow)。無ければ無効
     struct terrain_layer_buffers
     {
         std::array<render::rg_buffer, max_layers> heights;
         std::array<render::rg_buffer, max_layers> covers;
+        std::array<frame_covers, max_layers> more_covers;
         std::array<render::rg_buffer, max_layers> flows;
     };
 
@@ -69,7 +76,7 @@ namespace ne::terrain::detail
     enum class layer_extra : u8
     {
         none,
-        covers,   // 覆い 0(ne.terrain)
+        covers,   // 覆い 0 と 2 以降(ne.terrain)
         flows,    // 水面の流れの速さ(ne.terrain_water)
     };
 

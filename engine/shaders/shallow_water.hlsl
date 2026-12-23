@@ -7,6 +7,8 @@
 // - shallow_water_apply_cs : 割合を掛ける
 // - shallow_water_depth_cs : 水深とタイルの状態
 // - shallow_water_falls_cs   : 滝の面を並べる(list は持っているタイルの番号)
+// - shallow_water_wet_cs   : 描く側のための、サンプルの水面と水際までの距離(list は水が変わったタイルとその隣の番号)
+// - shallow_water_shore_cs : 描く側のための、水際までの距離と近くの水面(wet の後。list は同じ)
 #include "ne/bindless.hlsli"
 
 #include "interop/shallow_water.h"
@@ -22,8 +24,10 @@ RWByteAddressBuffer g_limit : register( u5, space0 );
 RWByteAddressBuffer g_west : register( u6, space0 );
 RWByteAddressBuffer g_north : register( u7, space0 );
 RWByteAddressBuffer g_status : register( u8, space0 );
-RWByteAddressBuffer g_falls : register( u9, space0 );    // falls だけ
-RWByteAddressBuffer g_fall_count : register( u10, space0 );
+RWByteAddressBuffer g_wet : register( u9, space0 );
+RWByteAddressBuffer g_shore : register( u10, space0 );
+RWByteAddressBuffer g_falls : register( u11, space0 );   // falls だけ
+RWByteAddressBuffer g_fall_count : register( u12, space0 );
 
 static const uint tile = ne::shader::shallow_water_tile;
 static const uint no_slot = ne::shader::shallow_water_no_slot;
@@ -36,7 +40,7 @@ uint list_index( uint3 group )
     return group.y * ne::shader::shallow_water_max_groups_x + group.x;
 }
 
-// タイルの表の値(枠の番号 | 眠っている印。持っていなければ no_slot)
+// タイルの表の値(枠の番号 | 眠っているフラグ。持っていなければ no_slot)
 uint entry_at( uint x, uint z )
 {
     return g_buffers[ g_water.tiles ].Load( ( ( z / tile ) * g_water.tiles_x + x / tile ) * 4u );
@@ -264,6 +268,110 @@ tile_sample sample_of( uint3 group, uint3 thread )
     return s;
 }
 
+// ---- 描く側のための値 ----
+
+void store_shore( uint slot, uint local, float distance, float level )
+{
+    ne::shader::shallow_water_shore shore;
+    shore.distance = distance;
+    shore.level = level;
+    g_shore.Store<ne::shader::shallow_water_shore>( ( slot * ne::shader::shallow_water_tile_cells + local ) * sizeof( ne::shader::shallow_water_shore ), shore );
+}
+
+// 海(水面を保つサンプル)の水面(地面のほうが高ければ水の外)
+float fixed_wet_level( uint x, uint z )
+{
+    return g_water.fixed_level > ground( x, z ) ? g_water.fixed_level : ne::shader::shallow_water_no_level;
+}
+
+// サンプルの単位幅の流量(m²/s。両側の面の平均。x, z)
+float2 cell_flow( uint x, uint z, uint slot )
+{
+    const uint address = cell_address( slot, local_of( x, z ) );
+    return 0.5f * float2( load_float( g_east, address ) + west_flux( x, z, slot ), load_float( g_south, address ) + north_flux( x, z, slot ) );
+}
+
+// 枠 slot のサンプル (x, z) の水面(wet が書く値。水の外は shallow_water_no_level)
+float wet_level_of( uint x, uint z, uint slot )
+{
+    if( is_fixed( x, z ) )
+    {
+        return fixed_wet_level( x, z );
+    }
+    const float d = load_float( g_depth, cell_address( slot, local_of( x, z ) ) );
+    if( d >= g_water.wet_depth )
+    {
+        return ground( x, z ) + d;
+    }
+    if( d > 0.0f && g_water.thin_flow > 0.0f && length( cell_flow( x, z, slot ) ) >= g_water.thin_flow )
+    {
+        return ground( x, z ) + max( d, g_water.film_depth );
+    }
+    return ne::shader::shallow_water_no_level;
+}
+
+// サンプルの今の水面(wet が書く値と同じ。持っていないタイルは、海だけが水の中)
+float wet_level_now( uint x, uint z )
+{
+    const uint entry = entry_at( x, z );
+    if( entry == no_slot )
+    {
+        return is_fixed( x, z ) ? fixed_wet_level( x, z ) : ne::shader::shallow_water_no_level;
+    }
+    return wet_level_of( x, z, slot_of( entry ) );
+}
+
+// 水の中のサンプル (x, z)(水面 level)から水際までの距離(m): 乾いた隣(周り 8 サンプル)へ向かう線の上で、水面が地面(サンプルの間は線形)と
+// 交わる所までの、一番短いもの。隣の地面が水面より低ければ(薄い水の先など)隣まで。乾いた隣が無ければサンプルの間隔
+float wet_inset( uint x, uint z, float level )
+{
+    const float depth = max( level - ground( x, z ), 0.0f );
+    float inset = ne::shader::shallow_water_no_shore;
+    for( int dz = -1; dz <= 1; ++dz )
+    {
+        for( int dx = -1; dx <= 1; ++dx )
+        {
+            const int2 q = int2( x, z ) + int2( dx, dz );
+            if( ( dx == 0 && dz == 0 ) || q.x < 0 || q.y < 0 || q.x >= int( g_water.samples_x ) || q.y >= int( g_water.samples_z ) ||
+                wet_level_now( uint( q.x ), uint( q.y ) ) != ne::shader::shallow_water_no_level )
+            {
+                continue;
+            }
+            const float rise = ground( uint( q.x ), uint( q.y ) ) - level;
+            const float step = length( float2( dx, dz ) ) * g_water.spacing;
+            inset = min( inset, rise > 0.0f ? step * depth / ( depth + rise ) : step );
+        }
+    }
+    return inset != ne::shader::shallow_water_no_shore ? inset : g_water.spacing;
+}
+
+uint wet_address( uint slot, uint local )
+{
+    return ( slot * ne::shader::shallow_water_tile_cells + local ) * sizeof( ne::shader::shallow_water_wet );
+}
+
+void store_wet( uint slot, uint local, float level, float inset )
+{
+    ne::shader::shallow_water_wet wet;
+    wet.level = level;
+    wet.inset = inset;
+    g_wet.Store<ne::shader::shallow_water_wet>( wet_address( slot, local ), wet );
+}
+
+// wet が書いた値(持っていないタイルは、海だけが水の中。水際までの距離はサンプルの間隔)
+ne::shader::shallow_water_wet wet_at( uint x, uint z )
+{
+    const uint entry = entry_at( x, z );
+    if( entry == no_slot )
+    {
+        ne::shader::shallow_water_wet wet;
+        wet.level = is_fixed( x, z ) ? fixed_wet_level( x, z ) : ne::shader::shallow_water_no_level;
+        wet.inset = g_water.spacing;
+        return wet;
+    }
+    return g_wet.Load<ne::shader::shallow_water_wet>( wet_address( slot_of( entry ), local_of( x, z ) ) );
+}
+
 // ---- パス ----
 
 [numthreads( 32, 32, 1 )] void shallow_water_reset_cs( uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID )
@@ -281,6 +389,8 @@ tile_sample sample_of( uint3 group, uint3 thread )
     g_east_old.Store( address, 0u );
     g_south_old.Store( address, 0u );
     store_float( g_limit, address, 1.0f );
+    store_wet( slot, thread.y * tile + thread.x, ne::shader::shallow_water_no_level, 0.0f );
+    store_shore( slot, thread.y * tile + thread.x, ne::shader::shallow_water_no_shore, ne::shader::shallow_water_no_level );
     if( thread.y == 0u )
     {
         g_west.Store( edge_address( slot, thread.x ), 0u );
@@ -573,5 +683,110 @@ void check_face( uint ax, uint az, uint bx, uint bz, float q, uint forward, uint
     if( s.z + 1u < g_water.samples_z )
     {
         check_face( s.x, s.z, s.x, s.z + 1u, load_float( g_south, address ), ne::shader::shallow_water_fall_south, ne::shader::shallow_water_fall_north );
+    }
+}
+
+[numthreads( 32, 32, 1 )] void shallow_water_wet_cs( uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID )
+{
+    const tile_sample s = sample_of( group, thread );
+    if( !s.active )
+    {
+        return;
+    }
+    const float level = s.valid ? wet_level_of( s.x, s.z, s.slot ) : ne::shader::shallow_water_no_level;
+    store_wet( s.slot, s.local, level, level != ne::shader::shallow_water_no_level ? wet_inset( s.x, s.z, level ) : 0.0f );
+}
+
+// 水際の値を前に作ったときと比べ、地面の見た目がどれだけ変わるか(1 で見た目に出る。shallow_water_tile_status::shore_moved)。
+// 水際から shore_radius サンプルより遠い距離の違いは見た目に出ない
+float shore_change( ne::shader::shallow_water_shore before, ne::shader::shallow_water_shore after )
+{
+    const bool had = before.level != ne::shader::shallow_water_no_level;
+    const bool has = after.level != ne::shader::shallow_water_no_level;
+    if( had != has )
+    {
+        return ne::shader::shallow_water_shore_replaced;
+    }
+    if( !has )
+    {
+        return 0.0f;
+    }
+    const float reach = float( g_water.shore_radius ) * g_water.spacing;
+    const float level = abs( after.level - before.level ) / ne::shader::shallow_water_moved_level;
+    const float distance = abs( min( after.distance, reach ) - min( before.distance, reach ) ) / ne::shader::shallow_water_moved_distance;
+    return min( max( level, distance ), ne::shader::shallow_water_shore_replaced );
+}
+
+ne::shader::shallow_water_shore shore_of( tile_sample s )
+{
+    ne::shader::shallow_water_shore shore;
+    shore.distance = ne::shader::shallow_water_no_shore;
+    shore.level = ne::shader::shallow_water_no_level;
+    if( !s.valid )
+    {
+        return shore;
+    }
+    const ne::shader::shallow_water_wet own = g_wet.Load<ne::shader::shallow_water_wet>( wet_address( s.slot, s.local ) );
+    if( own.level != ne::shader::shallow_water_no_level )
+    {
+        shore.distance = -own.inset;
+        shore.level = own.level;
+        return shore;
+    }
+    // 周りの四角の中の水の中のサンプルから:
+    // - 水際までの距離: 「まっすぐな距離 − そのサンプルから水際まで」の一番小さい値
+    // - 水面: 一番近いサンプルのもの(同じ近さなら高いほう)。隣(周り 8 サンプル)はどれも同じ近さとみなす: 水際の外 1 サンプルの水面は、
+    //   周り 8 サンプルの一番高い水面から作る(急な沢では上流の隣の水面。細い流れの水面が岸で途切れにくい)
+    const int radius = int( g_water.shore_radius );
+    const int2 lo = max( int2( s.x, s.z ) - radius, int2( 0, 0 ) );
+    const int2 hi = min( int2( s.x, s.z ) + radius, int2( g_water.samples_x, g_water.samples_z ) - 1 );
+    int best = 0x7FFFFFFF;
+    for( int z = lo.y; z <= hi.y; ++z )
+    {
+        for( int x = lo.x; x <= hi.x; ++x )
+        {
+            const ne::shader::shallow_water_wet found = wet_at( uint( x ), uint( z ) );
+            if( found.level == ne::shader::shallow_water_no_level )
+            {
+                continue;
+            }
+            const int2 d = int2( x, z ) - int2( s.x, s.z );
+            const int squared = d.x * d.x + d.y * d.y;
+            const int d2 = max( squared, 2 );   // 隣は斜めと同じ近さ
+            if( d2 < best || ( d2 == best && found.level > shore.level ) )
+            {
+                best = d2;
+                shore.level = found.level;
+            }
+            shore.distance = min( shore.distance, sqrt( float( squared ) ) * g_water.spacing - found.inset );
+        }
+    }
+    // 水の外のサンプルは正の値(0 以下は水の中を表す)
+    shore.distance = shore.level != ne::shader::shallow_water_no_level ? max( shore.distance, 1.0e-3f * g_water.spacing ) : ne::shader::shallow_water_no_shore;
+    return shore;
+}
+
+groupshared uint gs_shore_moved;
+
+[numthreads( 32, 32, 1 )] void shallow_water_shore_cs( uint3 group : SV_GroupID, uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex )
+{
+    const tile_sample s = sample_of( group, thread );
+    if( !s.active )
+    {
+        return;   // グループ全体が同じ
+    }
+    if( index == 0u )
+    {
+        gs_shore_moved = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint address = ( s.slot * ne::shader::shallow_water_tile_cells + s.local ) * sizeof( ne::shader::shallow_water_shore );
+    const ne::shader::shallow_water_shore shore = shore_of( s );
+    InterlockedMax( gs_shore_moved, asuint( shore_change( g_shore.Load<ne::shader::shallow_water_shore>( address ), shore ) ) );
+    store_shore( s.slot, s.local, shore.distance, shore.level );
+    GroupMemoryBarrierWithGroupSync();
+    if( index == 0u )
+    {
+        g_status.Store( s.slot * 32u + 20u, gs_shore_moved );
     }
 }

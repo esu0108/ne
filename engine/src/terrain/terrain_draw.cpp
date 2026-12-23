@@ -42,16 +42,23 @@ namespace ne::terrain::detail
             frame.variation_scale = std::max( material->variation_scale, 1.0f );
             frame.variation = material->variation;
             frame.slope_noise = std::max( material->slope_noise, 0.0f );
+            frame.height_noise = std::max( material->height_noise, 0.0f );
+            frame.height_noise_scale = std::max( material->height_noise_scale, 1.0f );
+            frame.height_aspect = material->height_aspect;
             frame.sharpness = std::max( material->sharpness, 1.0f );
             const auto cover_layer_of = [ & ]( const cover_layer& c ) {
                 return c.layer >= 0 && static_cast<u32>( c.layer ) < frame.layer_count ? static_cast<u32>( c.layer ) + 1u : 0u;
             };
             frame.cover_layer = cover_layer_of( material->covers[ 0 ] );
             frame.cover1_layer = cover_layer_of( material->covers[ 1 ] );
-            frame.cover2_layer = cover_layer_of( material->covers[ 2 ] );
             frame.cover_occlusion = std::clamp( material->covers[ 0 ].occlusion, 0.0f, 1.0f );
             frame.cover1_occlusion = std::clamp( material->covers[ 1 ].occlusion, 0.0f, 1.0f );
-            frame.cover2_occlusion = std::clamp( material->covers[ 2 ].occlusion, 0.0f, 1.0f );
+            for( u32 i = shader::terrain_draw_covers; i < max_covers; ++i )
+            {
+                shader::terrain_frame_cover& c = frame.covers[ i - shader::terrain_draw_covers ];
+                c.layer = cover_layer_of( material->covers[ i ] );
+                c.occlusion = std::clamp( material->covers[ i ].occlusion, 0.0f, 1.0f );
+            }
             frame.wet_tint = std::max( material->wet.darkening, 0.0f ) * glm::max( material->wet.tint, glm::vec3( 0.0f ) );
             frame.wet_height = std::max( material->wet.height, 0.0f );
             frame.wet_roughness = std::clamp( material->wet.roughness, 0.0f, 1.0f );
@@ -129,10 +136,19 @@ namespace ne::terrain::detail
             out.max_slope = g.max_slope;
             out.min_above_water = g.min_above_water;
             out.snow_height = g.snow_height;
+            out.snow_blend = std::max( g.snow_blend, 0.01f );
+            out.ground_texture = bindless_of( g.ground_texture );
+            out.ground_texture_size = std::max( g.ground_texture_size, 0.1f );
+            out.ground_texture_amount = std::clamp( g.ground_texture_amount, 0.0f, 1.0f );
+            out.vigor_cover = g.vigor_cover >= 0 && static_cast<u32>( g.vigor_cover ) < max_covers ? static_cast<u32>( g.vigor_cover ) : shader::invalid_index;
+            out.vigor_height = glm::max( g.vigor_height, glm::vec2( 0.05f ) );
+            out.vigor_dry_tint = glm::max( g.vigor_dry_tint, glm::vec3( 0.0f ) );
+            out.vigor_wet_tint = glm::max( g.vigor_wet_tint, glm::vec3( 0.0f ) );
+            out.vigor_dry_leaves = std::clamp( g.vigor_dry_leaves, 0.0f, 1.0f );
             out.density = std::clamp( g.density, 0.0f, 1.0f );
             out.cover_density = std::clamp( g.cover_density, 0.0f, 1.0f );
             out.cover_patch_size = std::max( g.cover_patch_size, 0.1f );
-            out.cover1_bare = std::clamp( g.cover1_bare, 0.0f, 1.0f );
+            out.cover1_bare = std::clamp( g.bare[ 1 ], 0.0f, 1.0f );
             out.clump_radius = std::max( g.clump_radius, 0.0f );
             out.curl = std::clamp( g.curl, 0.0f, 3.0f );
             out.lodging = std::clamp( g.lodging, 0.0f, 1.0f );
@@ -141,13 +157,22 @@ namespace ne::terrain::detail
             out.gust_speed = g.gust_speed;
             out.ground = std::clamp( g.ground, 0.0f, 1.0f );
             out.near_radius = std::max( g.radius, 0.0f );
+            out.canopy_depth = std::max( g.canopy_depth, 0.0f );
+            out.variation = std::clamp( g.variation, 0.0f, 1.0f );
         }
     }
 
-    shader::terrain_frame make_frame( const terrain_view& source, const render_view& view, const glm::mat4& view_projection, bool show_lod )
+    shader::terrain_frame make_frame( const terrain_view& source, const render_view& view, const glm::mat4& view_projection, u32 debug )
     {
         shader::terrain_frame frame{};
-        frame.cover2 = shader::invalid_index;   // ne.terrain のパスの中で入れる
+        for( u32 i = shader::terrain_draw_covers; i < max_covers; ++i )
+        {
+            // バッファの番号はパスの中で入れる(bind_frame_covers)
+            frame.covers[ i - shader::terrain_draw_covers ] = { .buffer = shader::invalid_index,
+                                                                .layer = 0,
+                                                                .occlusion = 0.0f,
+                                                                .grass_bare = std::clamp( source.grass.bare[ i ], 0.0f, 1.0f ) };
+        }
         frame.view_projection = view_projection;
         frame.lod_position = view.camera.position;
         frame.sea_level = source.look.sea_level;
@@ -161,7 +186,7 @@ namespace ne::terrain::detail
         frame.grass_color = source.look.grass_color;
         frame.rock_slope = source.look.rock_slope;
         frame.rock_color = source.look.rock_color;
-        frame.show_lod = show_lod ? 1u : 0u;
+        frame.debug = debug;
         frame.snow_color = source.look.snow_color;
         fill_material( frame, source.material.get(), source.terrain != nullptr ? source.terrain->desc().shore : shore_settings{} );
         detail::fill_overlay( frame.overlay, source.overlay );
@@ -171,18 +196,19 @@ namespace ne::terrain::detail
         frame.lod_scale = 1.0f;
         frame.skirt_slope = 0.0f;
         frame.inner_heights = shader::invalid_index;   // 遠景の層の描画で入れる(set_inner)
+        frame.vt.table = shader::invalid_index;        // 見た目をためたページは ne.terrain の GBuffer だけ(terrain_feature.cpp)
         frame.water = { .tiles = shader::invalid_index,   // 水の計算があればパスの中で入れる(bind_water)
                         .depth = shader::invalid_index,
                         .fixed = shader::invalid_index,
                         .tiles_x = 0,
                         .fixed_level = 0.0f,
-                        .wet_depth = 0.0f,
-                        .shore_min_depth = shore.min_depth,
+                        .shore_range = std::max( source.water.shore_range, 0.0f ),
+                        .shore_min_depth = std::max( source.water.shore_gap, 0.0f ),
                         .shore_max_depth = shore.max_depth,
                         .east = shader::invalid_index,
                         .south = shader::invalid_index,
-                        .thin_flow = std::max( source.water.thin_flow, 0.0f ),
-                        .film_depth = std::max( source.water.film_depth, 0.0f ) };
+                        .shore = shader::invalid_index,
+                        .padding = 0 };
         return frame;
     }
 
@@ -198,7 +224,7 @@ namespace ne::terrain::detail
         {
             return;
         }
-        for( const rg_buffer b : { water.tiles, water.depth, water.east, water.south } )
+        for( const rg_buffer b : { water.tiles, water.depth, water.east, water.south, water.shore } )
         {
             builder.read( b );
         }
@@ -219,9 +245,37 @@ namespace ne::terrain::detail
         frame.water.fixed = water.fixed ? context.bindless( water.fixed ) : shader::invalid_index;
         frame.water.tiles_x = water.tiles_x;
         frame.water.fixed_level = water.fixed_level;
-        frame.water.wet_depth = water.wet_depth;
         frame.water.east = context.bindless( water.east );
         frame.water.south = context.bindless( water.south );
+        frame.water.shore = context.bindless( water.shore );
+    }
+
+    frame_covers import_frame_covers( render_graph& graph, gpu_terrain& gpu )
+    {
+        frame_covers covers;
+        for( u32 i = 0; i < covers.size(); ++i )
+        {
+            covers[ i ] = gpu.import_cover( graph, shader::terrain_draw_covers + i );
+        }
+        return covers;
+    }
+
+    frame_covers read_frame_covers( rg_builder& builder, const frame_covers& covers )
+    {
+        frame_covers read;
+        for( u32 i = 0; i < covers.size(); ++i )
+        {
+            read[ i ] = covers[ i ] ? builder.read( covers[ i ] ) : rg_buffer{};
+        }
+        return read;
+    }
+
+    void bind_frame_covers( shader::terrain_frame& frame, const frame_covers& covers, rg_context& context )
+    {
+        for( u32 i = 0; i < covers.size(); ++i )
+        {
+            frame.covers[ i ].buffer = covers[ i ] ? context.bindless( covers[ i ] ) : shader::invalid_index;
+        }
     }
 
     // バインドレスの番号はパスの中で入れる
@@ -285,7 +339,7 @@ namespace ne::terrain::detail
         return table;
     }
 
-    // 高さは全部の層、覆い 0 は covers なら遠景の層だけ
+    // 高さは全部の層、覆いは covers なら遠景の層だけ
     terrain_layer_buffers import_layers( render_graph& graph, const terrain_layers& layers, layer_extra extra )
     {
         terrain_layer_buffers buffers;
@@ -296,6 +350,7 @@ namespace ne::terrain::detail
             if( id > 0 && extra == layer_extra::covers )
             {
                 buffers.covers[ id ] = gpu.import_cover( graph, 0 );
+                buffers.more_covers[ id ] = import_frame_covers( graph, gpu );
             }
             if( id > 0 && extra == layer_extra::flows )
             {
@@ -315,6 +370,7 @@ namespace ne::terrain::detail
             {
                 read.covers[ id ] = builder.read( buffers.covers[ id ] );
             }
+            read.more_covers[ id ] = read_frame_covers( builder, buffers.more_covers[ id ] );
             if( buffers.flows[ id ] )
             {
                 read.flows[ id ] = builder.read( buffers.flows[ id ] );

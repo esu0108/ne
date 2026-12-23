@@ -148,6 +148,28 @@ namespace ne::terrain
         return l.wet[ x + z * l.nodes_x ] != 0;
     }
 
+    void lod_tree::copy_tops( std::vector<float>& out ) const
+    {
+        out.clear();
+        for( const level_data& level : m_levels )
+        {
+            for( const glm::vec2& range : level.ranges )
+            {
+                out.push_back( range.y );
+            }
+        }
+    }
+
+    u32 lod_tree::first_node( u32 level ) const noexcept
+    {
+        std::size_t first = 0;
+        for( u32 i = 0; i < level; ++i )
+        {
+            first += m_levels[ i ].ranges.size();
+        }
+        return static_cast<u32>( first );
+    }
+
     void lod_tree::node_bounds( u32 level, u32 x, u32 z, glm::vec3& min, glm::vec3& max ) const noexcept
     {
         const float size = m_tile_size * float( 1u << level );
@@ -176,7 +198,7 @@ namespace ne::terrain
             return b.min.x > query.hole_min.x && b.min.z > query.hole_min.y && b.max.x < query.hole_max.x && b.max.z < query.hole_max.y;
         }
 
-        // 水のあるノード(木の水か、外から足した印)
+        // 水のあるノード(木の水か、外から足したフラグ)
         bool wet( const lod_tree& tree, u32 level, u32 x, u32 z ) const
         {
             return tree.has_water( level, x, z ) || ( query.extra_water != nullptr && query.extra_water->has( level, x, z ) );

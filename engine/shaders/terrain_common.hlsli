@@ -44,7 +44,7 @@ float2 terrain_inner_level2( float2 world_xz )
 
 // 遠景の層で、内側の層の値を読む位置か(穴の縁と中。内側の層が無ければ false)。遠景の層は、穴の縁と中では
 // - サンプル(terrain_sample2)の地面と描く水面を、その位置の内側の層の値にする。穴の縁の外の位置の補間が、縁のサンプルへ向かって内側の層の値に
-//   寄る(この層は穴の中に水を持たないので、そこの水面は岸のように地面の下へ沈めてあり、縁の外の水面がそこへ下がって途切れた)
+//   寄る(この層は穴の中に水を持たないので、そこの水面は岸のように地面の下へ沈めてあり、縁の外の水面がそこへ下がって途切れるのを防ぐ)
 // - 頂点(terrain_vertex_level)は、その位置の内側の層の値を直接読む(内側の層の頂点の間の値まで合い、境目に隙間ができない)
 bool terrain_reads_inner( float2 xz )
 {
@@ -68,11 +68,9 @@ float terrain_sample( int2 p ) { return terrain_sample2( p ).x; }
 
 // ---- 水の計算の水面(NE_TERRAIN_FRAME.water。interop の terrain_water_source) ----
 
-static const float terrain_no_water_level = -3.0e38f;
-
 bool terrain_has_simulation() { return NE_TERRAIN_FRAME.water.tiles != ne::shader::invalid_index; }
 
-// 計算のタイルの表の値(枠の番号 | 眠っている印。持っていなければ shallow_water_no_slot)。p は範囲の中
+// 計算のタイルの表の値(枠の番号 | 眠っているフラグ。持っていなければ shallow_water_no_slot)。p は範囲の中
 uint terrain_water_entry( int2 p )
 {
     const uint tile = ne::shader::shallow_water_tile;
@@ -120,57 +118,68 @@ float2 terrain_water_flow( int2 p )
     return 0.5f * ( here + float2( terrain_water_faces( p - int2( 1, 0 ) ).x, terrain_water_faces( p - int2( 0, 1 ) ).y ) );
 }
 
-// サンプルが水の中なら水面、外なら terrain_no_water_level(p は範囲の中。ground はその地面)。
-// 水深 d が wet_depth より浅くても、流れている(単位幅の流量が thin_flow 以上の)薄い水は地面の film_depth 上に描く(細い沢の急な所は水深が数 mm)
-float terrain_wet_level( int2 p, float ground )
+// サンプル p から水際までの距離(m。水の中は負か 0)と近くの水面(p は範囲の中。ground はその地面)。
+// 計算が作った値を読む。計算が持たないタイルは、水面を保つサンプル(海)だけが水の中(自分と周り 8 サンプルを調べる。距離はサンプルまで)
+ne::shader::shallow_water_shore terrain_water_shore( int2 p, float ground )
 {
-    if( terrain_water_fixed( p ) )
-    {
-        return NE_TERRAIN_FRAME.water.fixed_level > ground ? NE_TERRAIN_FRAME.water.fixed_level : terrain_no_water_level;
-    }
+    ne::shader::shallow_water_shore shore;
+    shore.distance = ne::shader::shallow_water_no_shore;
+    shore.level = ne::shader::shallow_water_no_level;
     const uint entry = terrain_water_entry( p );
-    if( entry == ne::shader::shallow_water_no_slot )
+    if( entry != ne::shader::shallow_water_no_slot )
     {
-        return terrain_no_water_level;
+        const uint slot = entry & ~ne::shader::shallow_water_asleep;
+        const uint local = ( uint( p.y ) % ne::shader::shallow_water_tile ) * ne::shader::shallow_water_tile + uint( p.x ) % ne::shader::shallow_water_tile;
+        return g_buffers[ NE_TERRAIN_FRAME.water.shore ].Load<ne::shader::shallow_water_shore>(
+            ( slot * ne::shader::shallow_water_tile_cells + local ) * sizeof( ne::shader::shallow_water_shore ) );
     }
-    const float d = asfloat( g_buffers[ NE_TERRAIN_FRAME.water.depth ].Load( terrain_water_address( entry, p ) ) );
-    if( d >= NE_TERRAIN_FRAME.water.wet_depth )
+    if( NE_TERRAIN_FRAME.water.fixed == ne::shader::invalid_index )
     {
-        return ground + d;
+        return shore;   // 持たないタイル: 周りのタイルにも水が無い
     }
-    if( d > 0.0f && NE_TERRAIN_FRAME.water.thin_flow > 0.0f && length( terrain_water_flow( p ) ) >= NE_TERRAIN_FRAME.water.thin_flow )
+    const float sea = NE_TERRAIN_FRAME.water.fixed_level;
+    if( terrain_water_fixed( p ) && sea > ground )
     {
-        return ground + max( d, NE_TERRAIN_FRAME.water.film_depth );
+        shore.distance = 0.0f;
+        shore.level = sea;
+        return shore;
     }
-    return terrain_no_water_level;
-}
-
-// 計算の水から作る、サンプル p の描く水面(水の外は周り 8 サンプルの水面を地面の下へ下げて延ばす。岸の線は地面との交わり)
-float terrain_simulated_water( int2 p, float ground )
-{
-    const float own = terrain_wet_level( p, ground );
-    if( own != terrain_no_water_level )
-    {
-        return own;
-    }
-    const float dry = ground - NE_TERRAIN_FRAME.water.shore_max_depth;
-    if( NE_TERRAIN_FRAME.water.fixed == ne::shader::invalid_index && terrain_water_entry( p ) == ne::shader::shallow_water_no_slot )
-    {
-        return dry;   // 持たないタイル: 周りのタイルにも水が無い
-    }
-    float nearest = terrain_no_water_level;
     [unroll] for( int dz = -1; dz <= 1; ++dz )
     {
         [unroll] for( int dx = -1; dx <= 1; ++dx )
         {
             const int2 q = clamp( p + int2( dx, dz ), int2( 0, 0 ), int2( g_draw.samples_x, g_draw.samples_z ) - 1 );
-            if( dx != 0 || dz != 0 )
+            if( ( dx != 0 || dz != 0 ) && terrain_water_fixed( q ) && sea > terrain_sample2( q ).x )
             {
-                nearest = max( nearest, terrain_wet_level( q, terrain_sample2( q ).x ) );
+                shore.distance = min( shore.distance, length( float2( dx, dz ) ) * g_draw.spacing );
+                shore.level = sea;
             }
         }
     }
-    return nearest != terrain_no_water_level ? min( nearest, ground - NE_TERRAIN_FRAME.water.shore_min_depth ) : dry;
+    return shore;
+}
+
+// 水の外で、描く水面を地面より沈める深さ(m。distance は水際まで): terrain_shore_first サンプルまでは shore_min_depth、
+// その先 shore_range かけて shore_max_depth まで
+float terrain_shore_sink( float distance )
+{
+    const float beyond = distance - ne::shader::terrain_shore_first * g_draw.spacing;
+    return lerp( NE_TERRAIN_FRAME.water.shore_min_depth, NE_TERRAIN_FRAME.water.shore_max_depth, saturate( beyond / max( NE_TERRAIN_FRAME.water.shore_range, 1e-3f ) ) );
+}
+
+// 計算の水から作る、サンプル p の描く水面(interop/terrain.h の terrain_water_source の決まり)
+float terrain_simulated_water( int2 p, float ground )
+{
+    const ne::shader::shallow_water_shore shore = terrain_water_shore( p, ground );
+    if( shore.distance <= 0.0f )
+    {
+        return shore.level;
+    }
+    if( shore.level == ne::shader::shallow_water_no_level )
+    {
+        return ground - NE_TERRAIN_FRAME.water.shore_max_depth;
+    }
+    return min( shore.level, ground - terrain_shore_sink( shore.distance ) );
 }
 
 // サンプル p の地面(.x)と描く水面(.y)。計算があれば水面は計算の水から
@@ -212,6 +221,37 @@ float terrain_height( float2 world_xz ) { return terrain_layer_height( world_xz,
 // ワールドの x, z の描く水面(地面より低ければ水は無い)
 float terrain_water_level( float2 world_xz ) { return terrain_layer_height( world_xz, true ); }
 
+// 地面の側(濡れた色・水辺の帯・草)が読む水面(ground はその位置の地面の高さ)。描く水面(terrain_water_level)と同じ決まりだが、
+// サンプルごとに沈めてから混ぜるのではなく、水際までの距離と近くの水面を混ぜてから沈める。沈める深さは距離が terrain_shore_first サンプルを
+// 越えた所で急に増えるので、サンプルごとに沈めた値を混ぜると、その縁が格子の階段になる(距離は滑らかに変わるので、混ぜても形が崩れない)。
+// 水の中(混ぜた距離が 0 以下)は混ぜた水面
+float terrain_ground_water( float2 world_xz, float ground )
+{
+    if( ( NE_TERRAIN_FRAME.debug & ne::shader::terrain_debug_no_water ) != 0u )
+    {
+        return ground - 1000.0f;   // 乾いた地面(描く速さを調べるため)
+    }
+    if( !terrain_has_simulation() )
+    {
+        return terrain_water_level( world_xz );
+    }
+    const float2 s = ( world_xz - g_draw.origin ) / g_draw.spacing;
+    const float2 base = floor( s );
+    const float2 f = s - base;
+    const float reach = ne::shader::terrain_shore_first * g_draw.spacing + NE_TERRAIN_FRAME.water.shore_range;   // この先は沈める深さが変わらない
+    float2 corners[ 4 ];   // 水際までの距離、近くの水面
+    [unroll] for( int i = 0; i < 4; ++i )
+    {
+        const int2 p = clamp( int2( base ) + int2( i & 1, i >> 1 ), int2( 0, 0 ), int2( g_draw.samples_x, g_draw.samples_z ) - 1 );
+        const float height = terrain_sample2( p ).x;
+        const ne::shader::shallow_water_shore shore = terrain_water_shore( p, height );
+        const bool none = shore.level == ne::shader::shallow_water_no_level;
+        corners[ i ] = float2( none ? reach : min( shore.distance, reach ), none ? height - NE_TERRAIN_FRAME.water.shore_max_depth : shore.level );
+    }
+    const float2 mixed = lerp( lerp( corners[ 0 ], corners[ 1 ], f.x ), lerp( corners[ 2 ], corners[ 3 ], f.x ), f.y );
+    return mixed.x <= 0.0f ? mixed.y : min( mixed.y, ground - terrain_shore_sink( mixed.x ) );
+}
+
 // マスの 1 バイト(buffer: cells か cover。範囲の外は 0)
 uint terrain_cell_byte( uint buffer, int2 c )
 {
@@ -235,20 +275,25 @@ uint terrain_cell_value( float2 world_xz )
     return terrain_cell_byte( g_draw.cells, int2( floor( ( world_xz - g_draw.cell_origin ) / g_draw.cell_size ) ) );
 }
 
-// ワールドの x, z の覆い(0〜1。buffer は g_draw.cover か cover1。マスの真ん中の値を双線形で混ぜる。覆いが無ければ 0)
+// ワールドの x, z の覆い(0〜1。buffer は覆いのバッファの番号。マスの真ん中の値を双線形で混ぜる。覆いが無ければ 0)。
+// 格子の端のマスの外側半分は、端のマスの値のまま(外を 0 として混ぜると、格子の端に沿って覆いが薄くなる。遊ぶ範囲の端で、
+// 砂浜の覆いが薄れて下地の草の線が出た)
 float terrain_cover_of( uint buffer, float2 world_xz )
 {
-    if( buffer == ne::shader::invalid_index )
+    if( buffer == ne::shader::invalid_index || g_draw.cells_x == 0u || g_draw.cells_z == 0u )
     {
         return 0.0f;
     }
     const float2 p = ( world_xz - g_draw.cell_origin ) / g_draw.cell_size - 0.5f;
     const int2 c = int2( floor( p ) );
     const float2 f = p - float2( c );
-    const float a = float( terrain_cell_byte( buffer, c ) );
-    const float b = float( terrain_cell_byte( buffer, c + int2( 1, 0 ) ) );
-    const float d = float( terrain_cell_byte( buffer, c + int2( 0, 1 ) ) );
-    const float e = float( terrain_cell_byte( buffer, c + int2( 1, 1 ) ) );
+    const int2 last = int2( g_draw.cells_x, g_draw.cells_z ) - 1;
+    const int2 c0 = clamp( c, int2( 0, 0 ), last );
+    const int2 c1 = clamp( c + 1, int2( 0, 0 ), last );
+    const float a = float( terrain_cell_byte( buffer, c0 ) );
+    const float b = float( terrain_cell_byte( buffer, int2( c1.x, c0.y ) ) );
+    const float d = float( terrain_cell_byte( buffer, int2( c0.x, c1.y ) ) );
+    const float e = float( terrain_cell_byte( buffer, c1 ) );
     return lerp( lerp( a, b, f.x ), lerp( d, e, f.x ), f.y ) / 255.0f;
 }
 

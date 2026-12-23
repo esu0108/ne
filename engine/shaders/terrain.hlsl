@@ -21,6 +21,17 @@ ConstantBuffer<ne::shader::terrain_frame> g_frame : register( b1, space0 );
 #include "terrain_ground.hlsli"
 #include "terrain_material.hlsli"
 #include "terrain_rock.hlsli"
+#include "terrain_ground_texel.hlsli"
+
+// RVT(terrain_virtual_texture.hlsli): GBuffer(ne.terrain_equal)はページの要求を u0 に書き、ページを作るコンピュートはアトラスへ書く
+RWByteAddressBuffer g_vt_requests : register( u0, space0 );
+RWTexture2D<float4> g_vt_color : register( u0, space0 );
+RWTexture2D<float4> g_vt_tint : register( u1, space0 );
+RWTexture2D<float4> g_vt_normal : register( u2, space0 );
+RWTexture2D<float4> g_vt_surface : register( u3, space0 );
+RWTexture2D<float4> g_vt_vary : register( u4, space0 );
+#define NE_TERRAIN_VT_REQUESTS
+#include "terrain_virtual_texture.hlsli"
 
 // ---------------------------------------------------------------------------------------------
 // GBuffer
@@ -49,91 +60,117 @@ gbuffer_vs_output terrain_gbuffer_vs( uint vertex_id : SV_VertexID, uint instanc
     return output;
 }
 
-// 法線: 中心差分。差を取る幅は、サンプルの間隔と画面の 1 ピクセルの幅の大きいほう(遠くで細かい起伏がちらつかない)
-float3 terrain_normal( float2 xz, float footprint )
-{
-    const float d = max( g_draw.spacing, footprint );
-    const float dx = terrain_height( xz + float2( d, 0.0f ) ) - terrain_height( xz - float2( d, 0.0f ) );
-    const float dz = terrain_height( xz + float2( 0.0f, d ) ) - terrain_height( xz - float2( 0.0f, d ) );
-    return normalize( float3( -dx, 2.0f * d, -dz ) );
-}
-
-// マテリアルのレイヤーが無いときの見た目: 高さと傾きで砂・草・岩・雪の色を塗り分ける
-float3 terrain_color( float3 world, float3 n )
-{
-    const float slope = 1.0f - n.y;
-    float3 color = g_frame.grass_color;
-    // 草の色を大きな模様で少し揺らす(一面の同じ色にならないように)
-    const float variation = sin( world.x * 0.0123f + sin( world.z * 0.0071f ) * 2.0f ) * sin( world.z * 0.0157f + world.x * 0.0031f );
-    color *= 1.0f + 0.18f * variation;
-    // 海面の近くは砂
-    const float beach = 1.0f - smoothstep( 1.0f, 4.0f, world.y - g_frame.sea_level );
-    color = lerp( color, g_frame.sand_color, beach );
-    // 急な所は岩
-    color = lerp( color, g_frame.rock_color, smoothstep( g_frame.rock_slope - 0.05f, g_frame.rock_slope + 0.05f, slope ) );
-    // 高くて平らな所は雪
-    const float snow = smoothstep( g_frame.snow_height - 40.0f, g_frame.snow_height + 40.0f, world.y ) * ( 1.0f - smoothstep( 0.35f, 0.55f, slope ) );
-    return lerp( color, g_frame.snow_color, snow );
-}
-
 struct gbuffer_ps_output
 {
     ne_gbuffer_output gbuffer;     // SV_Target0〜4
     float2 motion : SV_Target5;    // motion_vectors
 };
 
-gbuffer_ps_output terrain_gbuffer_ps( gbuffer_vs_output input )
+static const float3 terrain_debug_colors[ 8 ] = { float3( 0.9f, 0.9f, 0.9f ), float3( 0.2f, 0.8f, 0.2f ), float3( 0.9f, 0.85f, 0.1f ), float3( 1.0f, 0.5f, 0.1f ),
+                                                 float3( 0.9f, 0.15f, 0.1f ), float3( 0.6f, 0.2f, 0.9f ), float3( 0.2f, 0.3f, 1.0f ), float3( 0.2f, 0.9f, 0.9f ) };
+
+// virtual_texture なら、地面の値を見た目をためたページ(RVT)から読む(本体の地形で、置いてあるページがあれば)
+gbuffer_ps_output terrain_gbuffer( gbuffer_vs_output input, bool virtual_texture )
 {
     if( input.hole > 0.999f )
     {
         discard;   // 内側の層が描く(穴の縁にかかる三角形は残す: 沈めた頂点へ下がるスカート)
     }
+    const uint debug = g_frame.debug;
+    if( ( debug & ne::shader::terrain_debug_flat ) != 0u )
+    {
+        // 頂点・ラスタライズと G バッファーを書く時間だけを測る
+        ne_surface flat = ne_default_surface();
+        flat.normal = float3( 0.0f, 1.0f, 0.0f );
+        flat.base_color = float3( 0.4f, 0.4f, 0.4f );
+        flat.roughness = 0.9f;
+        flat.specular = 0.5f;
+        flat.flags |= ne_gbuffer_flag_static;
+        gbuffer_ps_output output;
+        output.gbuffer = ne_encode_gbuffer( flat );
+        output.motion = ne_clip_to_uv( input.current_clip ) - ne_clip_to_uv( input.previous_clip );
+        return output;
+    }
     const float3 dpdx = ddx( input.world );
     const float3 dpdy = ddy( input.world );
-    const float footprint = length( abs( dpdx.xz ) + abs( dpdy.xz ) );   // fwidth( world.xz ) の長さ
-    const float3 n = terrain_normal( input.world.xz, footprint );
-    const float rule_slope = terrain_rule_slope( input.world.xz );   // 草・土・岩の塗り分けの傾き
-
-    ne_surface s = ne_default_surface();
-    if( g_frame.layer_count > 0 )
+    // 位置で決まる部分(terrain_ground_texel)と、見る向き・距離・時間で変わる部分を分けて求める
+    terrain_ground_texel texel;
+    uint level = 0xFFu;   // ためたページのレベル(読まなければ 0xFF)
+    if( !virtual_texture || g_frame.vt.table == ne::shader::invalid_index ||
+        !terrain_vt_texel( input.world, dpdx, dpdy, texel, level ) )
     {
-        const terrain_surface m = terrain_material_surface( input.world, dpdx, dpdy, n, rule_slope );
-        s.normal = m.normal;
-        s.base_color = m.albedo;
-        s.roughness = m.roughness;
-        s.ao = m.ao;
-        s.specular = m.specular;
+        texel = terrain_ground_texel_at( input.world, dpdx, dpdy, debug );
     }
-    else
-    {
-        s.normal = n;
-        s.base_color = terrain_color( input.world, n );
-        s.roughness = 0.9f;
-        s.specular = 0.5f;
-    }
-    // 草の生える所は草の色(草の下の隙間と、草が消えた先がなじむ)
-    const float4 meadow = terrain_meadow( input.world, rule_slope, 1.0f - n.y );
-    s.base_color = lerp( s.base_color, meadow.rgb, meadow.a );
-    s.specular = lerp( s.specular, 0.3f, meadow.a );
-    s.roughness = lerp( s.roughness, 0.8f, meadow.a );
-    s.normal = normalize( lerp( s.normal, n, meadow.a ) );   // 草の地面は下のレイヤー(岩など)のテクスチャの凹凸を消す
-    s.base_color = terrain_apply_rock_look( s.base_color, input.world, n, 1.0f - meadow.a );
-    terrain_apply_rock_detail( s.normal, s.base_color, s.ao, input.world, n, length( abs( dpdx ) + abs( dpdy ) ), 1.0f - meadow.a );   // 急な面は高さの向きの変化も数える
-    s.base_color = terrain_apply_cover_far( s.base_color, input.world.xz, distance( input.world, ne_view.camera_position ) );
+    ne_surface s = terrain_ground_surface( texel, input.world, dpdx, dpdy );
     s.base_color = terrain_apply_overlay( s.base_color, input.world, terrain_pixel_footprint( dpdx, dpdy ) );
     s.emissive = float3( 0.0f, 0.0f, 0.0f );
     s.flags |= ne_gbuffer_flag_static;
-    if( g_frame.show_lod != 0 )
+    if( ( debug & ne::shader::terrain_debug_show_lod ) != 0u )
     {
-        static const float3 colors[ 8 ] = { float3( 0.9f, 0.9f, 0.9f ), float3( 0.2f, 0.8f, 0.2f ), float3( 0.9f, 0.85f, 0.1f ), float3( 1.0f, 0.5f, 0.1f ),
-                                            float3( 0.9f, 0.15f, 0.1f ), float3( 0.6f, 0.2f, 0.9f ), float3( 0.2f, 0.3f, 1.0f ), float3( 0.2f, 0.9f, 0.9f ) };
-        s.base_color = colors[ input.level % 8u ];
+        s.base_color = terrain_debug_colors[ input.level % 8u ];
+    }
+    if( ( debug & ne::shader::terrain_debug_show_vt ) != 0u )
+    {
+        // ためたページのレベルの色(読まなかった所は黒)
+        s.base_color = level == 0xFFu ? float3( 0.0f, 0.0f, 0.0f ) : terrain_debug_colors[ level % 8u ] * ( level >= 8u ? 0.5f : 1.0f );
     }
 
     gbuffer_ps_output output;
     output.gbuffer = ne_encode_gbuffer( s );
     output.motion = ne_clip_to_uv( input.current_clip ) - ne_clip_to_uv( input.previous_clip );
     return output;
+}
+
+// プリパスなし(ne.terrain。深度も書く): 毎ピクセル求める(要るページを要求すると、隠れたピクセルの分まで要求してしまうので読まない)
+gbuffer_ps_output terrain_gbuffer_ps( gbuffer_vs_output input )
+{
+    return terrain_gbuffer( input, false );
+}
+
+// プリパスの後(ne.terrain_equal。深度が等しいピクセルだけ): ためたページを読み、要るページを要求する。
+// UAV に書くので、深度の比較を先にすることを明示する(しないとプリパスで隠れたピクセルもシェーダーが動く)
+[earlydepthstencil]
+gbuffer_ps_output terrain_gbuffer_vt_ps( gbuffer_vs_output input )
+{
+    return terrain_gbuffer( input, true );
+}
+
+// ページを作る(ne.terrain の terrain_vt.bake): 仕事(terrain_vt::job)ごとに、枠の全テクセル(縁を含む)の地面の値を求めてアトラスへ書く。
+// グループの z が仕事の番号。テクセルの真ん中の地面の点で、画面の 1 ピクセルの代わりにテクセルの大きさで求める
+[numthreads( ne::shader::terrain_vt::group, ne::shader::terrain_vt::group, 1 )]
+void terrain_vt_bake_cs( uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID )
+{
+    const ne::shader::terrain_vt::frame vt = g_frame.vt;
+    const ByteAddressBuffer jobs = g_buffers[ vt.jobs ];
+    if( group.z >= jobs.Load( 0 ) || id.x >= ne::shader::terrain_vt::slot_texels || id.y >= ne::shader::terrain_vt::slot_texels )
+    {
+        return;
+    }
+    const uint4 job = jobs.Load4( 16u + group.z * 16u );   // slot, level, page
+    const float size = ne::shader::terrain_vt::page_size( vt.texel, job.y );
+    const float t = size / float( ne::shader::terrain_vt::page_texels );
+    const float2 corner = ( float2( job.zw ) - float( ne::shader::terrain_vt::page_bias ) ) * size;
+    const float2 xz = corner + ( float2( id.xy ) - float( ne::shader::terrain_vt::border ) + 0.5f ) * t;
+    // 地面に沿ったテクセルの x・z の向きの変化(テクスチャの mip と、細かすぎる模様を消す所)
+    const float sx = ( terrain_height( xz + float2( t, 0.0f ) ) - terrain_height( xz - float2( t, 0.0f ) ) ) * 0.5f;
+    const float sz = ( terrain_height( xz + float2( 0.0f, t ) ) - terrain_height( xz - float2( 0.0f, t ) ) ) * 0.5f;
+    const float3 world = float3( xz.x, terrain_height( xz ), xz.y );
+    const terrain_vt_texels e = terrain_vt_encode( terrain_ground_texel_at( world, float3( t, sx, 0.0f ), float3( 0.0f, sz, t ), g_frame.debug ), vt.far_covers );
+    const uint2 target = uint2( job.x % vt.slots_x, job.x / vt.slots_x ) * ne::shader::terrain_vt::slot_texels + id.xy;
+    g_vt_color[ target ] = e.color;
+    g_vt_tint[ target ] = e.tint;
+    g_vt_normal[ target ] = e.normal;
+    g_vt_surface[ target ] = e.surface;
+    g_vt_vary[ target ] = e.vary;
+}
+
+// デプスプリパス(ne.terrain の gpu.depth): GBuffer と同じ頂点シェーダーで深度だけを書く。穴の中は GBuffer と同じく捨てる
+void terrain_depth_ps( gbuffer_vs_output input )
+{
+    if( input.hole > 0.999f )
+    {
+        discard;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

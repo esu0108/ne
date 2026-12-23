@@ -717,6 +717,8 @@ add_library( ne_terrain STATIC
     src/terrain/terrain_draw.cpp
     src/terrain/terrain_draw.h
     src/terrain/terrain_feature.cpp
+    src/terrain/grass_rings.cpp
+    src/terrain/grass_rings.h
     src/terrain/terrain_grass_feature.cpp
     src/terrain/terrain_water_feature.cpp
     src/terrain/terrain_waterfalls_feature.cpp
@@ -725,6 +727,13 @@ add_library( ne_terrain STATIC
     src/terrain/shallow_water.cpp
     src/terrain/water_simulation_feature.cpp
     src/terrain/water_tiles.cpp
+    src/terrain/water_caustics.cpp
+    src/terrain/water_caustics.h
+    src/terrain/water_reflections.cpp
+    src/terrain/virtual_texture.cpp
+    src/terrain/water_reflections.h
+    src/terrain/water_waves.cpp
+    src/terrain/water_waves.h
     src/terrain/water_snapshot.cpp
     src/terrain/water_snapshot_reader.cpp
     src/terrain/water_snapshot_reader.h
@@ -747,6 +756,9 @@ target_sources( ne_terrain
     PUBLIC FILE_SET terrain_interop TYPE HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/shaders" FILES
         shaders/interop/shallow_water.h
         shaders/interop/terrain.h
+        shaders/interop/height_trace.h
+        shaders/interop/wave_range.h
+        shaders/interop/water_reflections.h
         shaders/interop/foliage.h )
 target_link_libraries( ne_terrain
     PUBLIC  ne_render )
@@ -1143,12 +1155,31 @@ if( NE_FULL_BUILD )
             "shaders/debug_draw.hlsl:debug_draw_ps:ps_6_0:ne.debug_draw.ps"
             "shaders/terrain.hlsl:terrain_gbuffer_vs:vs_6_0:ne.terrain_gbuffer.vs"
             "shaders/terrain.hlsl:terrain_gbuffer_ps:ps_6_0:ne.terrain_gbuffer.ps"
+            "shaders/terrain.hlsl:terrain_depth_ps:ps_6_0:ne.terrain_depth.ps"
+            "shaders/terrain.hlsl:terrain_gbuffer_vt_ps:ps_6_0:ne.terrain_gbuffer_vt.ps"
+            "shaders/terrain.hlsl:terrain_vt_bake_cs:cs_6_0:ne.terrain_vt_bake.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_clear_cs:cs_6_0:ne.terrain_vt_clear.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_begin_cs:cs_6_0:ne.terrain_vt_begin.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_parents_cs:cs_6_0:ne.terrain_vt_parents.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_mark_cs:cs_6_0:ne.terrain_vt_mark.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_invalidate_cs:cs_6_0:ne.terrain_vt_invalidate.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_victims_cs:cs_6_0:ne.terrain_vt_victims.cs"
+            "shaders/terrain_virtual_texture.hlsl:terrain_vt_assign_cs:cs_6_0:ne.terrain_vt_assign.cs"
             "shaders/terrain.hlsl:terrain_shadow_vs:vs_6_0:ne.terrain_shadow.vs"
             "shaders/terrain_grass.hlsl:terrain_grass_vs:vs_6_0:ne.terrain_grass.vs"
             "shaders/terrain_grass.hlsl:terrain_grass_ps:ps_6_0:ne.terrain_grass.ps"
+            "shaders/terrain_grass.hlsl:terrain_grass_cull_cs:cs_6_0:ne.terrain_grass_cull.cs"
             "shaders/terrain_water.hlsl:terrain_water_vs:vs_6_0:ne.terrain_water.vs"
             "shaders/terrain_water.hlsl:terrain_water_ps:ps_6_0:ne.terrain_water.ps"
+            "shaders/terrain_water.hlsl:terrain_water_guide_ps:ps_6_0:ne.terrain_water_guide.ps"
+            "shaders/terrain_water_reflections.hlsl:terrain_water_reflection_trace_cs:cs_6_0:ne.terrain_water_reflection_trace.cs"
+            "shaders/terrain_water_reflections.hlsl:terrain_water_reflection_temporal_cs:cs_6_0:ne.terrain_water_reflection_temporal.cs"
             "shaders/terrain_water_copy.hlsl:terrain_water_copy_cs:cs_6_0:ne.terrain_water_copy.cs"
+            "shaders/terrain_caustics.hlsl:terrain_caustics_vs:vs_6_0:ne.terrain_caustics.vs"
+            "shaders/terrain_caustics.hlsl:terrain_caustics_ps:ps_6_0:ne.terrain_caustics.ps"
+            "shaders/terrain_caustics.hlsl:terrain_caustics_use_cs:cs_6_0:ne.terrain_caustics_use.cs"
+            "shaders/terrain_caustics.hlsl:terrain_caustics_shifts_cs:cs_6_0:ne.terrain_caustics_shifts.cs"
+            "shaders/terrain_caustics.hlsl:terrain_caustics_mips_cs:cs_6_0:ne.terrain_caustics_mips.cs"
             "shaders/terrain_waterfall.hlsl:terrain_waterfall_vs:vs_6_0:ne.terrain_waterfall.vs"
             "shaders/terrain_waterfall.hlsl:terrain_waterfall_ps:ps_6_0:ne.terrain_waterfall.ps"
             "shaders/shallow_water.hlsl:shallow_water_reset_cs:cs_6_0:ne.shallow_water_reset.cs"
@@ -1158,6 +1189,8 @@ if( NE_FULL_BUILD )
             "shaders/shallow_water.hlsl:shallow_water_apply_cs:cs_6_0:ne.shallow_water_apply.cs"
             "shaders/shallow_water.hlsl:shallow_water_depth_cs:cs_6_0:ne.shallow_water_depth.cs"
             "shaders/shallow_water.hlsl:shallow_water_falls_cs:cs_6_0:ne.shallow_water_falls.cs"
+            "shaders/shallow_water.hlsl:shallow_water_wet_cs:cs_6_0:ne.shallow_water_wet.cs"
+            "shaders/shallow_water.hlsl:shallow_water_shore_cs:cs_6_0:ne.shallow_water_shore.cs"
             "shaders/terrain_canopy.hlsl:terrain_canopy_cs:cs_6_0:ne.terrain_canopy.cs"
             "shaders/foliage_cull.hlsl:foliage_count_cs:cs_6_0:ne.foliage_count.cs"
             "shaders/foliage_cull.hlsl:foliage_prefix_cs:cs_6_0:ne.foliage_prefix.cs"
@@ -1165,6 +1198,8 @@ if( NE_FULL_BUILD )
             "shaders/foliage.hlsl:foliage_vs:vs_6_0:ne.foliage.vs"
             "shaders/foliage.hlsl:foliage_ps:ps_6_0:ne.foliage.ps"
             "shaders/foliage.hlsl:foliage_mask_ps:ps_6_0:ne.foliage_mask.ps"
+            "shaders/foliage.hlsl:foliage_depth_ps:ps_6_0:ne.foliage_depth.ps"
+            "shaders/foliage.hlsl:foliage_depth_mask_ps:ps_6_0:ne.foliage_depth_mask.ps"
             "shaders/foliage.hlsl:foliage_shadow_vs:vs_6_0:ne.foliage_shadow.vs"
             "shaders/foliage.hlsl:foliage_shadow_mask_vs:vs_6_0:ne.foliage_shadow_mask.vs"
             "shaders/foliage.hlsl:foliage_shadow_mask_ps:ps_6_0:ne.foliage_shadow_mask.ps"
@@ -1214,7 +1249,7 @@ if( NE_FULL_BUILD )
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl
         shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl
-        shaders/terrain.hlsl shaders/terrain_common.hlsli shaders/terrain_ground.hlsli shaders/terrain_rock.hlsli shaders/terrain_overlay.hlsli shaders/terrain_material.hlsli shaders/terrain_grass.hlsl shaders/terrain_water.hlsl shaders/terrain_water_copy.hlsl shaders/terrain_waterfall.hlsl shaders/shallow_water.hlsl shaders/terrain_canopy.hlsl shaders/foliage.hlsl shaders/foliage_cull.hlsl )
+        shaders/terrain.hlsl shaders/terrain_common.hlsli shaders/terrain_ground.hlsli shaders/terrain_rock.hlsli shaders/terrain_ground_texel.hlsli shaders/terrain_virtual_texture.hlsli shaders/terrain_virtual_texture.hlsl shaders/terrain_overlay.hlsli shaders/terrain_material.hlsli shaders/terrain_layer_rules.hlsli shaders/terrain_grass.hlsl shaders/terrain_water.hlsl shaders/terrain_water_reflections.hlsl shaders/terrain_water_copy.hlsl shaders/terrain_caustics.hlsl shaders/terrain_waves.hlsli shaders/terrain_waterfall.hlsl shaders/shallow_water.hlsl shaders/terrain_canopy.hlsl shaders/foliage.hlsl shaders/foliage_cull.hlsl )
     target_sources( ne PRIVATE ${ne_shader_sources} )
     set_source_files_properties( ${ne_shader_sources} PROPERTIES HEADER_FILE_ONLY TRUE )
 

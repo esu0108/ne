@@ -2,6 +2,7 @@
 // シェーダーは foliage_cull.hlsl(カリング)・foliage.hlsl(描く)
 
 #include "ne/core/log.h"
+#include "ne/render/depth_pyramid.h"
 #include "ne/render/render_feature.h"
 #include "ne/render/shadow_cascades.h"
 #include "ne/render/slots.h"
@@ -17,12 +18,17 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ne::terrain
@@ -67,6 +73,8 @@ namespace ne::terrain
             std::vector<shader::material> materials;
             std::vector<draw_range> ranges;
             u32 bucket_count = 0;
+            float reach = 0.0f;          // 倍率 1 のモデルが根元から届く距離の最大(塊をふるうときに広げる)
+            float max_distance = 0.0f;   // 描く距離の最大
             // GPU のバッファ(kinds・draws・materials と同じ中身)
             rhi::unique_buffer kinds_buffer;
             rhi::unique_buffer draws_buffer;
@@ -183,6 +191,9 @@ namespace ne::terrain
                     }
                     // 地面に沿わせると、沿わせる部分(根元から横に ground_follow の 3 倍くらいまで)が斜面の傾き(ground_slope まで)の分だけ上下する
                     k.bounds_radius += std::min( k.bounds_radius, 3.0f * k.ground_follow ) * std::max( kind.ground_slope, 0.0f );
+                    // シェーダーの境界球(根元の真上 bounds_center.y に、半径 bounds_radius + 横のずれ)を、根元からの球で囲む
+                    t.reach = std::max( t.reach, std::abs( k.bounds_center.y ) + k.bounds_radius + glm::length( glm::vec2( k.bounds_center.x, k.bounds_center.z ) ) );
+                    t.max_distance = std::max( t.max_distance, k.max_distance );
                     for( u32 l = 0; l < count; ++l )
                     {
                         // 固定する LOD は 0 m から使う(それより細かい LOD も 0 m。一番粗いものが選ばれる)
@@ -301,6 +312,80 @@ namespace ne::terrain
             key m_key;
         };
 
+        // 塊をふるって、視点ごとの仕事(続いた 64 本まで)を並べる。残った塊が続いていれば、まとめて区切る(半端なグループを減らす)
+        std::vector<shader::foliage_job> make_jobs( std::span<const gpu_foliage::chunk> chunks, const foliage_tables& tables,
+                                                    const shader::foliage_cull_frame& frame, u32 view_count )
+        {
+            std::vector<shader::foliage_job> jobs;
+            const float grown_reach = tables.reach * ( 1.0f + frame.far_grow );
+            // 風で揺れる分は、一番大きい木の揺れをどの塊にも足す(揺れは高いほど大きい)
+            float largest_scale = 0.0f;
+            for( const gpu_foliage::chunk& c : chunks )
+            {
+                largest_scale = std::max( largest_scale, c.max_scale );
+            }
+            const float sway = shader::foliage_wind::reach( grown_reach * largest_scale, frame.wind );
+            for( u32 v = 0; v < view_count; ++v )
+            {
+                const shader::foliage_cull_view& view = frame.views[ v ];
+                std::array<glm::vec4, 12> planes;   // 使う面だけ
+                u32 plane_count = 0;
+                const auto use = [ & ]( const glm::vec4& plane ) {
+                    if( glm::vec3( plane ) != glm::vec3( 0.0f ) )
+                    {
+                        planes[ plane_count++ ] = plane;
+                    }
+                };
+                std::ranges::for_each( view.planes, use );
+                if( view.shadow != 0 )
+                {
+                    std::ranges::for_each( view.receivers, use );
+                }
+                const glm::vec4* used = planes.data();
+                const float max_distance = view.max_distance > 0.0f ? std::min( view.max_distance, tables.max_distance ) : tables.max_distance;
+                u32 first = 0;
+                u32 end = 0;
+                const auto flush = [ & ] {
+                    for( ; first < end; first += shader::foliage_group_size )
+                    {
+                        jobs.push_back( { .first = first, .count = std::min<u32>( end - first, shader::foliage_group_size ), .view = v, .padding = 0 } );
+                    }
+                };
+                // 毎フレーム塊の数 × 視点の数だけ回る(街で約 3 万塊 × 5)。最適化しないビルドでも重くならないよう、関数を呼ばずに書く
+                const glm::vec3 eye = frame.lod_camera;
+                for( const gpu_foliage::chunk& c : chunks )
+                {
+                    if( c.max_scale <= 0.0f )
+                    {
+                        continue;
+                    }
+                    const float radius = c.radius + grown_reach * c.max_scale + sway;
+                    const float x = c.center.x - eye.x;
+                    const float y = c.center.y - eye.y;
+                    const float z = c.center.z - eye.z;
+                    const float range = max_distance + radius;
+                    bool outside = x * x + y * y + z * z > range * range;
+                    for( u32 p = 0; p < plane_count && !outside; ++p )
+                    {
+                        const glm::vec4& plane = used[ p ];
+                        outside = plane.x * c.center.x + plane.y * c.center.y + plane.z * c.center.z + plane.w < -radius;
+                    }
+                    if( outside )
+                    {
+                        continue;
+                    }
+                    if( c.first != end )
+                    {
+                        flush();
+                        first = c.first;
+                    }
+                    end = c.first + c.count;
+                }
+                flush();
+            }
+            return jobs;
+        }
+
         // カリングの結果(視点ごとに、組の表・可視リスト・引数が並ぶ)
         struct foliage_culled
         {
@@ -357,6 +442,20 @@ namespace ne::terrain
             frame.grow_end = std::max( look.grow_end, frame.grow_start + 1.0f );
         }
 
+        // 風の強さ(描くときとカリングで同じ)
+        float wind_of( const foliage_look& look ) { return std::clamp( look.wind, 0.0f, 1.0f ); }
+
+        // カリングの定数のうち、メインのカメラと影で同じもの(視点 views は呼ぶ側が入れる)
+        shader::foliage_cull_frame cull_frame_of( const render_view& view, const foliage_look& look )
+        {
+            shader::foliage_cull_frame frame{};
+            frame.lod_camera = view.camera.position;
+            frame.lod_band = std::clamp( look.lod_band, 0.0f, 0.9f );
+            set_far_grow( frame, look );
+            frame.wind = wind_of( look );
+            return frame;
+        }
+
         // 風と色の値(ビューの時刻と foliage_look から)
         draw_params look_params( const render_view& view, const foliage_look& look )
         {
@@ -364,7 +463,7 @@ namespace ne::terrain
             p.color_variation = std::clamp( look.color_variation, 0.0f, 1.0f );
             p.time = static_cast<float>( view.time );
             p.previous_time = p.time - view.delta_time;
-            p.wind = std::clamp( look.wind, 0.0f, 1.0f );
+            p.wind = wind_of( look );
             p.wind_direction = glm::length( look.wind_direction ) > 1e-4f ? glm::normalize( look.wind_direction ) : glm::vec2( 1.0f, 0.0f );
             p.frame.lod_camera = view.camera.position;
             set_far_grow( p.frame, look );
@@ -405,11 +504,14 @@ namespace ne::terrain
                 return c;
             }
 
+            // pyramid: 隠れた物を捨てるための、一番奥の深度のピラミッド(メインのカメラだけ。無効なら調べない)
             foliage_culled cull( render_graph& graph, std::string_view name, gpu_foliage& foliage, const foliage_tables& tables,
-                                 const shader::foliage_cull_frame& frame, u32 view_count ) const
+                                 const shader::foliage_cull_frame& frame, u32 view_count, rg_texture pyramid ) const
             {
                 const u32 count = foliage.count();
                 const rg_buffer instances = foliage.import( graph );
+                std::vector<shader::foliage_job> jobs = make_jobs( foliage.chunks(), tables, frame, view_count );
+                const u32 job_count = static_cast<u32>( jobs.size() );
                 const shader::foliage_cull_constants constants{ .instances = shader::invalid_index,
                                                                 .instance_count = count,
                                                                 .kinds = shader::invalid_index,
@@ -419,34 +521,44 @@ namespace ne::terrain
                                                                 .bucket_count = tables.bucket_count,
                                                                 .view_count = view_count,
                                                                 .visible_stride = count * 2,   // 1 本は 1 つの視点に 2 つまで
-                                                                .padding0 = 0,
-                                                                .padding1 = 0,
-                                                                .padding2 = 0 };
+                                                                .jobs = shader::invalid_index,
+                                                                .job_count = job_count,
+                                                                .pyramid = shader::invalid_index };
 
-                // 1. 種類の表を取り込み、組の表を 0 にする
+                // 1. 種類の表を取り込み、組の表を 0 にし、仕事を送る
                 struct table_data
                 {
                     rg_buffer kinds;
                     rg_buffer draws;
                     rg_buffer materials;
                     rg_buffer buckets;
+                    rg_buffer jobs;
                 };
                 table_data uploaded;
                 uploaded.kinds = graph.import_buffer( graph.arena().join( { name, ".kinds" } ), tables.kinds_buffer.get() );
                 uploaded.draws = graph.import_buffer( graph.arena().join( { name, ".draws" } ), tables.draws_buffer.get() );
                 uploaded.materials = graph.import_buffer( graph.arena().join( { name, ".materials" } ), tables.materials_buffer.get() );
+                // 大きさは 2 倍ずつ(仕事の数はカメラの動きで毎フレーム変わる。グラフがバッファを使い回せるように)
+                const u64 job_bytes = std::bit_ceil( std::max<u64>( job_count, 1024 ) ) * sizeof( shader::foliage_job );
                 const u64 bucket_bytes = u64( tables.bucket_count ) * view_count * 3 * sizeof( u32 );
-                uploaded.buckets = graph
+                const table_data cleared = graph
                                        .add_pass<table_data>(
                                            graph.arena().join( { name, ".clear" } ), queue_type::graphics,
                                            [ & ]( rg_builder& builder, table_data& d ) {
                                                d.buckets = builder.write( builder.create_buffer( graph.arena().join( { name, ".buckets" } ), { std::max<u64>( bucket_bytes, 4 ) } ),
                                                                           rg_access::copy_dest );
+                                               d.jobs = builder.write( builder.create_buffer( graph.arena().join( { name, ".jobs" } ), { job_bytes } ),
+                                                                       rg_access::copy_dest );
                                            },
-                                           [ zeros = std::vector<u32>( bucket_bytes / 4 ) ]( const table_data& d, rg_context& context ) {
+                                           [ zeros = std::vector<u32>( bucket_bytes / 4 ), jobs = std::move( jobs ) ]( const table_data& d, rg_context& context ) {
                                                context.commands().update_buffer( context.buffer( d.buckets ), 0, std::as_bytes( std::span( zeros ) ) );
-                                           } )
-                                       .buckets;
+                                               if( !jobs.empty() )
+                                               {
+                                                   context.commands().update_buffer( context.buffer( d.jobs ), 0, std::as_bytes( std::span( jobs ) ) );
+                                               }
+                                           } );
+                uploaded.buckets = cleared.buckets;
+                uploaded.jobs = cleared.jobs;
 
                 // 2. 数える → 3. 先頭と引数 → 4. 可視リストに書く
                 struct cull_data
@@ -457,30 +569,43 @@ namespace ne::terrain
                     rg_buffer buckets;
                     rg_buffer visible;
                     rg_buffer arguments;
+                    rg_buffer jobs;
+                    rg_texture pyramid;
+                };
+                // 1 本ずつ調べるパス(数える・書く)が読むもの
+                const auto read_tests = [ & ]( rg_builder& builder, cull_data& d ) {
+                    d.instances = builder.read( instances );
+                    d.kinds = builder.read( uploaded.kinds );
+                    d.draws = builder.read( uploaded.draws );
+                    d.jobs = builder.read( uploaded.jobs );
+                    if( pyramid )
+                    {
+                        d.pyramid = builder.read( pyramid );
+                    }
                 };
                 const auto bind = [ constants ]( const cull_data& d, rg_context& context ) {
                     shader::foliage_cull_constants bound = constants;
                     bound.instances = context.bindless( d.instances );
                     bound.kinds = context.bindless( d.kinds );
                     bound.draws = context.bindless( d.draws );
+                    bound.jobs = d.jobs ? context.bindless( d.jobs ) : shader::invalid_index;
+                    bound.pyramid = d.pyramid ? context.bindless( d.pyramid ) : shader::invalid_index;
                     return bound;
                 };
                 cull_data counted = graph.add_pass<cull_data>(
                     graph.arena().join( { name, ".count" } ), queue_type::graphics,
                     [ & ]( rg_builder& builder, cull_data& d ) {
-                        d.instances = builder.read( instances );
-                        d.kinds = builder.read( uploaded.kinds );
-                        d.draws = builder.read( uploaded.draws );
+                        read_tests( builder, d );
                         d.buckets = builder.write( uploaded.buckets );
                     },
-                    [ pipeline = m_count.get(), bind, frame, count, view_count ]( const cull_data& d, rg_context& context ) {
+                    [ pipeline = m_count.get(), bind, frame, job_count ]( const cull_data& d, rg_context& context ) {
                         rhi::command_context& commands = context.commands();
                         const rhi::buffer_handle uavs[] = { context.buffer( d.buckets ) };
                         commands.set_pipeline( pipeline );
                         commands.set_constants( bind( d, context ) );
                         commands.set_constant_buffer( frame );
                         commands.set_unordered_access( uavs );
-                        commands.dispatch( rhi::group_count( count, shader::foliage_group_size ), view_count );
+                        dispatch_jobs( commands, job_count );
                     } );
                 const u64 visible_bytes = std::max<u64>( u64( constants.visible_stride ) * view_count * sizeof( u32 ), 4 );
                 const u64 argument_bytes = u64( tables.draws.size() ) * view_count * sizeof( shader::foliage_arguments );
@@ -506,20 +631,18 @@ namespace ne::terrain
                 cull_data written = graph.add_pass<cull_data>(
                     graph.arena().join( { name, ".write" } ), queue_type::graphics,
                     [ & ]( rg_builder& builder, cull_data& d ) {
-                        d.instances = builder.read( instances );
-                        d.kinds = builder.read( uploaded.kinds );
-                        d.draws = builder.read( uploaded.draws );
+                        read_tests( builder, d );
                         d.buckets = builder.write( prefixed.buckets );
                         d.visible = builder.write( prefixed.visible );
                     },
-                    [ pipeline = m_write.get(), bind, frame, count, view_count ]( const cull_data& d, rg_context& context ) {
+                    [ pipeline = m_write.get(), bind, frame, job_count ]( const cull_data& d, rg_context& context ) {
                         rhi::command_context& commands = context.commands();
                         const rhi::buffer_handle uavs[] = { context.buffer( d.buckets ), context.buffer( d.visible ) };
                         commands.set_pipeline( pipeline );
                         commands.set_constants( bind( d, context ) );
                         commands.set_constant_buffer( frame );
                         commands.set_unordered_access( uavs );
-                        commands.dispatch( rhi::group_count( count, shader::foliage_group_size ), view_count );
+                        dispatch_jobs( commands, job_count );
                     } );
                 return { .instances = instances,
                          .kinds = uploaded.kinds,
@@ -598,6 +721,14 @@ namespace ne::terrain
             }
 
         private:
+            static void dispatch_jobs( rhi::command_context& commands, u32 job_count )
+            {
+                if( job_count > 0 )
+                {
+                    commands.dispatch( std::min<u32>( job_count, shader::foliage_max_groups_x ), rhi::group_count( job_count, shader::foliage_max_groups_x ) );
+                }
+            }
+
             rhi::unique_pipeline m_count;
             rhi::unique_pipeline m_prefix;
             rhi::unique_pipeline m_write;
@@ -610,6 +741,7 @@ namespace ne::terrain
             for( u32 i = 0; i < 6; ++i )
             {
                 v.planes[ i ] = frustum.planes[ i ];
+                v.receivers[ i ] = glm::vec4( 0.0f, 0.0f, 0.0f, 1.0f );   // 使わない
             }
             return v;
         }
@@ -672,66 +804,134 @@ namespace ne::terrain
         class foliage_feature_impl final : public render_feature
         {
         public:
-            foliage_feature_impl( rhi::device& device, foliage_culler culler, rhi::unique_pipeline opaque, rhi::unique_pipeline masked )
-                : m_device( device ), m_culler( std::move( culler ) ), m_opaque( std::move( opaque ) ), m_masked( std::move( masked ) )
+            // 組ごとに 不透明・葉の板 のパイプライン
+            struct pipelines
             {
+                rhi::unique_pipeline opaque;
+                rhi::unique_pipeline masked;   // 葉の板: 裏も描き、アルファで抜く
+            };
+
+            foliage_feature_impl( rhi::device& device, foliage_culler culler, depth_pyramid pyramid, pipelines depth, pipelines gbuffer, pipelines gbuffer_equal )
+                : m_device( device ), m_culler( std::move( culler ) ), m_pyramid( std::move( pyramid ) ), m_depth( std::move( depth ) ), m_gbuffer( std::move( gbuffer ) ),
+                  m_gbuffer_equal( std::move( gbuffer_equal ) )
+            {
+            }
+
+            // occlusion: 先に描いた深度(地形と、シーンの建物など)に隠れた物を捨てる(既定でオン。切れば画面の外と遠い物だけ捨てる)
+            void parameters( parameter_list& list ) override
+            {
+                list.add( "depth_prepass", m_depth_prepass );
+                list.add( "occlusion", m_occlusion );
+            }
+
+            // デプスプリパス(foliage.depth): GBuffer と同じ頂点シェーダーで深度だけを書く(ディザと葉の板のアルファで抜く)
+            void build_depth( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
+            {
+                m_prepared.reset();
+                const rg_texture depth = blackboard.find( slots::scene_depth );
+                if( !m_depth_prepass || !depth || !prepare( graph, view, depth ) )
+                {
+                    return;
+                }
+                const prepared_draws& p = *m_prepared;
+                add_draw_pass( graph, "foliage.depth", p, with( p.params, m_depth ), {}, depth, false );
+                blackboard.set( slots::scene_depth, depth );
+                m_prepassed = true;
             }
 
             void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
             {
-                const foliage_view* source = find_foliage( view );
-                if( source == nullptr )
-                {
-                    return;
-                }
+                const bool prepassed = std::exchange( m_prepassed, false );
                 const slot_targets targets = find_targets( graph, blackboard, "ne.foliage" );
                 if( !targets )
                 {
+                    m_prepared.reset();
                     return;
                 }
-                const std::shared_ptr<const foliage_tables> tables = m_tables.get( m_device, *source, lod_factor_of( view ), forced_lod_of( view ) );
-                if( !tables )
+                if( !m_prepared && !prepare( graph, view, targets.depth ) )
                 {
                     return;
                 }
-                shader::foliage_cull_frame frame{};
-                frame.views[ 0 ] = cull_view_of( math::extract_frustum( view.camera.view_projection ) );
-                frame.lod_camera = view.camera.position;
-                frame.lod_band = std::clamp( source->look.lod_band, 0.0f, 0.9f );
-                set_far_grow( frame, source->look );
-                const foliage_culled culled = m_culler.cull( graph, "foliage", *source->foliage, *tables, frame, 1 );
-                draw_params params = look_params( view, source->look );
-                params.opaque = m_opaque.get();
-                params.masked = m_masked.get();
-                ground_covers( graph, view, source->look, params );
-                ground_heights( graph, view, params );
-
-                struct pass_data
-                {
-                };
-                graph.add_pass<pass_data>(
-                    "foliage.gbuffer", queue_type::graphics,
-                    [ & ]( rg_builder& builder, pass_data& ) {
-                        foliage_culler::read( builder, culled );
-                        params.read( builder );
-                        for( const rg_texture target : targets.colors )
-                        {
-                            builder.color_target( target, rhi::load_op::load );
-                        }
-                        builder.depth_target( targets.depth, { .load = rhi::load_op::load } );
-                    },
-                    [ this, culled, tables, params ]( const pass_data&, rg_context& context ) {
-                        m_culler.draw( context, culled, *tables, params );
-                    } );
+                const prepared_draws p = *m_prepared;
+                m_prepared.reset();
+                // プリパスを描いたなら深度が等しいピクセルだけ(深度は書かない)
+                add_draw_pass( graph, "foliage.gbuffer", p, with( p.params, prepassed ? m_gbuffer_equal : m_gbuffer ), targets.colors, targets.depth, prepassed );
                 publish_targets( blackboard, targets );
             }
 
         private:
+            // 選んだ物(build_depth() と build() で同じものを描く)
+            struct prepared_draws
+            {
+                std::shared_ptr<const foliage_tables> tables;
+                foliage_culled culled;
+                draw_params params;
+            };
+
+            // depth: ここまでに描いた深度(隠れているかを調べる)
+            bool prepare( render_graph& graph, const render_view& view, rg_texture depth )
+            {
+                const foliage_view* source = find_foliage( view );
+                if( source == nullptr )
+                {
+                    return false;
+                }
+                std::shared_ptr<const foliage_tables> tables = m_tables.get( m_device, *source, lod_factor_of( view ), forced_lod_of( view ) );
+                if( !tables )
+                {
+                    return false;
+                }
+                shader::foliage_cull_frame frame = cull_frame_of( view, source->look );
+                frame.views[ 0 ] = cull_view_of( math::extract_frustum( view.camera.view_projection ) );
+                const rg_texture pyramid = m_occlusion ? m_pyramid.add( graph, depth, "foliage.occlusion", depth_pyramid::keep::farthest ) : rg_texture{};
+                const foliage_culled culled = m_culler.cull( graph, "foliage", *source->foliage, *tables, frame, 1, pyramid );
+                draw_params params = look_params( view, source->look );
+                ground_covers( graph, view, source->look, params );
+                ground_heights( graph, view, params );
+                m_prepared = prepared_draws{ .tables = std::move( tables ), .culled = culled, .params = params };
+                return true;
+            }
+
+            static draw_params with( draw_params params, const pipelines& set )
+            {
+                params.opaque = set.opaque.get();
+                params.masked = set.masked.get();
+                return params;
+            }
+
+            void add_draw_pass( render_graph& graph, std::string_view name, const prepared_draws& p, const draw_params& params,
+                                std::span<const rg_texture> colors, rg_texture depth, bool read_only_depth )
+            {
+                struct pass_data
+                {
+                };
+                graph.add_pass<pass_data>(
+                    name, queue_type::graphics,
+                    [ & ]( rg_builder& builder, pass_data& ) {
+                        foliage_culler::read( builder, p.culled );
+                        params.read( builder );
+                        for( const rg_texture target : colors )
+                        {
+                            builder.color_target( target, rhi::load_op::load );
+                        }
+                        builder.depth_target( depth, { .load = rhi::load_op::load, .read_only = read_only_depth } );
+                    },
+                    [ this, culled = p.culled, tables = p.tables, params ]( const pass_data&, rg_context& context ) {
+                        m_culler.draw( context, culled, *tables, params );
+                    } );
+            }
+
             rhi::device& m_device;
             foliage_culler m_culler;
+            depth_pyramid m_pyramid;
             table_cache m_tables{ "ne.foliage" };
-            rhi::unique_pipeline m_opaque;
-            rhi::unique_pipeline m_masked;   // 葉の板: 裏も描き、アルファで抜く
+            pipelines m_depth;           // プリパス(深度だけ)
+            pipelines m_gbuffer;         // プリパスなし(深度も書く)
+            pipelines m_gbuffer_equal;   // プリパスの後(深度が等しいピクセルだけ。深度は書かない)
+            std::optional<prepared_draws> m_prepared;
+            bool m_prepassed = false;
+            bool m_depth_prepass = true;
+            bool m_occlusion = true;
         };
 
         // -----------------------------------------------------------------------------------------
@@ -765,19 +965,17 @@ namespace ne::terrain
                 }
                 const u32 count = std::min<u32>( views->set.count, shader::foliage_max_views );
                 const u32 offset = view.parameters.get<render::lod_settings>().shadow_offset;
-                shader::foliage_cull_frame frame{};
+                shader::foliage_cull_frame frame = cull_frame_of( view, source->look );
                 for( u32 i = 0; i < count; ++i )
                 {
                     math::frustum frustum = math::extract_frustum( views->set.cascades[ i ].view_projection );
                     frustum.planes[ 4 ] = { 0.0f, 0.0f, 0.0f, 1.0f };   // 光源の手前の物も影を落とす(深度クリップなしで押し込む)
                     frame.views[ i ] = cull_view_of( frustum );
                     frame.views[ i ].shadow = 1;
+                    std::ranges::copy( views->set.cascades[ i ].receivers, std::begin( frame.views[ i ].receivers ) );
                     frame.views[ i ].lod_offset = offset;
                 }
-                frame.lod_camera = view.camera.position;
-                frame.lod_band = std::clamp( source->look.lod_band, 0.0f, 0.9f );
-                set_far_grow( frame, source->look );
-                const foliage_culled culled = m_culler.cull( graph, "foliage_shadow", *source->foliage, *tables, frame, count );
+                const foliage_culled culled = m_culler.cull( graph, "foliage_shadow", *source->foliage, *tables, frame, count, {} );
                 draw_params base = look_params( view, source->look );
                 base.shadow = true;
                 base.color_variation = 0.0f;
@@ -857,25 +1055,54 @@ namespace ne::terrain
             {
                 return culler.error();
             }
-            rhi::graphics_pipeline_desc desc{ .depth_format = rhi::format::d32_float,
-                                              .cull = rhi::cull_mode::back,
-                                              .depth_test = true,
-                                              .depth_write = true,
-                                              .debug_name = "ne.foliage" };
+            // 不透明は表だけ、葉の板は裏も描く。プリパスと GBuffer は同じ頂点シェーダー(深度が同じ値になり、等しいかで比べられる)
+            const auto make = [ & ]( std::string_view opaque_ps, std::string_view masked_ps, rhi::graphics_pipeline_desc desc,
+                                     std::string_view name ) -> result<foliage_feature_impl::pipelines> {
+                desc.cull = rhi::cull_mode::back;
+                const std::string opaque_name( name );
+                desc.debug_name = opaque_name.c_str();
+                auto opaque = context.create_graphics_pipeline( "ne.foliage.vs", opaque_ps, desc );
+                if( !opaque )
+                {
+                    return opaque.error();
+                }
+                desc.cull = rhi::cull_mode::none;   // 葉の板は裏からも見える
+                const std::string masked_name = opaque_name + "_mask";
+                desc.debug_name = masked_name.c_str();
+                auto masked = context.create_graphics_pipeline( "ne.foliage.vs", masked_ps, desc );
+                if( !masked )
+                {
+                    return masked.error();
+                }
+                return foliage_feature_impl::pipelines{ std::move( opaque ).value(), std::move( masked ).value() };
+            };
+            auto depth = make( "ne.foliage_depth.ps", "ne.foliage_depth_mask.ps",
+                               { .depth_format = rhi::format::d32_float, .depth_test = true, .depth_write = true }, "ne.foliage_depth" );
+            if( !depth )
+            {
+                return depth.error();
+            }
+            rhi::graphics_pipeline_desc desc{ .depth_format = rhi::format::d32_float, .depth_test = true, .depth_write = true };
             std::ranges::copy( detail::gbuffer_formats, desc.render_target_formats.begin() );
-            auto opaque = context.create_graphics_pipeline( "ne.foliage.vs", "ne.foliage.ps", desc );
-            if( !opaque )
+            auto gbuffer = make( "ne.foliage.ps", "ne.foliage_mask.ps", desc, "ne.foliage" );
+            if( !gbuffer )
             {
-                return opaque.error();
+                return gbuffer.error();
             }
-            desc.cull = rhi::cull_mode::none;   // 葉の板は裏からも見える
-            desc.debug_name = "ne.foliage_mask";
-            auto masked = context.create_graphics_pipeline( "ne.foliage.vs", "ne.foliage_mask.ps", desc );
-            if( !masked )
+            desc.depth_compare = rhi::compare_op::equal;
+            desc.depth_write = false;
+            auto gbuffer_equal = make( "ne.foliage.ps", "ne.foliage_mask.ps", desc, "ne.foliage_equal" );
+            if( !gbuffer_equal )
             {
-                return masked.error();
+                return gbuffer_equal.error();
             }
-            return std::make_unique<foliage_feature_impl>( context.device, std::move( culler ).value(), std::move( opaque ).value(), std::move( masked ).value() );
+            auto pyramid = depth_pyramid::create( context );
+            if( !pyramid )
+            {
+                return pyramid.error();
+            }
+            return std::make_unique<foliage_feature_impl>( context.device, std::move( culler ).value(), std::move( pyramid ).value(), std::move( depth ).value(), std::move( gbuffer ).value(),
+                                                           std::move( gbuffer_equal ).value() );
         }
 
         result<std::unique_ptr<render_feature>> create_foliage_shadows( const feature_context& context )

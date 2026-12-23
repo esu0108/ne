@@ -31,6 +31,32 @@ namespace ne::rhi
 
 namespace ne::terrain
 {
+    // ワールドの x, z の長方形
+    struct world_rect
+    {
+        glm::vec2 min = { 0.0f, 0.0f };
+        glm::vec2 max = { 0.0f, 0.0f };
+    };
+
+    // GPU へ送った書き換えの記録(ワールドの x, z の長方形)。読む側がそれぞれ番号(cursor)を持ち、前に読んだ後の分を受け取る
+    // (地形の見た目をためたページ(ne.terrain)が、変わった所だけを作り直す)。全部を入れ替えたときと、読まない間に
+    // max_entries を越えて古い分を捨てたときは「全部変わった」
+    class change_log
+    {
+    public:
+        static constexpr std::size_t max_entries = 4096;
+
+        void add( const world_rect& rect );
+        void add_all();
+        // cursor より後の長方形を out に足し、cursor を進める。全部変わったなら false(out には足さない)
+        bool since( u64& cursor, std::vector<world_rect>& out ) const;
+
+    private:
+        std::deque<world_rect> m_rects;   // 番号 m_next − size() から
+        u64 m_next = 1;
+        u64 m_all = 0;                    // cursor がこれより前なら全部
+    };
+
     // 書き換えたサンプルの長方形と、その値(地面の高さ、水面の高さ。行ごとに詰める。( x1 − x0 ) × ( z1 − z0 ) 個)
     struct height_patch
     {
@@ -72,7 +98,39 @@ namespace ne::terrain
         float wave_height = 0.25f;                        // 一番長い波の高さの目安(メートル。波の険しさ = wave_height / wave_length)
         float wave_length = 9.0f;                         // 一番長い波の波長(メートル)
         float wave_speed = 1.0f;                          // 波の進む速さの倍率
+        // 風の波の育つ距離(吹送距離): 風の波は、風が水の上を吹き渡る距離が長いほど長い波まで育つ(一番育つ波長 ∝ 距離^0.66。JONSWAP)。
+        // 短い波は狭い水でもすぐ育ちきるので、広さで変わるのは長い波だけ。細い川・池は細かいさざ波だけで、湖・海ほど大きなうねりになる。
+        // fetch_cover は水際までの距離の覆い(マスごと。値の詰め方は shader::terrain_water::shore_distance()。−1 なら使わず、どこも広い水)。
+        // 水際までの距離が fetch_full(メートル)なら一番長い波(wave_length)まで育つ。距離が短いほど、長い波から消える。
+        // 既定は秒速 5 m ほどの風の JONSWAP(一番育つ波長 ≈ 0.082 m × (吹送距離 / 10 m)^0.66)に、吹送距離 ≈ 水際までの距離の 2 倍として
+        // 合わせた値(幅 40 m の川の真ん中で 0.2 m、1 km 四方の湖の真ん中で 1.6 m、波長 9 m は水際から 6 km)
+        i32 fetch_cover = -1;
+        float fetch_full = 6000.0f;
+        // 流れの乱れのさざ波: 川の水面は、風より流れで荒れる(川底の摩擦で生まれた乱れが水面に出て、細かい波が立つ)。流れが摩擦で失う力
+        // (瀬の泡と同じ式)が ripple_power_start から ripple_power_end までで、短い波を 0 から全部へ。立つ波の一番長い波長は、流れが
+        // 運べる波の長さ 2π v² / g(流れの速さ v で止まって見える波。速い瀬ほど長い)を ripple_shortest〜ripple_longest で抑えたもの。
+        // 淵・ゆったりした流れ(秒速 0.4 m ほど)は 1〜2 W/m² で静か(空が映る)、秒速 1 m ほどの流れは 10〜20 W/m² で細かく波立ち、
+        // 速い所は 30 W/m² から全部立つ
+        float ripple_power_start = 2.0f;
+        float ripple_power_end = 30.0f;
+        float ripple_shortest = 0.3f;
+        float ripple_longest = 2.0f;
+        // 地形と画面内の物の映り込み(ne.terrain_water の reflections。地形は本体と遠景の層の高さを reflection_distance(メートル)までたどる)。
+        // 木は高さに入っていないので、森の密度の覆い reflection_canopy_cover(−1 なら無し)の所を、密度 × reflection_canopy_height(メートル)
+        // だけ高い面として当て、樹冠の色(terrain_material::covers[ その番号 ].far_color)で塗る
+        i32 reflection_canopy_cover = -1;
+        float reflection_canopy_height = 15.0f;
+        float reflection_distance = 8000.0f;
         float refraction = 0.04f;                         // 水の下の景色のゆがみ(画面の UV)
+        // 水底の光の網(コースティクス): 波で屈折した太陽の光が水底で集まる模様。毎フレーム、水面の点を水底へ写して届いた光を数えた
+        // テクスチャ(水深 0.5・1・2・4 m の 4 つ。繰り返して敷く)を作り、水の中の景色の太陽の光の分に掛ける。波は水面と同じ決まりだが、
+        // 繰り返しに合うよう波の数を丸める(水面に見える波の 1 つ 1 つとは対応しない)。太陽が地平線の下なら作らない
+        float caustics = 1.0f;             // 強さ(0 なら作らない)
+        float caustics_size = 12.0f;       // テクスチャ 1 枚の大きさ(メートル)
+        u32 caustics_resolution = 768;     // テクスチャの一辺(テクセル。32 の倍数に丸める)
+        // 網目の細かさ: これより短い波は、光の網を作るときに弱める(メートル。半分の波長で無し、1.5 倍から全部。0 なら弱めない)。
+        // 一番短い波が網目の大きさを決める(0 だと網目が 0.3 m ほどの細かい模様、0.5 で 0.7〜1 m、1 で柔らかい大きな模様)。見た目の調整
+        float caustics_shortest_wave = 0.5f;
         // 瀬の泡(流れの速さがあるとき: 水の計算 terrain_view::simulation か、遠景の層の流れ far_layer_source::flow)。
         // 流れが摩擦で失う力(面積あたり ρ g n² |v|³ / h^(1/3) W/m²。n は foam_manning、h は水深)が foam_power_start から
         // foam_power_end までで 0 から rapids へ(0 なら出さない)。穏やかな川は数 W/m²、波立つ速い川は 100〜300 W/m²、白く泡立つ瀬は 1000 W/m² 以上。
@@ -86,6 +144,14 @@ namespace ne::terrain
         // 地面の film_depth 上に水面を描く(細い沢の急な所は水深が数 mm で、描かないと滝の沢に水が見えない。0 なら描かない)
         float thin_flow = 0.001f;
         float film_depth = 0.02f;
+        // 岸(水の計算): 水の外のサンプルの描く水面は、「一番近い水の中のサンプルの水面」と「自分の地面 − 沈める深さ」の低いほう。
+        // - 水際の外 1 サンプル(斜めも)までは、shore_gap だけ沈める(水面を隣へそのまま延ばすので、岸の線は地面の等高線になる。自分は
+        //   乾いているので、水面は自分の地面より上に出ない)。shore_gap は水面と地面が重なってちらつかないための小さな値(メートル)。
+        //   大きいと、ゆるい岸で岸の線が水の中のサンプルの並びに寄って階段になる
+        // - その先は、まっすぐな距離で shore_range(メートル)かけて shore_settings::max_depth まで深く沈める。水辺のレイヤー・濡れた地面・
+        //   草は「描く水面からの高さ」で決めるので、水辺の帯は水からの距離(と高さ)で決まり、縁が格子に沿った階段にならない
+        float shore_gap = 0.03f;
+        float shore_range = 3.0f;
     };
 
     // 滝(ne.terrain_waterfalls。gpu_shallow_water が見つける)。滝の上端の水面の真ん中の位置、落ちる向き(水平)、幅、落差
@@ -138,8 +204,27 @@ namespace ne::terrain
         float patch_size = 40.0f;         // 色と背丈のムラの模様の大きさ(メートル。向きを変えて重ねた 3 オクターブ)
         glm::vec3 dry_color = { 0.3f, 0.25f, 0.12f };     // 枯れ葉の色(線形)
         float dry = 0.0f;                 // 枯れ葉の割合(0〜1)
-        float ground = 0.0f;              // 草の生える所の地面(ne.terrain)を草の平均の色にする強さ(0〜1)。草の下の隙間と、草の輪が終わった先の
-                                          // 遠くの地面が草原に見える(色のムラ・突風の明るさも同じ模様)
+        // 草の生える所の地面(ne.terrain)を草原の色にする強さ(0〜1)。葉を描ける数は本物よりずっと少ないので、見え方を地面と分け合う:
+        // 近く(葉を 1 枚ずつ描く所)の地面は葉の間の陰の色(隙間が暗く沈み、葉が密に見える)、遠くの地面は草原全体の見え方
+        // (日の当たる上の葉と葉の間の陰を、見る角度で混ぜる。色のムラ・突風の明るさも葉と同じ模様)
+        float ground = 0.0f;
+        float canopy_depth = 1.2f;        // 葉の重なりの厚さ。見下ろしたとき、葉の間の陰の奥が見える割合 = exp( −これ ÷ 見下ろす角度の余弦 )。
+                                          // 浅い角度で見ると葉先ばかり見えて明るく、見下ろすと陰が見えて暗い
+        float variation = 0.0f;           // 明るさと色合い(青みの緑)のムラの強さ(0〜1。模様の大きさは patch_size とその 1/5・1.7 倍)
+        // 草原の地面の絵(上から見た草の葉の base_color)。葉を描ききれない所(高い視点ではほとんどの所)で、地面が草の葉に見えるようにする。
+        // 色は草原の色のまま、絵の「平均の色に対する明暗と色合いの違い」だけを掛ける。同じ絵を ground_texture_size とその約 3 倍・8 倍の
+        // 大きさで向きを変えて重ねる(近くでは葉、離れると葉の束や株に見える。1 つの大きさだと、離れたときに平らな色になる)
+        render::texture_asset ground_texture;
+        float ground_texture_size = 4.0f;     // 絵が 1 回繰り返す長さ(メートル。一番細かい大きさ)
+        float ground_texture_amount = 1.0f;   // 強さ(0〜1。絵が無ければ効かない)
+        // 草の育ち具合: マスごとの覆い vigor_cover(0 = 乾いてやせた所、0.5 = ふつう、1 = 湿って肥えた所。−1 なら使わない)で、
+        // 背丈・色・枯れ葉の割合を変える(水辺やくぼ地は丈が高く濃い緑、尾根は低く黄ばむ)。葉と地面の色が同じ決まりを読む。
+        // 覆いの無い層(遠景など)はふつうの所として描く
+        i32 vigor_cover = -1;
+        glm::vec2 vigor_height = { 0.7f, 1.6f };              // 背丈の倍率( やせた所, 肥えた所 )
+        glm::vec3 vigor_dry_tint = { 1.15f, 1.0f, 0.75f };    // やせた所の色に掛ける色(黄ばむ)
+        glm::vec3 vigor_wet_tint = { 0.78f, 0.95f, 0.85f };   // 肥えた所の色に掛ける色(濃い緑)
+        float vigor_dry_leaves = 0.2f;                        // やせた所で増える枯れ葉の割合(0〜1)
         float radius = 16.0f;             // 一番内側の輪の外の半径(メートル。輪ごとに 2 倍)
         u32 rings = 4;                    // 輪の数(一番外は radius × 2^( rings − 1 ))
         float fade = 0.7f;                // 一番外の輪のこの割合から先で低くして消す
@@ -147,10 +232,12 @@ namespace ne::terrain
         // 覆い(森の地面など)の所: 茂みの模様の中だけに生やす(茂みの中は density のまま。覆いの重みで原っぱとなじませる)
         float cover_density = 0.35f;      // 覆いが 1 の所で茂る面積の割合(およそ)
         float cover_patch_size = 4.0f;    // 茂みの模様の大きさ(メートル)
-        float cover1_bare = 0.0f;         // 覆い 1(苔など)が 1 の所で草を生やさない割合(0〜1。覆いの重みに比例)
+        // 覆い i(苔・砂浜など)が 1 の所で草を生やさない割合(0〜1。覆いの重みに比例)。覆い 0 は上の茂みの決まりなので使わない
+        std::array<float, max_covers> bare = {};
         float max_slope = 0.3f;           // 傾き(1 − 法線の y)がこれより大きい所には生やさない
         float min_above_water = 0.3f;     // 描く水面よりこれだけ高い所から(メートル)
-        float snow_height = 900.0f;       // これより高い所には生やさない
+        float snow_height = 900.0f;       // これより高い所には生やさない(高さは terrain_material の height_noise・height_aspect で揺らす)
+        float snow_blend = 5.0f;          // snow_height の手前この高さ(メートル)から、高いほど草が疎らになる(株を間引き、地面の草の色も薄れる)
         float wind = 0.35f;               // 揺れの強さ(0〜1)
         glm::vec2 wind_direction = { 0.8f, 0.6f };
     };
@@ -193,8 +280,11 @@ namespace ne::terrain
     class gpu_cell_map final : non_copyable
     {
     public:
-        // name: グラフでの名前、debug_name: バッファの名前(どちらも文字列の定数)
-        gpu_cell_map( rhi::device& device, std::string_view name, std::string_view debug_name ) : m_device( device ), m_name( name ), m_debug_name( debug_name ) {}
+        // name: グラフでの名前、debug_name: バッファの名前(どちらも文字列の定数)。changes があれば、送った行と入れ替えを記録する
+        gpu_cell_map( rhi::device& device, std::string_view name, std::string_view debug_name, change_log* changes = nullptr )
+            : m_device( device ), m_name( name ), m_debug_name( debug_name ), m_changes( changes )
+        {
+        }
 
         void reset( const cell_paint_desc& paint_desc, std::span<const u8> values );   // values が空なら消す
         void update( std::vector<cell_row> rows );
@@ -207,6 +297,7 @@ namespace ne::terrain
         rhi::device& m_device;
         std::string_view m_name;
         std::string_view m_debug_name;
+        change_log* m_changes = nullptr;
         cell_paint_desc m_desc;
         u32 m_pitch = 0;
         rhi::unique_buffer m_buffer;
@@ -263,8 +354,13 @@ namespace ne::terrain
 
         // 高さのバッファをグラフに取り込む。残っている書き換えがあれば、先に転送のパスを足す(読む側は builder.read() する)
         render::rg_buffer import( render::render_graph& graph );
+        // LOD の木のノードごとの一番高い所(lod_tree::copy_tops() の並び)のバッファを取り込む(空でないときだけ)。木が変わっていれば、
+        // 変わった所を先に送る。水面の反射が、何も無い所を飛ばすのに使う
+        render::rg_buffer import_node_tops( render::render_graph& graph );
         // 前に呼んでから import() が送った書き換えの長方形(水の計算が、その周りを起こす)
         std::vector<sample_rect> take_sent() { return std::exchange( m_sent, {} ); }
+        // 地面の見た目が読むもの(高さ・マスの塗り・覆い)の、GPU へ送った書き換えと入れ替えの記録
+        const change_log& changes() const noexcept { return m_changes; }
         // マスの塗りのバッファを取り込む(has_cells() のときだけ。残っている書き換えは先に送る)
         render::rg_buffer import_cells( render::render_graph& graph ) { return m_cells.import( graph ); }
         // 覆いのバッファを取り込む(has_cover( index ) のときだけ。使えなければ無効な rg_buffer)
@@ -287,8 +383,12 @@ namespace ne::terrain
         rhi::unique_buffer m_heights;
         rhi::unique_buffer m_flow;
         std::shared_ptr<const lod_tree> m_tree;
+        rhi::unique_buffer m_node_tops;
+        std::vector<float> m_sent_tops;                    // m_node_tops の中身
+        std::shared_ptr<const lod_tree> m_sent_tops_tree;   // それを作った木
         std::deque<height_patch> m_pending;
         std::vector<sample_rect> m_sent;
+        change_log m_changes;   // m_cells・m_covers より先に作る(渡す)
         cell_paint_desc m_cell_grid;
         gpu_cell_map m_cells;
         std::array<gpu_cell_map, max_covers> m_covers;

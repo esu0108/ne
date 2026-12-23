@@ -56,22 +56,7 @@ float3 foliage_tint( uint index, float variation )
 // 風で動かす量(ワールド)。offset は根元からの位置(回転と倍率の後)、phase は 1 本ごとのずれ
 float3 foliage_wind( float3 offset, float3 base, float phase, bool leaf, float time )
 {
-    if( g_draw.wind <= 0.0f )
-    {
-        return float3( 0.0f, 0.0f, 0.0f );
-    }
-    const float h = max( offset.y, 0.0f );
-    // しなり: 高さの 2 乗(根元は動かない)。ゆっくりの揺れと速い揺れを重ねる。風下へ少し傾けたまま揺らす
-    const float sway = 0.6f + 0.4f * sin( time * 0.9f + phase ) + 0.25f * sin( time * 2.3f + phase * 1.7f );
-    float3 moved = float3( g_draw.wind_direction.x, 0.0f, g_draw.wind_direction.y ) * ( g_draw.wind * h * h * 0.0018f * sway );
-    if( leaf )
-    {
-        // 葉の震え: 場所ごとに位相をずらした速い小さな揺れ
-        const float3 world = base + offset;
-        const float flutter = sin( time * 5.3f + dot( world, float3( 1.7f, 1.1f, 1.3f ) ) ) * 0.5f + sin( time * 8.1f + dot( world, float3( -1.2f, 2.1f, 0.7f ) ) ) * 0.3f;
-        moved += float3( 0.6f, 1.0f, 0.4f ) * ( g_draw.wind * 0.05f * flutter * saturate( h * 0.5f ) );
-    }
-    return moved;
+    return ne::shader::foliage_wind::offset( offset, base, phase, leaf, g_draw.wind_direction, g_draw.wind, time );
 }
 
 // 地形の地面の高さ(サンプルを双線形で混ぜる。g_frame.heights が有効なときだけ呼ぶ)
@@ -304,7 +289,7 @@ ne_surface foliage_project( ne::shader::material m, float3 normal, float2 uv, fl
     return s;
 }
 
-// ワールドの 3 方向(x・y・z の軸)の投影で読み、法線の向きで混ぜる(ne/triplanar.hlsli。地形の triplanar のレイヤーと同じ)。
+// ワールドの x・y・z の軸からの投影で読み、法線の向きで混ぜる(ne/triplanar.hlsli。地形の triplanar のレイヤーと同じ。読むのは割合の大きい 2 方向)。
 // world_dx・world_dy はワールドの位置の画面の x・y の向きの変化
 ne_surface foliage_triplanar_surface( ne::shader::material m, float3 normal, float3 world, float3 world_dx, float3 world_dy, float k )
 {
@@ -471,6 +456,19 @@ ps_output foliage_mask_ps( vs_output input, bool front_face : SV_IsFrontFace )
     const ne::shader::material m = foliage_material();
     ne_material_alpha_test_of( m, input.uv );
     return shade( input, true, m, true );   // 葉は裏から見ても表の法線(樹冠の外向き)で光らせる
+}
+
+// デプスプリパス(ne.foliage の foliage.depth): GBuffer と同じ頂点シェーダーで深度だけを書く。捨てる決まり(ディザ・葉の板のアルファ)は
+// GBuffer と同じ(GBuffer のパスは深度が等しいピクセルだけを描く)
+void foliage_depth_ps( vs_output input )
+{
+    dither( input.position, input.fade );
+}
+
+void foliage_depth_mask_ps( vs_output input )
+{
+    dither( input.position, input.fade );
+    ne_material_alpha_test_of( foliage_material(), input.uv );
 }
 
 // 影(深度だけ。ピクセルシェーダー無し)

@@ -5,7 +5,7 @@
 // - ゲームスレッド: foliage_set に全部の木を並べる(位置・向き・倍率・種類)。塊(chunk。地図のタイルなど)ごとに書き換えると、
 //   その塊だけを GPU へ送る。数は assign() で決まり、消すのは倍率 0(描かない)にする
 // - 描画スレッド: gpu_foliage が GPU のバッファ(1 本 16 バイト)を持つ。app::foliage_module が作り、変更を受け取って反映する
-// - 描画の機能 ne.foliage(GBuffer)・ne.foliage_shadows(カスケード)が毎フレーム GPU で全部をカリングし(距離・視錐台・LOD)、
+// - 描画の機能 ne.foliage(GBuffer)・ne.foliage_shadows(カスケード)が毎フレーム、塊ごとにふるってから残りを GPU で 1 本ずつカリングし(距離・視錐台・LOD)、
 //   種類・LOD・サブメッシュごとに 1 つの間接描画で描く。LOD の切り替えと遠くで消える所はディザで混ぜる(ポッピングしない)。
 //   説明は ne/terrain/render_features.h
 
@@ -69,6 +69,7 @@ namespace ne::terrain
         u32 chunk_count() const noexcept { return m_chunk_starts.empty() ? 0u : static_cast<u32>( m_chunk_starts.size() - 1 ); }
         u32 chunk_first( u32 index ) const noexcept { return m_chunk_starts[ index ]; }
         std::span<const foliage_instance> chunk( u32 index ) const noexcept;
+        std::span<const u32> chunk_starts() const noexcept { return m_chunk_starts; }
 
         // 塊を書き換える(fn に塊の span を渡す。数は変えられない。消すのは scale = 0)
         template <typename Fn>
@@ -163,13 +164,25 @@ namespace ne::terrain
         explicit gpu_foliage( rhi::device& device );
         ~gpu_foliage();
 
-        void reset( std::span<const foliage_instance> instances );   // 全部を入れ替える(空なら消す)
+        // 全部を入れ替える(空なら消す)。chunk_starts は塊ごとの先頭(foliage_set::assign() と同じ。空なら全部で 1 つの塊)
+        void reset( std::span<const foliage_instance> instances, std::span<const u32> chunk_starts = {} );
         void update( foliage_patch patch );                          // 一部を書き換える(次の import() で送る)
         void clear();
 
         bool empty() const noexcept { return !m_buffer; }
         u32 count() const noexcept { return m_count; }
         std::size_t pending_patches() const noexcept { return m_pending.size(); }
+
+        // 塊(番号の続いた植物)を囲む球。カリングは、塊ごとにふるってから、残った塊の植物だけを GPU で 1 本ずつ調べる
+        struct chunk
+        {
+            glm::vec3 center = glm::vec3( 0.0f );   // 根元の位置を囲む球(モデルの大きさは入れない。読む側が max_scale 倍して足す)
+            float radius = 0.0f;
+            float max_scale = 0.0f;                 // 0 なら描くものが無い
+            u32 first = 0;
+            u32 count = 0;
+        };
+        std::span<const chunk> chunks() const noexcept { return m_chunks; }
 
         // バッファをグラフに取り込む(残っている書き換えがあれば先に送るパスを足す)
         render::rg_buffer import( render::render_graph& graph );
@@ -178,6 +191,7 @@ namespace ne::terrain
         rhi::device& m_device;
         rhi::unique_buffer m_buffer;
         u32 m_count = 0;
+        std::vector<chunk> m_chunks;   // 空でない塊(番号の順)
         std::deque<foliage_patch> m_pending;
     };
 

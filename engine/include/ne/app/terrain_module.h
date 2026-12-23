@@ -37,6 +37,7 @@ namespace ne::terrain
     struct terrain_material;
     struct water_simulation_setup;
     struct far_layer_source;
+    struct water_report;
 }
 
 namespace ne::app
@@ -88,6 +89,10 @@ namespace ne::app
         float water_inflow_scale() const noexcept;
         // 始める前の先回し(water_simulation_setup::warm_up)の残りの秒(0 なら終わった。描画スレッドから少し遅れて届く)
         float water_warm_up_remaining() const noexcept;
+        // 水の計算のタイルの状態(調べる用。眠らないタイルを探す。terrain::water_report は ne/terrain/gpu_shallow_water.h)。
+        // request_water_report() で頼むと描画スレッドが次に描く前に作り、take_water_report() で受け取れる(届くまでは nullptr)
+        void request_water_report();
+        std::unique_ptr<terrain::water_report> take_water_report();
         // 計算の水深のスナップショット(ゲームの判定用。どのスレッドからでも。計算が無い・まだ作っていなければ nullptr。
         // gpu_shallow_water が snapshot_settings().interval フレームごとに作り、描画スレッドから少し遅れて届く)
         std::shared_ptr<const terrain::water_snapshot> water_snapshot() const;

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -29,6 +30,7 @@ namespace ne::terrain
         constexpr rhi::buffer_usage storage_usage = rhi::buffer_usage::shader_resource | rhi::buffer_usage::unordered_access;
         constexpr u32 cells = shader::shallow_water_tile_cells;
         constexpr u32 tile_edge = shader::shallow_water_tile;   // タイルの縁の面の数
+        constexpr u32 warm_up_shore_scale = 8;                  // 先回しの間の、描く側のための値を作り直す間隔の倍率
 
         // 枠ごとのバッファ(u0〜u8 の順)
         enum slot_buffer : u32
@@ -42,17 +44,22 @@ namespace ne::terrain
             west_buffer,
             north_buffer,
             status_buffer,
+            wet_buffer,     // 描く側のための値: サンプルの水面と水際までの距離
+            shore_buffer,   // 水際までの距離と近くの水面
             slot_buffer_count,
         };
 
         constexpr std::array<std::string_view, slot_buffer_count> slot_buffer_names = {
             "ne.shallow_water.depth", "ne.shallow_water.east",  "ne.shallow_water.south", "ne.shallow_water.east_old", "ne.shallow_water.south_old",
-            "ne.shallow_water.limit", "ne.shallow_water.west", "ne.shallow_water.north", "ne.shallow_water.status" };
+            "ne.shallow_water.limit", "ne.shallow_water.west", "ne.shallow_water.north", "ne.shallow_water.status",
+            "ne.shallow_water.wet",   "ne.shallow_water.shore" };
 
         // 枠 1 つあたりのバイト数
         constexpr u64 slot_bytes( u32 buffer ) noexcept
         {
             return buffer == status_buffer ? sizeof( shader::shallow_water_tile_status )
+                   : buffer == wet_buffer ? u64( cells ) * sizeof( shader::shallow_water_wet )
+                   : buffer == shore_buffer ? u64( cells ) * sizeof( shader::shallow_water_shore )
                    : buffer == west_buffer || buffer == north_buffer ? u64( tile_edge ) * 4u
                                                                       : u64( cells ) * 4u;
         }
@@ -89,6 +96,9 @@ namespace ne::terrain
             std::vector<u32> slots;        // その枠
             std::vector<u32> generations;  // 枠を貸した回数(貸し直した枠の結果は使わない)
             std::vector<u32> wakes;        // 枠を起こした回数(起こす前のステップの結果では眠らせない)
+            std::vector<u32> shore_tiles;  // 描く側のための値を作り直したタイルと、その枠・枠を貸した回数
+            std::vector<u32> shore_slots;
+            std::vector<u32> shore_generations;
         };
 
         // 1 フレームに進めるステップ
@@ -107,6 +117,7 @@ namespace ne::terrain
             rg_buffer awake;
             rg_buffer fresh;
             rg_buffer live;
+            rg_buffer shore;        // 描く側のための値を作り直すタイル(作り直すフレームだけ)
             rg_buffer sources;
             rg_buffer source_ranges;
             rg_buffer fixed;
@@ -119,7 +130,7 @@ namespace ne::terrain
         enum class stage_kind : u8
         {
             step,
-            falls,   // 滝の面(u9・u10)も書く
+            falls,   // 滝の面(u11・u12)も書く
         };
     }
 
@@ -169,6 +180,19 @@ namespace ne::terrain
         std::vector<u32> awake_data;
         std::vector<u32> fresh_data;
         std::vector<u32> live_data;    // 滝の面を探すフレームだけ
+        std::vector<u32> shore_data;   // 描く側のための値を作り直すタイル(作り直すフレームだけ)
+
+        // 描く側のための値(wet・shore)
+        drawn_water_settings drawn;
+        std::vector<u8> shore_dirty;   // タイルごと: 作り直す(水が変わったタイルとその隣)
+        bool shore_all = true;         // 持っているタイル全部を作り直す(作り方・海・初めの水が変わった)
+        bool shore_made = false;       // 一度でも作った
+        u64 shore_frame = 0;           // 最後に作り直したフレーム
+        // 水際が動いたタイル(shore_moved_since())
+        std::vector<float> shore_moved;    // タイルごと: 前に知らせてから動いた量(1 で知らせる)
+        std::vector<u64> shore_serial;     // タイルごと: 最後に知らせた番号(0 なら無し)
+        std::vector<u32> shore_moves;      // タイルごと: 知らせた回数(調べる用)
+        u64 shore_last_serial = 0;
 
         // GPU のバッファ
         u32 capacity = 0;   // 枠の数
@@ -179,7 +203,8 @@ namespace ne::terrain
         upload_buffer awake_list;
         upload_buffer fresh_list;
         upload_buffer live_list;
-        // 一度だけ送る大きなもの(初期データ付きで作る。フレームの一時領域 8 MB を使わない。地図全体の海の印は 3 MB、初めの水深は 15 MB ほど)
+        upload_buffer shore_list;
+        // 一度だけ送る大きなもの(初期データ付きで作る。フレームの一時領域 8 MB を使わない。地図全体の海かどうかの表は 3 MB、初めの水深は 15 MB ほど)
         rhi::unique_buffer sources;
         rhi::unique_buffer source_ranges;
         rhi::unique_buffer fixed;
@@ -201,7 +226,7 @@ namespace ne::terrain
 
         water_snapshot_reader snapshots;   // 水深のスナップショット(ゲームの判定用)
 
-        // 水面を描くノードの印
+        // 水面を描くノードのフラグ
         water_node_mask mask;
         u64 mask_version = ~0ull;
 
@@ -245,7 +270,7 @@ namespace ne::terrain
             return static_cast<bool>( target );
         }
 
-        // 湧く所・海の印・縁の外の水面が変わっていれば作り直す
+        // 湧く所・海かどうかの表・縁の外の水面が変わっていれば作り直す
         bool send_settings()
         {
             if( sources_dirty || !sources || !source_ranges )
@@ -350,8 +375,44 @@ namespace ne::terrain
                 }
                 outflow += drain * readback.seconds;
                 tiles.finish_step( readback.seconds, settings.sleep, settled );
+                collect_shore_moves( readback, data );
             }
             outflow += tiles.sleeping_drain() * seconds;
+        }
+
+        // 作り直した水際の値の動きを足し、見た目に出るだけたまったタイルを知らせる
+        void collect_shore_moves( const status_readback& readback, const std::byte* data )
+        {
+            for( std::size_t i = 0; data != nullptr && i < readback.shore_tiles.size(); ++i )
+            {
+                const u32 t = readback.shore_tiles[ i ];
+                const u32 slot = readback.shore_slots[ i ];
+                if( tiles.slot( t ) != slot || tiles.generation( slot ) != readback.shore_generations[ i ] )
+                {
+                    continue;   // 手放したか、貸し直した(手放したときに知らせてある)
+                }
+                shader::shallow_water_tile_status read{};
+                std::memcpy( &read, data + u64( slot ) * sizeof( read ), sizeof( read ) );
+                shore_moved.resize( tiles.tile_count(), 0.0f );
+                shore_moved[ t ] += read.shore_moved;
+                if( shore_moved[ t ] >= 1.0f )
+                {
+                    tell_shore_moved( t );
+                }
+            }
+        }
+
+        // 番号は全部の計算で通し(計算を作り直しても、読む側の古い cursor より後になる)
+        void tell_shore_moved( u32 t )
+        {
+            static std::atomic<u64> serial = 0;
+            shore_moved.resize( tiles.tile_count(), 0.0f );
+            shore_serial.resize( tiles.tile_count(), 0 );
+            shore_moves.resize( tiles.tile_count(), 0 );
+            shore_last_serial = serial.fetch_add( 1, std::memory_order_relaxed ) + 1;
+            shore_moved[ t ] = 0.0f;
+            shore_serial[ t ] = shore_last_serial;
+            ++shore_moves[ t ];
         }
 
         // 読み戻した滝の面をまとめる(GPU がそのフレームを終えた後)
@@ -393,6 +454,49 @@ namespace ne::terrain
             return std::max( 1u, static_cast<u32>( std::ceil( reach / float( water_tiles::tile ) ) ) );
         }
 
+        // 海岸のタイル(海のサンプルから、描く側が水を探す範囲 drawn.shore_radius サンプル以内にサンプルのあるタイル)を、水が無くても持つ。
+        // 描く側は持つタイルでだけ水際までの距離を読める(持たないタイルは隣の海のサンプルしか調べず、水辺の帯の縁が格子の階段になる)。
+        // 水は動かないのですぐ眠る
+        void hold_coast()
+        {
+            std::vector<u32> coast;
+            if( !fixed_bits.empty() )
+            {
+                const u32 samples_x = tiles.samples_x();
+                const u32 samples_z = tiles.samples_z();
+                const u32 reach = drawn.shore_radius;
+                std::vector<u8> near_sea( tiles.tile_count(), 0 );
+                for( u32 z = 0; z < samples_z; ++z )
+                {
+                    for( u32 x = 0; x < samples_x; ++x )
+                    {
+                        const std::size_t i = std::size_t( z ) * samples_x + x;
+                        if( ( ( fixed_bits[ i / 32 ] >> ( i % 32 ) ) & 1u ) == 0 )
+                        {
+                            continue;
+                        }
+                        // 範囲の四角の角のタイル(範囲はタイルより小さいので、角で四角にかかるタイルが尽きる)
+                        const u32 x0 = x > reach ? x - reach : 0;
+                        const u32 z0 = z > reach ? z - reach : 0;
+                        const u32 x1 = std::min( x + reach, samples_x - 1 );
+                        const u32 z1 = std::min( z + reach, samples_z - 1 );
+                        near_sea[ tiles.tile_of( x0, z0 ) ] = 1;
+                        near_sea[ tiles.tile_of( x1, z0 ) ] = 1;
+                        near_sea[ tiles.tile_of( x0, z1 ) ] = 1;
+                        near_sea[ tiles.tile_of( x1, z1 ) ] = 1;
+                    }
+                }
+                for( u32 t = 0; t < near_sea.size(); ++t )
+                {
+                    if( near_sea[ t ] )
+                    {
+                        coast.push_back( t );   // 全部が海のタイルは set_excluded() で外れる
+                    }
+                }
+            }
+            tiles.set_shore_tiles( std::move( coast ) );
+        }
+
         // タイルを持つ・手放す(新しく持った枠と初めの水の枠は水の無い状態にする)。起きているタイルと表を作る
         bool update_tiles()
         {
@@ -402,11 +506,13 @@ namespace ne::terrain
             {
                 fresh_data.push_back( tiles.slot( t ) );
                 snapshots.mark_dirty( t );
+                mark_shore( t );
             }
             // 描く側はタイルの表を読む(手放したタイルは水が無い)。スナップショットでも水を無くす
             for( const u32 t : tiles.take_released() )
             {
                 snapshots.mark_released( t );
+                tell_shore_moved( t );
             }
             tiles.collect_awake();
             awake_data.assign( tiles.awake().begin(), tiles.awake().end() );
@@ -477,6 +583,52 @@ namespace ne::terrain
             return plan;
         }
 
+        // タイル t とその隣の、描く側のための値を作り直す(探す範囲は隣のタイルへ届く)
+        void mark_shore( u32 t )
+        {
+            shore_dirty.resize( tiles.tile_count(), 0 );
+            const i32 tx = static_cast<i32>( t % tiles.tiles_x() );
+            const i32 tz = static_cast<i32>( t / tiles.tiles_x() );
+            for( i32 z = std::max( tz - 1, 0 ); z <= std::min( tz + 1, static_cast<i32>( tiles.tiles_z() ) - 1 ); ++z )
+            {
+                for( i32 x = std::max( tx - 1, 0 ); x <= std::min( tx + 1, static_cast<i32>( tiles.tiles_x() ) - 1 ); ++x )
+                {
+                    shore_dirty[ static_cast<u32>( z ) * tiles.tiles_x() + static_cast<u32>( x ) ] = 1;
+                }
+            }
+        }
+
+        // 描く側のための値を作り直すタイルを shore_data に並べる(間隔ごと。先回しの間は全部のタイルが動くので、間隔を warm_up_shore_scale 倍に)
+        bool plan_shore( bool has_heights )
+        {
+            shore_data.clear();
+            statistics.shore_tiles = 0;
+            const u64 now = device.frame_number();
+            const u64 interval = u64( drawn.interval ) * ( warm_up > 0.0f ? warm_up_shore_scale : 1u );
+            if( !has_heights || ( shore_made && now < shore_frame + interval ) )
+            {
+                return false;
+            }
+            shore_dirty.resize( tiles.tile_count(), 0 );
+            for( const u32 t : tiles.live() )
+            {
+                if( shore_all || shore_dirty[ t ] != 0 )
+                {
+                    shore_data.push_back( t );
+                }
+            }
+            std::fill( shore_dirty.begin(), shore_dirty.end(), u8( 0 ) );
+            shore_all = false;
+            if( shore_data.empty() )
+            {
+                return false;
+            }
+            shore_made = true;
+            shore_frame = now;
+            statistics.shore_tiles = static_cast<u32>( shore_data.size() );
+            return true;
+        }
+
         // 滝の面を探し直すか(間隔ごと。前の分を読み戻してから)
         bool plan_falls( bool has_heights )
         {
@@ -505,6 +657,7 @@ namespace ne::terrain
             w.awake = graph.import_buffer( "ne.shallow_water.awake", awake_list.buffer.get() );
             w.fresh = graph.import_buffer( "ne.shallow_water.fresh", fresh_list.buffer.get() );
             w.live = graph.import_buffer( "ne.shallow_water.live", live_list.buffer.get() );
+            w.shore = shore_data.empty() ? rg_buffer{} : graph.import_buffer( "ne.shallow_water.shore_list", shore_list.buffer.get() );
             w.sources = graph.import_buffer( "ne.shallow_water.sources", sources.get() );
             w.source_ranges = graph.import_buffer( "ne.shallow_water.source_ranges", source_ranges.get() );
             w.fixed = graph.import_buffer( "ne.shallow_water.fixed", fixed.get() );
@@ -537,6 +690,10 @@ namespace ne::terrain
                     {
                         builder.write( b, rg_access::copy_dest );
                     }
+                    if( w.shore )
+                    {
+                        builder.write( w.shore, rg_access::copy_dest );
+                    }
                     if( w.fall_count )
                     {
                         builder.write( w.fall_count, rg_access::copy_dest );
@@ -563,6 +720,10 @@ namespace ne::terrain
                     send( d.w.awake, bytes_of( self->awake_data ) );
                     send( d.w.fresh, bytes_of( self->fresh_data ) );
                     send( d.w.live, bytes_of( self->live_data ) );
+                    if( d.w.shore )
+                    {
+                        send( d.w.shore, bytes_of( self->shore_data ) );
+                    }
                     if( d.w.fall_count )
                     {
                         const std::array<u32, 4> zero = {};
@@ -643,9 +804,9 @@ namespace ne::terrain
                      .source_scale = source_scale,
                      .edges = shader::invalid_index,
                      .edge_distance = edge_distance,
-                     .padding0 = 0,
-                     .padding1 = 0,
-                     .padding2 = 0 };
+                     .thin_flow = std::max( drawn.thin_flow, 0.0f ),
+                     .film_depth = std::max( drawn.film_depth, 0.0f ),
+                     .shore_radius = drawn.shore_radius };
         }
 
         // パスを 1 つ足す(list はタイルの番号か、水の無い状態にする枠の番号。1 グループ = list の 1 つ)
@@ -701,8 +862,8 @@ namespace ne::terrain
                     u32 used = slot_buffer_count;
                     if( kind == stage_kind::falls )
                     {
-                        uavs[ used++ ] = context.uav( d.w.fall_list );    // u9
-                        uavs[ used++ ] = context.uav( d.w.fall_count );   // u10
+                        uavs[ used++ ] = context.uav( d.w.fall_list );    // u11
+                        uavs[ used++ ] = context.uav( d.w.fall_count );   // u12
                     }
                     rhi::command_context& commands = context.commands();
                     commands.set_pipeline( pipeline );
@@ -712,7 +873,7 @@ namespace ne::terrain
                 } );
         }
 
-        // 起きていたタイルの状態を読み戻す(枠の順のまま全部。起きていたタイルの枠だけを使う)
+        // 起きていたタイルと、描く側のための値を作り直したタイルの状態を読み戻す(枠の順のまま全部。そのタイルの枠だけを使う)
         void add_status_readback( render_graph& graph, const frame_buffers& w, const step_plan& plan )
         {
             status_readback& readback = readbacks[ device.frame_number() % rhi::frames_in_flight ];
@@ -728,16 +889,28 @@ namespace ne::terrain
             }
             readback.pending = true;
             readback.seconds = plan.dt * static_cast<float>( plan.steps );
-            readback.tiles = awake_data;
+            readback.tiles.clear();
             readback.slots.clear();
             readback.generations.clear();
             readback.wakes.clear();
-            for( const u32 t : awake_data )
+            if( plan.steps > 0 )
+            {
+                readback.tiles = awake_data;
+            }
+            for( const u32 t : readback.tiles )
             {
                 const u32 slot = tiles.slot( t );
                 readback.slots.push_back( slot );
                 readback.generations.push_back( tiles.generation( slot ) );
                 readback.wakes.push_back( tiles.wakes( slot ) );
+            }
+            readback.shore_tiles = shore_data;
+            readback.shore_slots.clear();
+            readback.shore_generations.clear();
+            for( const u32 t : shore_data )
+            {
+                readback.shore_slots.push_back( tiles.slot( t ) );
+                readback.shore_generations.push_back( tiles.generation( tiles.slot( t ) ) );
             }
             add_copy( graph, w.slots[ status_buffer ], readback.buffer.get(), 0, bytes, "shallow_water.readback" );
         }
@@ -825,6 +998,33 @@ namespace ne::terrain
     water_snapshot_settings& gpu_shallow_water::snapshot_settings() noexcept { return m_impl->snapshots.settings(); }
     double gpu_shallow_water::outflow() const noexcept { return m_impl->outflow; }
     const gpu_shallow_water_statistics& gpu_shallow_water::statistics() const noexcept { return m_impl->statistics; }
+
+    std::vector<water_tile_report> gpu_shallow_water::report() const
+    {
+        std::vector<water_tile_report> out = m_impl->tiles.report();
+        for( water_tile_report& r : out )
+        {
+            r.shore_moves = r.tile < m_impl->shore_moves.size() ? m_impl->shore_moves[ r.tile ] : 0u;
+        }
+        return out;
+    }
+
+    void gpu_shallow_water::shore_moved_since( u64& cursor, std::vector<u32>& out ) const
+    {
+        const impl& self = *m_impl;
+        if( self.shore_last_serial <= cursor )
+        {
+            return;
+        }
+        for( u32 t = 0; t < self.shore_serial.size(); ++t )
+        {
+            if( self.shore_serial[ t ] > cursor )
+            {
+                out.push_back( t );
+            }
+        }
+        cursor = self.shore_last_serial;
+    }
     u32 gpu_shallow_water::ring_radius() const noexcept { return m_impl->ring_radius(); }
     void gpu_shallow_water::request_capture() noexcept { m_impl->capture_requested = true; }
 
@@ -837,7 +1037,7 @@ namespace ne::terrain
             shader::shallow_water_source source;
         };
         std::vector<placed> list;
-        std::vector<u32> kept;
+        std::vector<u32> source_tiles;
         for( const water_source& s : sources )
         {
             if( s.x >= samples_x() || s.z >= samples_z() || s.flow <= 0.0f )
@@ -846,7 +1046,7 @@ namespace ne::terrain
             }
             const u32 t = self.tiles.tile_of( s.x, s.z );
             list.push_back( { t, { ( s.z % water_tiles::tile ) * water_tiles::tile + s.x % water_tiles::tile, s.flow } } );
-            kept.push_back( t );
+            source_tiles.push_back( t );
         }
         std::ranges::stable_sort( list, {}, &placed::tile );
         self.source_data.clear();
@@ -861,7 +1061,7 @@ namespace ne::terrain
             self.source_data.push_back( p.source );
         }
         self.sources_dirty = true;
-        self.tiles.set_kept( std::move( kept ) );
+        self.tiles.set_source_tiles( std::move( source_tiles ) );
     }
 
     void gpu_shallow_water::set_source_scale( float scale )
@@ -910,8 +1110,10 @@ namespace ne::terrain
         }
         self.fixed_level = level;
         self.fixed_dirty = true;
+        self.shore_all = true;
         self.snapshots.set_fixed( self.fixed_bits.empty() ? nullptr : std::make_shared<const std::vector<u32>>( self.fixed_bits ), level );
         self.tiles.set_excluded( std::move( excluded ) );
+        self.hold_coast();
     }
 
     void gpu_shallow_water::set_edges( std::span<const water_edge> edges, float distance )
@@ -942,6 +1144,7 @@ namespace ne::terrain
         self.fill_slots.clear();
         self.fill_depths.clear();
         self.outflow = 0.0;
+        self.shore_all = true;
         self.snapshots.reset();
         const auto fixed = [ & ]( std::size_t i ) { return !self.fixed_bits.empty() && ( ( self.fixed_bits[ i / 32 ] >> ( i % 32 ) ) & 1u ) != 0; };
         std::vector<u32> filled( self.tiles.tile_count(), water_tiles::no_slot );   // タイル → fill の番号
@@ -976,6 +1179,22 @@ namespace ne::terrain
         }
     }
 
+    void gpu_shallow_water::set_drawn_water( const drawn_water_settings& drawn )
+    {
+        if( drawn != m_impl->drawn )
+        {
+            const bool reach_changed = drawn.shore_radius != m_impl->drawn.shore_radius;
+            m_impl->drawn = drawn;
+            m_impl->shore_all = true;
+            if( reach_changed )
+            {
+                m_impl->hold_coast();
+            }
+        }
+    }
+
+    const drawn_water_settings& gpu_shallow_water::drawn_water() const noexcept { return m_impl->drawn; }
+
     bool gpu_shallow_water::begin_frame( u64 frame ) noexcept
     {
         const bool fresh = !m_impl->has_frame || m_impl->frame != frame;
@@ -1004,9 +1223,17 @@ namespace ne::terrain
         }
         self.snapshots.collect( self.tiles );
         const bool take_snapshot = self.snapshots.plan( self.tiles );
+        if( plan.steps > 0 )
+        {
+            for( const u32 t : self.awake_data )
+            {
+                self.mark_shore( t );
+            }
+        }
         const bool find_falls = self.plan_falls( static_cast<bool>( heights ) );
+        const bool make_shore = self.plan_shore( static_cast<bool>( heights ) );
         const bool send_table = self.table_data != self.sent_table || !self.table.buffer;
-        const bool idle = plan.steps == 0 && !find_falls && self.fresh_data.empty() && !send_table && self.fill_slots.empty() && !self.previous[ 0 ] &&
+        const bool idle = plan.steps == 0 && !find_falls && !make_shore && self.fresh_data.empty() && !send_table && self.fill_slots.empty() && !self.previous[ 0 ] &&
                           !self.capture_requested && !self.sources_dirty && !self.fixed_dirty && !self.edges_dirty &&
                           !take_snapshot;
         if( idle )
@@ -1019,6 +1246,7 @@ namespace ne::terrain
             !self.reserve( self.awake_list, u64( self.awake_data.size() ) * 4u, "ne.shallow_water.awake" ) ||
             !self.reserve( self.fresh_list, u64( self.fresh_data.size() ) * 4u, "ne.shallow_water.fresh" ) ||
             !self.reserve( self.live_list, u64( self.live_data.size() ) * 4u, "ne.shallow_water.live" ) ||
+            !self.reserve( self.shore_list, u64( self.shore_data.size() ) * 4u, "ne.shallow_water.shore_list" ) ||
             !self.send_settings() )
         {
             return 0;
@@ -1045,7 +1273,14 @@ namespace ne::terrain
         {
             self.add_falls( graph, w, pipelines.falls, base );
         }
-        if( plan.steps > 0 )
+        if( make_shore )
+        {
+            // 水面を全部のタイルで決めてから、近くの水を探す(隣のタイルの水面も読む)
+            const u32 count = static_cast<u32>( self.shore_data.size() );
+            self.add_stage( graph, w, "shallow_water.wet", pipelines.wet, w.shore, count, base );
+            self.add_stage( graph, w, "shallow_water.shore", pipelines.shore, w.shore, count, base );
+        }
+        if( plan.steps > 0 || make_shore )
         {
             self.add_status_readback( graph, w, plan );
         }
@@ -1071,10 +1306,10 @@ namespace ne::terrain
                  .depth = graph.import_buffer( slot_buffer_names[ depth_buffer ], self.buffers[ depth_buffer ].get() ),
                  .east = graph.import_buffer( slot_buffer_names[ east_buffer ], self.buffers[ east_buffer ].get() ),
                  .south = graph.import_buffer( slot_buffer_names[ south_buffer ], self.buffers[ south_buffer ].get() ),
+                 .shore = graph.import_buffer( slot_buffer_names[ shore_buffer ], self.buffers[ shore_buffer ].get() ),
                  .fixed = self.fixed_bits.empty() || !self.fixed ? rg_buffer{} : graph.import_buffer( "ne.shallow_water.fixed", self.fixed.get() ),
                  .tiles_x = self.tiles.tiles_x(),
-                 .fixed_level = self.fixed_level,
-                 .wet_depth = self.settings.wet_depth };
+                 .fixed_level = self.fixed_level };
     }
 
     const water_node_mask& gpu_shallow_water::node_mask( const lod_tree& tree )
@@ -1098,7 +1333,7 @@ namespace ne::terrain
         {
             return mask;
         }
-        // LOD 0 のノード = タイル(端のタイルは最後のノードの縁のサンプル)。粗い LOD は子の印の OR
+        // LOD 0 のノード = タイル(端のタイルは最後のノードの縁のサンプル)。粗い LOD は子のフラグの OR
         for( const u32 t : self.tiles.live() )
         {
             const u32 x = std::min( t % self.tiles.tiles_x(), tree.nodes_x( 0 ) - 1 );

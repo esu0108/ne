@@ -49,7 +49,7 @@ namespace ne::terrain
         bool triplanar = false;
     };
 
-    inline constexpr u32 max_covers = 3;   // マスごとの覆いの数(app::terrain_module::cover())
+    inline constexpr u32 max_covers = 6;   // マスごとの覆いの数(app::terrain_module::cover())
     inline constexpr float canopy_unit = 0.25f;   // マスごとの樹冠の高さ(app::terrain_module::canopy())の 1 の大きさ(メートル。255 で 63.75 m)
 
     // 覆いで混ぜるレイヤー
@@ -110,6 +110,12 @@ namespace ne::terrain
         // 傾きを場所ごとに ± この値だけ揺らす(23 m から 6 m の大きさの模様)。レイヤーの傾きの決まり・覆い・草の地面の色・草が同じ量で
         // 揺らすので、草・土・岩の境目が斜面の形(等高線や面の角)に沿わず入り組む。0 なら揺らさない
         float slope_noise = 0.0f;
+        // 塗り分けに使う高さの揺らし。レイヤーの高さの決まり(雪など)と草の上限(grass_look::snow_height)が同じ量で揺らす。
+        // そのままの高さで決めると、どの山も同じ高さの水平な線で切り替わる
+        float height_noise = 0.0f;                    // 模様で ± この高さ(メートル。境目が入り組み、舌のように伸びる。0 なら揺らさない)
+        float height_noise_scale = 200.0f;            // 模様の大きさ(メートル。その 1/8 の細かい模様も重ねる)
+        glm::vec2 height_aspect = { 0.0f, 0.0f };     // 斜面の向きで変える高さ(メートル。日の当たる向きの単位ベクトル(x, z)× 量)。日の当たる向きの
+                                                      // 急な斜面はこの量だけ低く数え(雪が高い所まで無い)、日陰の向きは高く数える
         // 覆いごとのレイヤー(森の地面・苔など): マスごとの覆いの重み(app::terrain_module::cover( i ))で、ほかのレイヤーの上に
         // 覆い 0、覆い 1 の順に混ぜる。急な所(傾き 0.22 から 0.38 で消す)は覆わない
         std::array<cover_layer, max_covers> covers;

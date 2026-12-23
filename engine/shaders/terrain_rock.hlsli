@@ -12,7 +12,7 @@ float3 terrain_apply_rock_look( float3 color, float3 world, float3 n, float mask
 {
     const ne::shader::terrain_rock_look r = NE_TERRAIN_FRAME.rock;
     const float weight = r.amount * smoothstep( r.slope_start, r.slope_end, 1.0f - n.y ) * mask;
-    if( weight <= 0.0f )
+    if( weight <= 0.0f || ( NE_TERRAIN_FRAME.debug & ne::shader::terrain_debug_no_rock_look ) != 0u )
     {
         return color;
     }
@@ -238,19 +238,32 @@ void terrain_apply_rock_detail( inout float3 normal, inout float3 color, inout f
     }
     const float small = weight * ( 1.0f - smoothstep( r.joint_spacing * 0.03f, r.joint_spacing * 0.1f, footprint ) );
 
-    const rock_slabs b = rock_slabs_on( world, n, big_spacing, 100u );
-    float3 slope = b.slope * big;
-    float occlusion = lerp( 1.0f, b.occlusion * ( 0.55f + 0.45f * b.depth ), big );   // 奥の板は暗い
-    float crack = b.crack * big;
+    const uint debug = NE_TERRAIN_FRAME.debug;   // 描く速さを調べるために一部を切る(terrain_debug_no_rock_*)
+    float3 slope = float3( 0.0f, 0.0f, 0.0f );
+    float occlusion = 1.0f;
+    float crack = 0.0f;
+    if( ( debug & ne::shader::terrain_debug_no_rock_big ) == 0u )
+    {
+        const rock_slabs b = rock_slabs_on( world, n, big_spacing, 100u );
+        slope = b.slope * big;
+        occlusion = lerp( 1.0f, b.occlusion * ( 0.55f + 0.45f * b.depth ), big );   // 奥の板は暗い
+        crack = b.crack * big;
+    }
     if( small > 0.0f )
     {
-        const rock_slabs s = rock_slabs_on( world, n, r.joint_spacing, 200u );
-        slope += s.slope * small * 0.7f;
-        occlusion *= lerp( 1.0f, s.occlusion * ( 0.8f + 0.2f * s.depth ), small );
-        crack = max( crack, s.crack * small * 0.8f );
-        // 面のゆるい凹凸(細かいざらつきはテクスチャの法線。崖の岩のモデルと同じ)
-        const float3 q = world / 1.4f;
-        slope += ( float3( rock_noise_turned( q, 61u ), rock_noise_turned( q, 63u ), rock_noise_turned( q, 65u ) ) - 0.5f ) * 0.35f * small;
+        if( ( debug & ne::shader::terrain_debug_no_rock_small ) == 0u )
+        {
+            const rock_slabs s = rock_slabs_on( world, n, r.joint_spacing, 200u );
+            slope += s.slope * small * 0.7f;
+            occlusion *= lerp( 1.0f, s.occlusion * ( 0.8f + 0.2f * s.depth ), small );
+            crack = max( crack, s.crack * small * 0.8f );
+        }
+        if( ( debug & ne::shader::terrain_debug_no_rock_surface ) == 0u )
+        {
+            // 面のゆるい凹凸(細かいざらつきはテクスチャの法線。崖の岩のモデルと同じ)
+            const float3 q = world / 1.4f;
+            slope += ( float3( rock_noise_turned( q, 61u ), rock_noise_turned( q, 63u ), rock_noise_turned( q, 65u ) ) - 0.5f ) * 0.35f * small;
+        }
     }
     slope -= n * dot( slope, n );   // 面に沿った向きだけ
     normal = normalize( normal + slope * r.detail_amount );
@@ -258,8 +271,10 @@ void terrain_apply_rock_detail( inout float3 normal, inout float3 color, inout f
     // 縦に伸ばした値ノイズを、水平に別の向きへ回して 2 つ重ねる(格子が等間隔の縦の縞に見えないように)
     const float2 h1 = float2( world.x * 0.8f + world.z * 0.6f, world.z * 0.8f - world.x * 0.6f );
     const float2 h2 = float2( world.x * 0.28f - world.z * 0.96f, world.z * 0.28f + world.x * 0.96f );
-    const float streak = rock_noise( float3( h1.x / 0.8f, world.y / 7.0f, h1.y / 0.8f ), 51u ) * 0.6f +
-                         rock_noise( float3( h2.x / 0.47f, world.y / 4.3f, h2.y / 0.47f ) + 7.7f, 52u ) * 0.4f;
+    const float streak = ( debug & ne::shader::terrain_debug_no_rock_surface ) != 0u
+                             ? 0.5f
+                             : rock_noise( float3( h1.x / 0.8f, world.y / 7.0f, h1.y / 0.8f ), 51u ) * 0.6f +
+                                   rock_noise( float3( h2.x / 0.47f, world.y / 4.3f, h2.y / 0.47f ) + 7.7f, 52u ) * 0.4f;
     color *= lerp( 1.0f, ( 0.85f + 0.3f * streak ) * ( 1.0f - 0.5f * crack ), weight );
     ao *= occlusion * ( 1.0f - 0.7f * crack );
 }

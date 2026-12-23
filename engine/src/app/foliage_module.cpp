@@ -24,6 +24,7 @@ namespace ne::app
         {
             bool reset = false;                                   // 全部を入れ替える(instances が空なら消す)
             std::vector<terrain::foliage_instance> instances;     // reset のとき
+            std::vector<u32> chunk_starts;                        // reset のとき(塊ごとの先頭)
             std::vector<terrain::foliage_patch> patches;          // reset でないとき
         };
     }
@@ -72,7 +73,8 @@ namespace ne::app
             terrain::foliage_changes taken = set.take_changes();
             if( taken.reset )
             {
-                push( { .reset = true, .instances = std::vector<terrain::foliage_instance>( set.instances().begin(), set.instances().end() ), .patches = {} } );
+                push( { .reset = true, .instances = std::vector<terrain::foliage_instance>( set.instances().begin(), set.instances().end() ),
+                        .chunk_starts = std::vector<u32>( set.chunk_starts().begin(), set.chunk_starts().end() ), .patches = {} } );
                 return;
             }
             if( taken.chunks.empty() )
@@ -109,7 +111,7 @@ namespace ne::app
             {
                 if( change.reset )
                 {
-                    gpu.reset( change.instances );
+                    gpu.reset( change.instances, change.chunk_starts );
                 }
                 else
                 {

@@ -34,14 +34,15 @@ namespace
     {
         rhi::device& device;
         render::rg_resource_pool pool{ device };
-        std::array<rhi::unique_pipeline, 7> pipelines;
+        std::array<rhi::unique_pipeline, 9> pipelines;
         terrain::shallow_water_pipelines handles;
         rhi::unique_buffer heights;
 
         explicit gpu_water( rhi::device& owner, const terrain::height_field& field ) : device( owner )
         {
-            constexpr std::array<std::string_view, 7> names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs",
-                                                                "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs" };
+            constexpr std::array<std::string_view, 9> names = { "ne.shallow_water_reset.cs", "ne.shallow_water_copy.cs",  "ne.shallow_water_faces.cs", "ne.shallow_water_limit.cs",
+                                                                "ne.shallow_water_apply.cs", "ne.shallow_water_depth.cs", "ne.shallow_water_falls.cs",
+                                                                "ne.shallow_water_wet.cs",   "ne.shallow_water_shore.cs" };
             for( std::size_t i = 0; i < names.size(); ++i )
             {
                 auto code = platform::read_file( platform::executable_directory() / "shaders" / std::format( "{}.cso", names[ i ] ) );
@@ -51,7 +52,7 @@ namespace
                 pipelines[ i ] = std::move( created ).value();
             }
             handles = { pipelines[ 0 ].get(), pipelines[ 1 ].get(), pipelines[ 2 ].get(), pipelines[ 3 ].get(), pipelines[ 4 ].get(), pipelines[ 5 ].get(),
-                        pipelines[ 6 ].get() };
+                        pipelines[ 6 ].get(), pipelines[ 7 ].get(), pipelines[ 8 ].get() };
             std::vector<glm::vec2> samples;
             samples.reserve( std::size_t( field.samples_x() ) * field.samples_z() );
             for( u32 z = 0; z < field.samples_z(); ++z )

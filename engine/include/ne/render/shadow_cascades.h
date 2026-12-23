@@ -39,6 +39,10 @@ namespace ne::render
         float split_far = 0.0f;
         float radius = 0.0f;       // このカスケードが覆う境界球の半径(メートル)
         float texel_size = 0.0f;   // 1 テクセルのワールドでの大きさ(メートル)
+        // 影を受ける所(カメラに見えていて、このカスケードを読む区間。混ぜる幅と、影を読むときのずれの分だけ広げる)に影が届かない物を
+        // 捨てる面。球がどれかの面の外(dot( n, 中心 ) + w < −半径)なら、光の進む向きへ動かしても入らない。使わない面は (0, 0, 0, 1)
+        std::array<glm::vec4, 6> receivers = { glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ),
+                                               glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ) };
     };
 
     struct shadow_cascade_set

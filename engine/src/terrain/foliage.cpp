@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <numbers>
 
 namespace ne::terrain
@@ -74,7 +76,7 @@ namespace ne::terrain
     {
         if( m_reset || m_dirty[ index ] )
         {
-            return;   // 全部を送るか、もう印がある
+            return;   // 全部を送るか、もう送る並びに入っている
         }
         m_dirty[ index ] = 1;
         m_dirty_chunks.push_back( index );
@@ -98,11 +100,35 @@ namespace ne::terrain
         return changes;
     }
 
+    namespace
+    {
+        // 塊の植物を囲む球と倍率の最大(倍率 0 のものは数えない)
+        void set_bounds( gpu_foliage::chunk& c, std::span<const gpu_foliage_instance> instances )
+        {
+            glm::vec3 low( std::numeric_limits<float>::max() );
+            glm::vec3 high( std::numeric_limits<float>::lowest() );
+            u32 scale = 0;
+            for( const gpu_foliage_instance& t : instances )
+            {
+                const u32 s = ( t.packed >> 16 ) & 0xFFu;
+                if( s != 0 )
+                {
+                    low = glm::min( low, t.position );
+                    high = glm::max( high, t.position );
+                    scale = std::max( scale, s );
+                }
+            }
+            c.max_scale = static_cast<float>( scale ) / 32.0f;
+            c.center = scale != 0 ? ( low + high ) * 0.5f : glm::vec3( 0.0f );
+            c.radius = scale != 0 ? glm::length( high - low ) * 0.5f : 0.0f;
+        }
+    }
+
     gpu_foliage::gpu_foliage( rhi::device& device ) : m_device( device ) {}
 
     gpu_foliage::~gpu_foliage() = default;
 
-    void gpu_foliage::reset( std::span<const foliage_instance> instances )
+    void gpu_foliage::reset( std::span<const foliage_instance> instances, std::span<const u32> chunk_starts )
     {
         clear();
         if( instances.empty() )
@@ -121,6 +147,23 @@ namespace ne::terrain
         }
         m_buffer = rhi::unique_buffer( m_device, created.value() );
         m_count = static_cast<u32>( packed.size() );
+        // 塊の並びに抜けがあっても、全部の植物をどれかの塊に入れる
+        u32 first = 0;
+        const auto add_chunk = [ & ]( u32 last ) {
+            if( first < last )
+            {
+                chunk& c = m_chunks.emplace_back();
+                c.first = first;
+                c.count = last - first;
+                set_bounds( c, std::span( packed ).subspan( c.first, c.count ) );
+                first = last;
+            }
+        };
+        for( const u32 start : chunk_starts )
+        {
+            add_chunk( std::min( start, m_count ) );
+        }
+        add_chunk( m_count );
     }
 
     void gpu_foliage::update( foliage_patch patch )
@@ -129,6 +172,32 @@ namespace ne::terrain
         {
             return;
         }
+        // 塊の範囲: 塊をまるごと書き換えるなら作り直し、一部なら広げる(前の植物の分は残す)
+        const u32 end = patch.first + static_cast<u32>( patch.instances.size() );
+        auto c = std::ranges::upper_bound( m_chunks, patch.first, {}, &chunk::first );
+        c = c == m_chunks.begin() ? c : std::prev( c );
+        for( ; c != m_chunks.end() && c->first < end; ++c )
+        {
+            const u32 low = std::max( c->first, patch.first );
+            const u32 high = std::min( c->first + c->count, end );
+            if( low >= high )
+            {
+                continue;
+            }
+            chunk part;
+            part.first = c->first;
+            part.count = c->count;
+            set_bounds( part, std::span<const gpu_foliage_instance>( patch.instances ).subspan( low - patch.first, high - low ) );
+            if( high - low == c->count || c->max_scale <= 0.0f )
+            {
+                *c = part;
+            }
+            else if( part.max_scale > 0.0f )
+            {
+                c->radius = std::max( c->radius, glm::distance( c->center, part.center ) + part.radius );
+                c->max_scale = std::max( c->max_scale, part.max_scale );
+            }
+        }
         m_pending.push_back( std::move( patch ) );
     }
 
@@ -136,6 +205,7 @@ namespace ne::terrain
     {
         m_buffer.reset();
         m_count = 0;
+        m_chunks.clear();
         m_pending.clear();
     }
 

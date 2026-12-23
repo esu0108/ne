@@ -63,8 +63,8 @@ namespace ne::app
             std::vector<float> heights;
             std::vector<float> surface;
             std::shared_ptr<const terrain::lod_tree> tree;
-            terrain::cell_paint_desc cover_desc;   // 覆い 0(無ければ values が空)
-            std::vector<u8> cover;
+            terrain::cell_paint_desc cover_desc;   // 覆いの格子(どの覆いも同じ。覆いが無ければ既定の値)
+            std::array<std::vector<u8>, terrain::max_covers> covers;   // 覆い i(無ければ空)
             std::vector<glm::vec2> flow;           // 水面の流れの速さ(無ければ空)
         };
 
@@ -125,6 +125,9 @@ namespace ne::app
         std::atomic<u64> revision = 0;
         float water_scale = 1.0f;                  // ゲームスレッド: 湧く量の倍率
         std::atomic<float> water_warm_up = 0.0f;   // 描画スレッドが書く: 先回しの残りの秒
+        std::atomic<bool> report_requested = false;              // ゲームスレッドが頼む: 水の計算のタイルの状態
+        std::mutex report_mutex;
+        std::unique_ptr<terrain::water_report> report;           // 描画スレッドが書く(ゲームスレッドが受け取る)
         mutable std::mutex snapshot_mutex;
         std::shared_ptr<const terrain::water_snapshot> snapshot;   // 描画スレッドが書く: 計算の水深のスナップショット(ゲームの判定用)
 
@@ -321,10 +324,13 @@ namespace ne::app
                     auto added = std::make_unique<terrain::gpu_terrain>( device );
                     added->reset( layer.desc, layer.heights, layer.surface, std::move( layer.tree ) );
                     added->reset_flow( layer.flow );
-                    if( !layer.cover.empty() )
+                    added->set_cell_grid( layer.cover_desc );   // 遠景の層は塗りが無く、マスの格子は覆いの格子
+                    for( u32 i = 0; i < terrain::max_covers; ++i )
                     {
-                        added->set_cell_grid( layer.cover_desc );   // 遠景の層は塗りが無く、マスの格子は覆い 0 の格子
-                        added->reset_cover( 0, layer.cover_desc, layer.cover );
+                        if( !layer.covers[ i ].empty() )
+                        {
+                            added->reset_cover( i, layer.cover_desc, layer.covers[ i ] );
+                        }
                     }
                     if( !added->empty() )
                     {
@@ -400,6 +406,14 @@ namespace ne::app
     float terrain_module::water_inflow_scale() const noexcept { return m_impl->water_scale; }
     float terrain_module::water_warm_up_remaining() const noexcept { return m_impl->water_warm_up.load( std::memory_order_relaxed ); }
 
+    void terrain_module::request_water_report() { m_impl->report_requested.store( true, std::memory_order_relaxed ); }
+
+    std::unique_ptr<terrain::water_report> terrain_module::take_water_report()
+    {
+        std::lock_guard lock( m_impl->report_mutex );
+        return std::move( m_impl->report );
+    }
+
     std::shared_ptr<const terrain::water_snapshot> terrain_module::water_snapshot() const
     {
         std::lock_guard lock( m_impl->snapshot_mutex );
@@ -429,12 +443,36 @@ namespace ne::app
             inner = layer.field.desc();
             auto layer_tree = std::make_shared<terrain::lod_tree>();
             layer_tree->rebuild( layer.field );
+            // 覆いの格子は、最初にある覆いの格子(違う格子の覆いは使わない)
+            terrain::cell_paint_desc cover_desc;
+            std::array<std::vector<u8>, terrain::max_covers> covers;
+            bool has_cover = false;
+            for( u32 i = 0; i < terrain::max_covers; ++i )
+            {
+                const terrain::cell_paint& cover = layer.covers[ i ];
+                if( cover.empty() )
+                {
+                    continue;
+                }
+                const terrain::cell_paint_desc& desc = cover.desc();
+                if( !has_cover )
+                {
+                    cover_desc = desc;
+                    has_cover = true;
+                }
+                else if( desc.cells_x != cover_desc.cells_x || desc.cells_z != cover_desc.cells_z || desc.cell_size != cover_desc.cell_size || desc.origin != cover_desc.origin )
+                {
+                    log_warning( "遠景の層 {} の覆い {} の格子がほかの覆いと違うので使いません", data.size(), i );
+                    continue;
+                }
+                covers[ i ].assign( cover.values().begin(), cover.values().end() );
+            }
             data.push_back( { .desc = layer.field.desc(),
                               .heights = std::vector<float>( layer.field.heights().begin(), layer.field.heights().end() ),
                               .surface = std::vector<float>( layer.field.surface().begin(), layer.field.surface().end() ),
                               .tree = std::move( layer_tree ),
-                              .cover_desc = layer.cover.desc(),
-                              .cover = std::vector<u8>( layer.cover.values().begin(), layer.cover.values().end() ),
+                              .cover_desc = cover_desc,
+                              .covers = std::move( covers ),
                               .flow = std::move( layer.flow ) } );
         }
         {
@@ -485,6 +523,24 @@ namespace ne::app
             m_impl->simulation->set_source_scale( in.water_scale );
             m_impl->water_warm_up.store( m_impl->simulation->warm_up_remaining(), std::memory_order_relaxed );
             snapshot = m_impl->simulation->snapshot();
+        }
+        if( m_impl->report_requested.exchange( false, std::memory_order_relaxed ) )
+        {
+            auto report = std::make_unique<terrain::water_report>();
+            const terrain::height_field_desc& desc = m_impl->gpu.desc();
+            report->tile_size = float( terrain::water_tiles::tile ) * desc.spacing;
+            report->origin = desc.origin;
+            if( m_impl->simulation )
+            {
+                const terrain::water_tiles& tiles = m_impl->simulation->tiles();
+                report->tiles = m_impl->simulation->report();
+                report->tiles_x = tiles.tiles_x();
+                report->tiles_z = tiles.tiles_z();
+                report->statistics = m_impl->simulation->statistics();
+                report->warm_up_remaining = m_impl->simulation->warm_up_remaining();
+            }
+            std::lock_guard lock( m_impl->report_mutex );
+            m_impl->report = std::move( report );
         }
         else
         {

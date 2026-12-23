@@ -25,12 +25,19 @@ namespace ne::terrain
         return n;
     }
 
-    void water_tiles::set_kept( std::vector<u32> tiles )
+    void water_tiles::set_source_tiles( std::vector<u32> tiles )
     {
         std::ranges::sort( tiles );
         tiles.erase( std::unique( tiles.begin(), tiles.end() ), tiles.end() );
-        m_kept = std::move( tiles );
+        m_source_tiles = std::move( tiles );
         wake_all();
+    }
+
+    void water_tiles::set_shore_tiles( std::vector<u32> tiles )
+    {
+        std::ranges::sort( tiles );
+        tiles.erase( std::unique( tiles.begin(), tiles.end() ), tiles.end() );
+        m_shore_tiles = std::move( tiles );
     }
 
     void water_tiles::set_excluded( std::vector<u8> excluded )
@@ -125,9 +132,13 @@ namespace ne::terrain
                 want_around( t );
             }
         }
-        for( const u32 t : m_kept )
+        for( const u32 t : m_source_tiles )
         {
             want_around( t );
+        }
+        for( const u32 t : m_shore_tiles )
+        {
+            wanted[ t ] = 1;
         }
         for( const u32 t : std::vector<u32>( m_live ) )
         {
@@ -169,6 +180,24 @@ namespace ne::terrain
             sum += m_sleep[ s ].asleep ? double( m_status[ s ].drain ) : 0.0;
         }
         return sum;
+    }
+
+    std::vector<water_tile_report> water_tiles::report() const
+    {
+        std::vector<water_tile_report> out;
+        out.reserve( m_live.size() );
+        for( const u32 t : m_live )
+        {
+            const u32 s = m_slot[ t ];
+            out.push_back( { .tile = t,
+                             .awake = !m_sleep[ s ].asleep,
+                             .source = std::ranges::find( m_source_tiles, t ) != m_source_tiles.end(),
+                             .shore = std::ranges::find( m_shore_tiles, t ) != m_shore_tiles.end(),
+                             .calm = m_sleep[ s ].calm,
+                             .wakes = m_sleep[ s ].wakes,
+                             .status = m_status[ s ] } );
+        }
+        return out;
     }
 
     void water_tiles::wake_tile( u32 t )

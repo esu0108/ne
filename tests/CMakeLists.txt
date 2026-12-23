@@ -205,6 +205,9 @@ ne_add_test( ne_runtime_tests
     runtime/renderer/scene_raytracing_tests.cpp
     runtime/renderer/temporal_tests.cpp
     runtime/renderer/terrain_tests.cpp
+    runtime/renderer/grass_rings_tests.cpp
+    runtime/renderer/water_waves_tests.cpp
+    runtime/renderer/terrain_virtual_texture_tests.cpp
     runtime/renderer/gpu_shallow_water_tests.cpp
     runtime/renderer/shallow_water_tests.cpp
     runtime/renderer/foliage_tests.cpp
