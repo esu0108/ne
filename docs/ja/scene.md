@@ -11,17 +11,17 @@
 
 ## ヘッダー
 
-- [`ne/scene/camera.h`](#ne-scene-camera-h) — カメラと、カメラの操作(飛べるカメラ・三人称のカメラ・見下ろすカメラ)
+- [`ne/scene/camera.h`](#ne-scene-camera-h) — カメラと、カメラの操作(飛べるカメラ・三人称のカメラ)
 - [`ne/scene/component_changes.h`](#ne-scene-component_changes-h) — コンポーネントが変わったエンティティを記録する
 - [`ne/scene/component_key.h`](#ne-scene-component_key-h) — scene が持つコンポーネントを作る鍵
 - [`ne/scene/component_registry.h`](#ne-scene-component_registry-h) — シーンのファイルに保存するコンポーネントの一覧
 - [`ne/scene/components.h`](#ne-scene-components-h) — シーンの標準のコンポーネント
+- [`ne/scene/ddgi_mode.h`](#ne-scene-ddgi_mode-h) — DDGI のボリュームの更新のしかた
 - [`ne/scene/debug_draw.h`](#ne-scene-debug_draw-h) — デバッグ描画(線で形を描く)
 - [`ne/scene/entity_set.h`](#ne-scene-entity_set-h) — エンティティの集まりの使い方
 - [`ne/scene/entity_state.h`](#ne-scene-entity_state-h) — 1 つのエンティティの中身のコピーと復元(元に戻す)
 - [`ne/scene/frame_schedule.h`](#ne-scene-frame_schedule-h) — 1 フレームのステージ
 - [`ne/scene/hierarchy.h`](#ne-scene-hierarchy-h) — 親子関係とワールドのトランスフォーム
-- [`ne/scene/light_probe_mode.h`](#ne-scene-light_probe_mode-h) — ライトプローブのボリュームの更新のしかた
 - [`ne/scene/particle_types.h`](#ne-scene-particle_types-h) — GPU パーティクルの設定の列挙型
 - [`ne/scene/prefab.h`](#ne-scene-prefab-h) — プレハブのインスタンス
 - [`ne/scene/scene.h`](#ne-scene-scene-h) — シーン(entt::registry と描画の変化の記録)
@@ -33,8 +33,6 @@
 ## `ne/scene/camera.h`
 
 カメラのコンポーネントと、自由に飛べるカメラの操作(fly_camera)、物を追って周りを回る三人称のカメラ(third_person_camera)、地面の上の点を見下ろして動かすカメラ(strategy_camera)。
-
-- `screen_ray( lens, transform, point, viewport )`: 画面の点(物理ピクセル。左上が原点)を通る光線(`camera_ray`。始まりはカメラの位置、向きは長さ 1)。マウスで物や地面を指すのに使う
 
 カメラは transform(位置と向き。スケールは使わない)と camera(レンズ)を持つエンティティ。-Z 方向を向き、+Y が上。描画には、ゲームスレッドでビュー行列とレンズを取り出してフレームパケットで渡す(常駐描画シーンの差分には入らない)。
 
@@ -52,6 +50,17 @@ struct camera
 - `float f_stop = 0.0f` — F値。0 ならピンホール(どこにもピントが合い、ぼけない)
 - `float sensor_height = 0.024f` — センサーの高さ(メートル。35mm 判は 0.024)
 - `glm::mat4 projection( float aspect ) const` — 射影行列(aspect は幅 ÷ 高さ)
+
+### `ne::scene::camera_ray`(構造体)
+
+```cpp
+struct camera_ray
+```
+
+光線(direction は長さ 1)
+
+- `glm::vec3 origin = glm::vec3( 0.0f )`
+- `glm::vec3 direction = glm::vec3( 0.0f, 0.0f, -1.0f )`
 
 ### `ne::scene::fly_camera`(構造体)
 
@@ -135,11 +144,11 @@ struct strategy_camera
 - `glm::vec3 focus = glm::vec3( 0.0f )` — 見る点(ワールド。y は地面に合わせる)
 - `float yaw = 0.0f` — ラジアン。0 で -Z を向く(カメラは見る点の +Z 側)
 - `float pitch = glm::radians( -50.0f )` — 上下の向き(ラジアン。負で見下ろす)
-- `float min_pitch = glm::radians( -88.0f )` — 見下ろす角度の下限(ラジアン)
-- `float max_pitch = glm::radians( -10.0f )` — 寝かせる角度の上限(ラジアン)
+- `float min_pitch = glm::radians( -88.0f )`
+- `float max_pitch = glm::radians( -10.0f )`
 - `float distance = 600.0f` — 見る点からカメラまでの距離(メートル。ズームで変わる)
-- `float min_distance = 30.0f` — 近づける距離の下限(m)
-- `float max_distance = 6000.0f` — 離れる距離の上限(m)
+- `float min_distance = 30.0f`
+- `float max_distance = 6000.0f`
 - `float zoom_step = 1.2f` — ズーム 1 段で距離を割る(寄る)・掛ける(引く)倍率
 - `float pan_speed = 1.0f` — 見る点を動かす速さ(距離 × これ メートル / 秒。遠いほど速い)
 - `float drag_scale = 1.0f` — ドラッグで動かす量(画面の高さ分のドラッグで、見えている地面の高さ分 × これ)
@@ -151,7 +160,7 @@ struct strategy_camera
 - `glm::vec2 bounds_max = glm::vec2( 1.0e9f )`
 - `float current_distance = 0.0f` — 動かしている間の状態(保存しない) 滑らかに追いついている距離
 - `bool tracking = false` — current_distance と focus の高さが決まっている(置き直したら false にする)
-- `glm::quat rotation() const` — 今の向き(ヨーとピッチから)
+- `glm::quat rotation() const`
 
 ### `ne::scene::strategy_camera_input`(構造体)
 
@@ -171,6 +180,7 @@ strategy_camera を動かす操作の量(1 フレーム分)
 ### 関数・定数・型の別名・マクロ
 
 - `glm::mat4 view_matrix( const transform& t )` — ワールド → ビュー(transform の位置と回転の逆。スケールは無視する)
+- `camera_ray screen_ray( const camera& lens, const transform& t, glm::vec2 point, glm::vec2 viewport )` — 画面の点 point(物理ピクセル。左上が原点)を通る光線。viewport は画面の大きさ、t はカメラのワールドの位置と向き(マウスで物や地面を指す。始まりはカメラの位置)
 - `bool move_fly_camera( fly_camera& fly, transform& t, const fly_camera_input& input, float delta_time )` — 1 つのカメラを操作の量で動かす(エンティティでないカメラにも使える。エディタの視点など)。位置か向きが変われば true
 - `void update_fly_cameras( entt::registry& registry, const fly_camera_input& input, float delta_time )` — fly_camera を持つカメラを操作の量で動かし(move_fly_camera())、変わったものだけ transform を patch する
 - `using camera_obstruction = std::function<float( const glm::vec3& from, const glm::vec3& to, float radius, entt::entity ignore )>` — 中心(from)からカメラの場所(to)へ半径 radius の球を動かしたとき、進める割合(0〜1。何も無ければ 1)。ignore(追うもの)には当たらない。物理の球のキャストで作る(app::physics_module::camera_obstruction())。scene は物理を知らないので関数で受け取る
@@ -445,18 +455,33 @@ struct lightmap_instance
 - `u32 page = 0` — ページの番号
 - `glm::vec4 scale_offset = glm::vec4( 1.0f, 1.0f, 0.0f, 0.0f )` — メッシュのライトマップの UV → ページの UV の倍率(xy)とずれ(zw)
 
-### `ne::scene::light_probe_volume`(構造体)
+### `ne::scene::ddgi_volume`(構造体)
 
 ```cpp
-struct light_probe_volume
+struct ddgi_volume
 ```
 
-ライトプローブのボリューム(ディフューズの間接光。ne/render/light_probes.h)。ボリュームはエンティティのローカルの [-size/2, size/2]。プローブの間隔は自動(GPU のバッファを最大まで使うように、すべてのボリュームから 1 つ決める)。描画が使うのは max_light_probe_volumes 個まで。probes はインデックス(.nprobes。render::light_probe_assets で取得する)。空か、ボリュームの配置・大きさ・数がファイルと違えば実行中に GPU でベイクする(ne.light_probes)。その後は静的な物が足された・消された・動いたときだけ近くを描き直す。広いボリュームはカメラの近くのブリック(4³ のプローブ)だけを読み込んで使う。mode は ne/scene/light_probe_mode.h
+DDGI のボリューム(ディフューズの間接光。ne/render/ddgi.h)。ボリュームはエンティティのローカルの [-size/2, size/2]。プローブの間隔は自動(GPU のバッファを最大まで使うように、すべてのボリュームから 1 つ決める)。描画が使うのは max_ddgi_volumes 個まで。probes はインデックス(.nddgi。render::ddgi_assets で取得する)。空か、ボリュームの配置・大きさ・数がファイルと違えば実行中に GPU でベイクする(ne.ddgi)。その後は静的な物が足された・消された・動いたときだけ近くを描き直す。広いボリュームはカメラの近くのブリック(4³ のプローブ)だけを読み込んで使う。mode は ne/scene/ddgi_mode.h
 
 - `glm::vec3 size = glm::vec3( 8.0f, 4.0f, 8.0f )` — ボリュームの大きさ(m。ローカル)
-- `light_probe_mode mode = light_probe_mode::baked` — 更新のしかた
-- `asset::asset<render::light_probe_data> probes` — ベイクの結果
+- `ddgi_mode mode = ddgi_mode::baked` — 更新のしかた
+- `asset::asset<render::ddgi_data> probes` — ベイクの結果
 - `bool enabled = true` — 使う
+
+### `ne::scene::irradiance_volume`(構造体)
+
+```cpp
+struct irradiance_volume
+```
+
+照度のボリューム(ディフューズの間接光。ne/render/irradiance_volume.h)。光が変わらない場面で、ライトマップと組んで動的な物とライトマップの無い物を照らす。ボリュームはエンティティのローカルの [-size/2, size/2]。プローブはレベル 0 を coarse_spacing、静的な物から surface_distance 以内を fine_spacing まで細かくする。data はベイクした値(.nirvol)
+
+- `glm::vec3 size = glm::vec3( 16.0f, 8.0f, 16.0f )` — ボリュームの大きさ(メートル)
+- `float coarse_spacing = 8.0f` — レベル 0 のプローブの間隔(メートル)
+- `float fine_spacing = 1.0f` — 一番細かいプローブの間隔(メートル)
+- `float surface_distance = 2.0f` — 静的な物からこの距離(メートル)以内を細かくする
+- `asset::asset<render::irradiance_volume_data> data` — ベイクした値(.nirvol)
+- `bool enabled = true` — 使うか
 
 ### `ne::scene::particle_color_key`(構造体)
 
@@ -524,13 +549,30 @@ GPU パーティクルを出す(app::particle_module。ne/render/particles.h)。
 - `bool flipbook_random_start = false` — fps のとき: 始めのコマをパーティクルごとにばらす
 - `particle_blend blend = particle_blend::additive` — 混ぜ方(加算かアルファ)
 - `float soft_distance = 0.2f` — 後ろの面に近い所を薄くする幅(m。0 なら薄くしない)
-- `bool lit = false` — 光を受ける(太陽・影・ライトプローブか環境光)。色は散らす割合になる
+- `bool lit = false` — 光を受ける(太陽・影・DDGI か環境光)。色は散らす割合になる
 - `float scattering = 0.0f` — 光を受けるとき: 光の散らばり方の偏り(−0.9〜0.9。正なら逆光で明るい)
 - `float emission = 0.0f` — 光を受けるとき: 光と関係なく出す明るさ(色に掛ける)
 
 ### 関数・定数・型の別名・マクロ
 
 - `transform interpolate( const transform& a, const transform& b, float alpha )` — a から b へ alpha(0〜1)だけ進めた transform(位置とスケールは線形、回転は球面線形補間。回転は近い向きを通る)。固定タイムステップの前後2つの状態から、描く状態を作るのに使う(scene::simulation)
+
+<a id="ne-scene-ddgi_mode-h"></a>
+
+## `ne/scene/ddgi_mode.h`
+
+DDGI のボリュームの更新のしかた(ddgi_mode)。scene と render が同じ型を使う。
+
+### `ne::scene::ddgi_mode`(列挙)
+
+```cpp
+enum class ddgi_mode : u8
+```
+
+DDGI のボリュームの更新のしかた(scene::ddgi_volume::mode。描画は render::ddgi_mode として同じ型を使う)
+
+- `baked` — 太陽が動かないシーン向け: ベイクして保存し、光や静的な物が変わったときだけベイクし直す
+- `dynamic` — 太陽が動くシーン向け: 光が変わっている間、カメラに近いプローブから少しずつ撮り直して前の値と混ぜ続ける
 
 <a id="ne-scene-debug_draw-h"></a>
 
@@ -824,23 +866,6 @@ class world_transform final : pinned_component
 - `transform world_pose( const entt::registry& registry, entt::entity entity )` — ワールド空間のトランスフォーム(親をたどって求める)
 - `glm::mat4 parent_world_matrix( const entt::registry& registry, entt::entity entity )` — 親のワールドの行列(親が無ければ単位行列)
 
-<a id="ne-scene-light_probe_mode-h"></a>
-
-## `ne/scene/light_probe_mode.h`
-
-ライトプローブのボリュームの更新のしかた(light_probe_mode)。scene と render が同じ型を使う。
-
-### `ne::scene::light_probe_mode`(列挙)
-
-```cpp
-enum class light_probe_mode : u8
-```
-
-ライトプローブのボリュームの更新のしかた(scene::light_probe_volume::mode。描画は render::light_probe_mode として同じ型を使う)
-
-- `baked` — 太陽が動かないシーン向け: ベイクして保存し、光や静的な物が変わったときだけベイクし直す
-- `dynamic` — 太陽が動くシーン向け: 光が変わっている間、カメラに近いプローブから少しずつ撮り直して前の値と混ぜ続ける
-
 <a id="ne-scene-particle_types-h"></a>
 
 ## `ne/scene/particle_types.h`
@@ -1057,7 +1082,7 @@ struct render_instance_update
 - `asset::asset<render::gpu_mesh> mesh` — メッシュ
 - `std::vector<asset::asset<render::gpu_material>> materials` — サブメッシュごとの差し替え(mesh_renderer::materials)
 - `bool cast_shadows = true` — 影を落とす
-- `bool static_object = false` — 静的な物(ライトマップ・ライトプローブのベイクに入る)
+- `bool static_object = false` — 静的な物(ライトマップ・ DDGI のベイクに入る)
 - `std::optional<lightmap_instance> lightmap` — ライトマップの割り当て(scene::lightmap_instance を持つもの)
 
 ### `ne::scene::skin_update`(構造体)

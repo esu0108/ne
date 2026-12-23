@@ -8,7 +8,7 @@ The application framework. Holds `runtime`, which creates and destroys engine co
 2. Write a game that derives from `application` and pass it to `app::run()` (`application.h`).
 3. `app::run()` processes frame N on the game thread, frame N-1 on the render thread and frame N-2 on the GPU in parallel (`frame_pipeline.h`).
 
-**Modules**: ambient lighting, light probes, lightmaps, animation, audio, physics, navigation and particles derive from `runtime_module`. Add only the ones you use to `runtime_desc::modules`. Code of modules you do not add stays out of the executable (`runtime_module.h`).
+**Modules**: ambient lighting, DDGI, lightmaps, irradiance volumes, animation, audio, physics, navigation and particles derive from `runtime_module`. Add only the ones you use to `runtime_desc::modules`. Code of modules you do not add stays out of the executable (`runtime_module.h`).
 
 ```cpp
 desc.modules = { &ne::app::environment_module::type, &ne::app::animation_module::type };
@@ -26,18 +26,18 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/asset_reloader.h`](#ne-app-asset_reloader-h) — Asset hot reloading (only when playing from the editor)
 - [`ne/app/audio_module.h`](#ne-app-audio_module-h) — Audio module
 - [`ne/app/camera_input.h`](#ne-app-camera_input-h) — Builds camera control amounts from input
+- [`ne/app/ddgi_module.h`](#ne-app-ddgi_module-h) — DDGI module
 - [`ne/app/environment_module.h`](#ne-app-environment_module-h) — Environment lighting (IBL) and background module
+- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — The foliage module
 - [`ne/app/frame_pipeline.h`](#ne-app-frame_pipeline-h) — Three-stage frame pipeline (game, render, GPU)
 - [`ne/app/game_input.h`](#ne-app-game_input-h) — Builds actions from the game's input bindings (.ninput)
 - [`ne/app/gpu_work.h`](#ne-app-gpu_work-h) — Requests GPU work from outside the render thread
 - [`ne/app/input_focus.h`](#ne-app-input_focus-h) — Splits each frame's input between UI and the game
-- [`ne/app/light_probe_module.h`](#ne-app-light_probe_module-h) — Light probe module
+- [`ne/app/irradiance_volume_module.h`](#ne-app-irradiance_volume_module-h) — Irradiance volume module
 - [`ne/app/lighting.h`](#ne-app-lighting-h) — Builds render lights from the scene's light components
 - [`ne/app/lightmap_module.h`](#ne-app-lightmap_module-h) — Lightmap module
 - [`ne/app/nav_module.h`](#ne-app-nav_module-h) — Navigation module
 - [`ne/app/particle_module.h`](#ne-app-particle_module-h) — GPU particle module
-- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — The terrain module
-- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — The foliage module
 - [`ne/app/physics_module.h`](#ne-app-physics_module-h) — Physics module
 - [`ne/app/pipeline_file.h`](#ne-app-pipeline_file-h) — Reads render pipeline files (.nrp)
 - [`ne/app/runtime.h`](#ne-app-runtime-h) — Creates and destroys the engine's subsystems in a fixed order
@@ -46,6 +46,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/scene_loading.h`](#ne-app-scene_loading-h) — Loads scene files (.nscene)
 - [`ne/app/standard_pipeline.h`](#ne-app-standard_pipeline-h) — The standard render pipeline and the features and modules it uses
 - [`ne/app/sub_windows.h`](#ne-app-sub_windows-h) — Tool windows (sub-windows that draw only UI)
+- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — The terrain module
 - [`ne/app/ui_font_faces.h`](#ne-app-ui_font_faces-h) — Loads fonts from @font-face in .nss
 - [`ne/app/ui_fonts.h`](#ne-app-ui_fonts-h) — Screen UI fonts (from ne's language and font catalog)
 - [`ne/app/ui_images.h`](#ne-app-ui_images-h) — Loads textures for images in .nui
@@ -105,7 +106,7 @@ Game thread: reads input, measures time, advances the fixed-step clock (runtime:
                   late_game  : application::late_update() → registered functions
                   audio      : registered functions (audio::register_systems() of app::audio_module)
                 Then puts the scene delta (scene::extract_changes()) and lighting (lighting_from()) into the packet, and calls modules' extract()
-                (runtime_module.h; skin deformation, ambient lighting, light probes, ...).
+                (runtime_module.h; skin deformation, ambient lighting, DDGI probes, ...).
 Render thread:   receives loaded meshes and textures (and module assets) and applies the delta to the GPU scene.
                 Handles resizing, waiting while minimized, HDR switching and display information, builds a render_view from the packet, and draws.
                 After drawing, returns a render_result to the game thread (frame_context::rendered in the next update()).
@@ -198,7 +199,7 @@ One frame of values passed from the game thread to the render thread (scene delt
 - `glm::mat4 view = glm::mat4( 1.0f )` — View matrix
 - `scene::camera lens` — Camera lens (the render thread sets the aspect ratio from the swap chain)
 - `std::array<float, 4> background = { 0.0016f, 0.0021f, 0.0032f, 1.0f }` — Clear color (linear)
-- `render::view_parameters parameters` — Input to render features (looked up by type; becomes the drawn view's parameters). ui::ui_overlay, ui::world_ui_panels, render::lod_settings, render::output_settings, render::picking (ne.pick), render::light_probe_readback / light_probe_bake / light_probe_invalidations (ne.light_probes), ... Results come in render_result::outputs
+- `render::view_parameters parameters` — Input to render features (looked up by type; becomes the drawn view's parameters). ui::ui_overlay, ui::world_ui_panels, render::lod_settings, render::output_settings, render::picking (ne.pick), render::ddgi_readback / ddgi_bake / ddgi_invalidations (ne.ddgi), ... Results come in render_result::outputs
 - `bool hdr = false` — Want HDR10 output (becomes HDR10 only when the monitor's HDR is enabled)
 - `std::vector<pipeline_parameter> pipeline_parameters` — Changes feature parameters at run time. Before the render thread draws this frame, runtime::pipeline().set_parameter() is applied in insertion order (failures logged; changed values persist into later frames). Add or remove features through runtime::pipeline() while creating the application
 - `std::vector<pipeline_rebuild> pipeline_rebuilds` — Before parameter changes, in insertion order (rebuilt views are redrawn)
@@ -228,7 +229,7 @@ The result of one frame that the render thread finished drawing
 - `u32 height = 0` — Drawn height (pixels)
 - `bool hdr = false` — Output HDR10
 - `rhi::display_info display` — Monitor information
-- `render::view_outputs outputs` — Render feature results (looked up by type; view_outputs of renderer::render()). render::pick_hits (ne.pick), render::light_probe_snapshots / light_probe_bake_results (ne.light_probes), ... They appear a few frames after the requesting frame
+- `render::view_outputs outputs` — Render feature results (looked up by type; view_outputs of renderer::render()). render::pick_hits (ne.pick), render::ddgi_snapshots / ddgi_bake_results (ne.ddgi), ... They appear a few frames after the requesting frame
 - `std::vector<render::view_outputs> offscreen_outputs` — In frame_packet::offscreen_views order (empty for views not drawn)
 - `render::view_outputs frame_outputs` — View-independent results (render_feature::publish_frame(); from features of all pipelines; render::lightmap_bake_results, environment_capture_results, ... work that finishes in a frame after the requesting view)
 
@@ -371,21 +372,58 @@ scene::update_third_person_cameras( registry, app::third_person_camera_input_fro
 - The free-flying camera (for the editor and debugging) is built from the keyboard and mouse state (its bindings are fixed in fly_camera_input_from())
 - Game cameras are built from the game's input bindings (actions in .ninput). Action names are the same for every camera, and each camera reads only the ones it uses (each *_camera_input_from() lists them):
 
-| Action | Kind | Meaning | Example |
-| --- | --- | --- | --- |
-| camera_look | 2 axes | Rotate by mouse movement | `camera_look mouse.delta` |
-| camera_turn | 2 axes | Rotate with a stick | `camera_turn pad.right_stick` |
-| camera_zoom | 1 axis | Zoom in and out (positive zooms in) | `camera_zoom mouse.wheel` |
-| camera_pan | 2 axes | Move the look point (right and forward are positive) | `camera_pan pad.left_stick` |
-| camera_rotate | 1 axis | Rotate with keys (positive turns right) | `camera_rotate key.e` / `camera_rotate key.q -` |
-| camera_orbit | Button | Rotate with camera_look only while held | `camera_orbit mouse.right` |
-| camera_drag | Button | While held, grab and move the ground with camera_look | `camera_drag mouse.middle` |
+```
+camera_look    2 axes   rotate by the mouse movement                            e.g. camera_look mouse.delta
+camera_turn    2 axes   rotate with a stick                                     e.g. camera_turn pad.right_stick
+camera_zoom    1 axis   zoom in and out (positive zooms in)                     e.g. camera_zoom mouse.wheel
+camera_pan     2 axes   move the look-at point (right and forward are positive) e.g. camera_pan pad.left_stick
+camera_rotate  1 axis   rotate with keys (positive turns right)                 e.g. camera_rotate key.e / camera_rotate key.q -
+camera_orbit   button   rotate with camera_look only while held                 e.g. camera_orbit mouse.right
+camera_drag    button   while held, grab the ground with camera_look and move   e.g. camera_drag mouse.middle
+```
 
 ### Functions, constants, type aliases and macros
 
-- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — The free-flying camera (scene::fly_camera). Its bindings are fixed here (close to the Unreal Engine viewport): right-drag to rotate, W A S D to move, E Q to move down and up (world up), Shift to go faster, and the wheel to change the speed. While the UI uses the keys, pass an input_state with the keys cleared (the mouse and wheel still work)
+- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — Free-flying camera (scene::fly_camera). The bindings are fixed here (close to the Unreal Engine viewport): right-drag to rotate, W A S D to move, E Q to go up and down (world up), Shift to go faster, and the wheel changes the movement speed. While the UI uses the keys, pass an input_state with the keys cleared (the mouse and wheel still work)
 - `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — The third-person camera (scene::third_person_camera). Reads camera_look, camera_turn and camera_zoom
 - `scene::strategy_camera_input strategy_camera_input_from( const platform::input_actions& actions, float viewport_height ) noexcept` — The camera that looks down at the ground (scene::strategy_camera). Reads camera_pan, camera_rotate, camera_turn (x rotates) and camera_zoom, and camera_look while camera_orbit or camera_drag is held. viewport_height is the screen height (physical pixels; used for the amount of ground dragging)
+
+<a id="ne-app-ddgi_module-h"></a>
+
+## `ne/app/ddgi_module.h`
+
+DDGI module (runtime_module.h; used with the render feature ne.ddgi).
+
+```cpp
+desc.modules.push_back( &ne::app::ddgi_module::type );
+registry.emplace<scene::ddgi_volume>( e, scene::ddgi_volume{ .size = …, .probes = rt.module<app::ddgi_module>().assets().load( id ) } );
+```
+
+- Holds storage for indices (.nddgi) and bricks (.nddgibrick) and finishes loading on the render thread.
+- Registers the component scene::ddgi_volume and the index loader with runtime::components().
+- Passes the scene's enabled volumes as render::ddgi_volumes. Readbacks, full bakes and reported changes are put by the app in frame_packet::parameters (render::ddgi_readback / ddgi_bake / ddgi_invalidations). Results are render::ddgi_snapshots / ddgi_bake_results in render_result::outputs.
+
+### `ne::app::ddgi_module`(class)
+
+```cpp
+class ddgi_module final : public runtime_module
+```
+
+DDGI module
+
+- `static const module_type type` — Module type (put in runtime_desc::modules)
+- `explicit ddgi_module( runtime& rt )` — Creates it with a runtime (created by the runtime)
+- `render::ddgi_assets& assets() noexcept` — Index storage (load() from any thread). Bricks are loaded by ne.ddgi on the render thread
+- `void extract( const module_extract_context& context ) override` — Game thread. Collects what is passed to rendering into the packet
+- `void update_assets() override` — Render thread. Finishes loaded assets
+- `void prepare_view( u32 packet_index, render::render_view& view ) override` — Render thread. Puts packet values into the view
+- `u32 loading_count() const override` — Number of assets loading
+- `u64 asset_revision() const override` — Number of times loaded assets were replaced
+
+### Functions, constants, type aliases and macros
+
+- `void ddgi_volumes_from( const entt::registry& registry, std::vector<render::ddgi_volume>& out )` — The scene's enabled volumes (those with transform; in entity order). Rebuilds out (storage reused)
+- `std::vector<render::ddgi_volume> ddgi_volumes_from( const entt::registry& registry )` — Collects the scene's DDGI volumes
 
 <a id="ne-app-environment_module-h"></a>
 
@@ -423,6 +461,42 @@ Ambient lighting module
 
 - `void register_environment_components( scene::component_registry& components )` — Registers scene::environment_light and scene::environment_capture (used by environment_module; the environment loader is registered separately)
 - `std::optional<render::environment_lighting> environment_from( const entt::registry& registry )` — The scene's first environment_light (no value if none)
+
+<a id="ne-app-foliage_module-h"></a>
+
+## `ne/app/foliage_module.h`
+
+The module for trees and other plants (runtime_module.h). Lives in ne_app and links ne_terrain PRIVATE (games that use the foliage header ne/terrain/foliage.h link ne_terrain and register the render features with terrain::register_features()).
+
+```cpp
+desc.modules.push_back( &ne::app::foliage_module::type );
+auto& foliage = rt.module<ne::app::foliage_module>();
+foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
+foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
+foliage.set().modify_chunk( chunk, []( std::span<ne::terrain::foliage_instance> trees ) { trees[ 0 ].scale = 0.0f; } );
+```
+
+- Modify set() on the game thread. extract() collects the changed chunks and passes them to the render thread (nothing is lost on frames that are not rendered)
+- Render thread (prepare_view): applies changes to terrain::gpu_foliage. Once all LOD meshes of a kind have loaded, LODs without a material load the mesh's default material. Puts terrain::foliage_view in the view's parameters (kinds_revision advances when the kinds or their loading state change)
+- Clearing the scene (runtime::clear_scene()) also removes the foliage. Foliage is not saved in scene files (the game creates it)
+
+### `ne::app::foliage_module`(class)
+
+```cpp
+class foliage_module final : public runtime_module
+```
+
+- `static const module_type type`
+- `explicit foliage_module( runtime& rt )`
+- `terrain::foliage_set& set() noexcept` — All plants (game thread)
+- `terrain::foliage_look& look() noexcept` — Overall look (game thread; from the next frame)
+- `void set_kinds( std::vector<terrain::foliage_kind> kinds )` — Kinds (in the order of foliage_instance::kind; game thread; from the next frame)
+- `void extract( const module_extract_context& context ) override`
+- `void prepare_view( u32 packet_index, render::render_view& view ) override`
+- `u32 loading_count() const override`
+- `u64 asset_revision() const override`
+- `void clear_scene() override`
+- `void release_scene() override`
 
 <a id="ne-app-frame_pipeline-h"></a>
 
@@ -502,7 +576,8 @@ Reads the game's input bindings (.ninput) and builds actions from input remainin
 - `static result<std::unique_ptr<game_input>> create( runtime& rt, std::string_view source )` — Reads bindings by source file name and creates it
 - `static result<std::unique_ptr<game_input>> create( runtime& rt )` — From input in runtime settings. Error if settings or bindings are missing
 - `void update( frame_context& frame )` — Reloads (if changed) → builds actions from input remaining after UI takes its share
-- `platform::input_actions& actions() noexcept` — Actions (a const overload is also available)
+- `platform::input_actions& actions() noexcept` — Actions
+- `const platform::input_actions& actions() const noexcept`
 - `bool down( std::string_view action ) const noexcept` — The action's input is held
 - `bool pressed( std::string_view action ) const noexcept` — The action's input was pressed this frame
 - `bool released( std::string_view action ) const noexcept` — The action's input was released this frame
@@ -576,48 +651,49 @@ Decides each frame which UI uses the pointer, keyboard and gamepad
 - `platform::gamepad_states game_gamepads() const` — Gamepads with the UI's share removed (if taken, only connection status remains; buttons, sticks and triggers become 0)
 - `void apply( platform::window& window )` — Called by app::run() after late_update()
 
-<a id="ne-app-light_probe_module-h"></a>
+<a id="ne-app-irradiance_volume_module-h"></a>
 
-## `ne/app/light_probe_module.h`
+## `ne/app/irradiance_volume_module.h`
 
-Light probe module (runtime_module.h; used with the render feature ne.light_probes).
-
-```cpp
-desc.modules.push_back( &ne::app::light_probe_module::type );
-registry.emplace<scene::light_probe_volume>( e, scene::light_probe_volume{ .size = …, .probes = rt.module<app::light_probe_module>().assets().load( id ) } );
-```
-
-- Holds storage for indices (.nprobes) and bricks (.nbrick) and finishes loading on the render thread.
-- Registers the component scene::light_probe_volume and the index loader with runtime::components().
-- Passes the scene's enabled volumes as render::light_probe_volumes. Readbacks, full bakes and reported changes are put by the app in frame_packet::parameters (render::light_probe_readback / light_probe_bake / light_probe_invalidations). Results are render::light_probe_snapshots / light_probe_bake_results in render_result::outputs.
-
-### `ne::app::light_probe_module`(class)
+Irradiance volume module (runtime_module.h).
 
 ```cpp
-class light_probe_module final : public runtime_module
+desc.modules.push_back( &ne::app::irradiance_volume_module::type );
+registry.emplace<scene::irradiance_volume>( e, scene::irradiance_volume{ .size = …,
+                                            .data = rt.module<app::irradiance_volume_module>().assets().load( id ) } );
 ```
 
-Light probe module
+- Holds the storage for baked data (.nirvol).
+- Registers the component scene::irradiance_volume and the functions that read its values with runtime::components().
+- Passes the data of the scene's enabled volumes as render::irradiance_volumes (ne.irradiance_volume draws them at the placement they were baked at).
+- irradiance_volume_shape_of() makes the shape from the component (the editor uses it for baking and for comparing with the bake).
+
+### `ne::app::irradiance_volume_module`(class)
+
+```cpp
+class irradiance_volume_module final : public runtime_module
+```
+
+Irradiance volume module
 
 - `static const module_type type` — Module type (put in runtime_desc::modules)
-- `explicit light_probe_module( runtime& rt )` — Creates it with a runtime (created by the runtime)
-- `render::light_probe_assets& assets() noexcept` — Index storage (load() from any thread). Bricks are loaded by ne.light_probes on the render thread
-- `void extract( const module_extract_context& context ) override` — Game thread. Collects what is passed to rendering into the packet
+- `explicit irradiance_volume_module( runtime& rt )` — Creates it with a runtime (created by the runtime)
+- `render::irradiance_volume_assets& assets() noexcept` — Storage for the data (load() from any thread)
+- `void extract( const module_extract_context& context ) override` — Game thread. Collects the current placement and data of enabled volumes into the packet
 - `void update_assets() override` — Render thread. Finishes loaded assets
-- `void prepare_view( u32 packet_index, render::render_view& view ) override` — Render thread. Puts packet values into the view
+- `void prepare_view( u32 packet_index, render::render_view& view ) override` — Render thread. Puts the packet's volumes in the view as render::irradiance_volumes
 - `u32 loading_count() const override` — Number of assets loading
 - `u64 asset_revision() const override` — Number of times loaded assets were replaced
 
 ### Functions, constants, type aliases and macros
 
-- `void light_probe_volumes_from( const entt::registry& registry, std::vector<render::light_probe_volume>& out )` — The scene's enabled volumes (those with transform; in entity order). Rebuilds out (storage reused)
-- `std::vector<render::light_probe_volume> light_probe_volumes_from( const entt::registry& registry )` — Collects the scene's light probe volumes
+- `render::irradiance_volume_shape irradiance_volume_shape_of( const scene::irradiance_volume& volume, const glm::mat4& world ) noexcept` — Makes the volume shape from the component volume and its entity's world matrix world
 
 <a id="ne-app-lighting-h"></a>
 
 ## `ne/app/lighting.h`
 
-Builds render lights (render::directional_light, an array of render::local_light) from the scene's light components (scene::directional_light, scene::ambient_light, scene::point_light, scene::spot_light). Environment maps and light probes are passed by modules (app::environment_module, app::light_probe_module). scene does not know rendering, so the conversion lives here. Called by app::run() every frame after update().
+Builds render lights (render::directional_light, an array of render::local_light) from the scene's light components (scene::directional_light, scene::ambient_light, scene::point_light, scene::spot_light). Environment maps and DDGI are passed by modules (app::environment_module, app::ddgi_module). scene does not know rendering, so the conversion lives here. Called by app::run() every frame after update().
 
 Current rendering uses one directional light. If there are two or more, the first (in entity order) is used. Without light entities, the defaults of render::directional_light.
 
@@ -726,51 +802,6 @@ Navigation module
 - `u32 loading_count() const override` — Number of assets loading
 - `u64 asset_revision() const override` — Number of times loaded assets were replaced
 - `void clear_scene() override` — After all scene entities are destroyed, clears state connected to the scene
-
-<a id="ne-app-foliage_module-h"></a>
-
-## `ne/app/foliage_module.h`
-
-The module for plants (trees and so on). It lives in ne_app and links ne_terrain PRIVATE (`ne/terrain/foliage.h` in [terrain](terrain.md)).
-
-```cpp
-desc.modules.push_back( &ne::app::foliage_module::type );
-auto& foliage = rt.module<ne::app::foliage_module>();
-foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
-foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
-```
-
-- Edit `set()` on the game thread. `extract()` collects the rewritten chunks and passes them to the render thread (nothing is lost on frames that are not drawn).
-- Render thread (`prepare_view`): applies the changes to `terrain::gpu_foliage`, loads the default slot materials for levels without materials once a kind's meshes have loaded, and puts a `terrain::foliage_view` in the view parameters (advancing `kinds_revision` when the kinds or their loading state change).
-- `set_kinds()` and `look()`: the kinds (in `foliage_instance::kind` order) and the overall look (used from the next frame).
-- Clearing the scene (`runtime::clear_scene()`) also clears the plants. Plants are not stored in scene files.
-
-<a id="ne-app-terrain_module-h"></a>
-
-## `ne/app/terrain_module.h`
-
-The terrain module (runtime_module.h). Lives in ne_app and links ne_terrain privately (games that use the terrain headers link ne_terrain and register the render features with `terrain::register_features()`; see [terrain](terrain.md)).
-
-```cpp
-desc.modules.push_back( &ne::app::terrain_module::type );
-ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
-```
-
-- Edit `field()` on the game thread. `extract()` collects the changed tiles and hands them to the render thread (nothing is lost on frames that are not drawn; every view is redrawn)
-- Render thread (`prepare_view`): applies the changes to `terrain::gpu_terrain` and puts `terrain::terrain_view` into the view's parameters
-- `tree()`: height ranges of the field (pass to `terrain::raycast()`; applies only the tiles edited since the last call)
-- `lod()`, `look()`, `water()` and `overlay()`: LOD selection, the placeholder look, the water look, and the grid and area highlight drawn over the terrain (`terrain::terrain_overlay`) (used from the next frame)
-- `cells()`: per-cell painting (`terrain::cell_paint`, for roads and so on). Edit it on the game thread; changed rows are sent to the renderer. Cleared with the terrain
-- `cover( index )`: per-cell cover weights (`terrain::max_covers` = 3 maps; 0–255; forest floor, moss and so on; blended by `terrain_material::covers[ index ]`, and cover 0 also thins grass; same grid as `cells()`). Edited and sent the same way as `cells()`
-- `canopy()`: per-cell height of the canopy top above the ground (in `terrain::canopy_unit` = 0.25 m; 0 means no canopy). `ne.terrain_canopy` combines it with the forest density cover to dim sky light deeper inside the canopy. Same grid and editing as `cover()`
-- `camera_ground()`: the ground-height function for the top-down camera (`scene::strategy_camera`; the higher of ground and water; call on the game thread)
-- `set_material()`: texture layers (`terrain::terrain_material`; the game loads textures with `rt.textures()`)
-- `set_far_layers( layers )`: far layers (a list of `terrain::far_layer_source`: a `height_field` with heights and water, and an optional cover 0 such as forest density, on any grid; from the inside out, up to `terrain::max_far_layers`; an empty list removes them, and so does clearing the scene). Builds their LOD trees on the game thread and sends them to the render thread. Each layer's hole is the extent of the next inner layer (`field()` for the first), and its LOD factor is the ratio of spacings (`terrain::terrain_far_layer`)
-- `falls()`: the look (`terrain::waterfall_look`) of the waterfalls the water simulation finds (drawn by `ne.terrain_waterfalls`)
-- `set_water_simulation()`: runs water with the shallow water equations (`terrain::gpu_shallow_water`; `ne.terrain_water_simulation` advances it each frame by the scene clock). Takes the sources, the sea, the initial water and the time to run ahead while loading (`warm_up`). Starts after the terrain is sent; an empty setup or `clear_scene()` stops it
-- `set_water_inflow_scale()` and `water_inflow_scale()`: multiplier for the source inflow (heavy rain, drought; 1 is normal). `water_warm_up_remaining()`: seconds of warm-up left (0 when done)
-- `water_snapshot()`: a copy of the simulated water depth (`terrain::water_snapshot`; any thread; for game decisions). `gpu_shallow_water` builds it every `snapshot_settings().interval` frames by reading back only the tiles it has simulated since; nullptr without the simulation. The water of `field()` stays the generated water
-- Clearing the scene (`runtime::clear_scene()`) also clears the terrain. Terrain is not stored in scene files
 
 <a id="ne-app-particle_module-h"></a>
 
@@ -969,7 +1000,7 @@ Creates the engine's features together and destroys them in a fixed order
 - `const frame_pacing& pacing() const noexcept` — runtime_desc::pacing (settle_frames at least 1)
 - `const gpu_timing& measurement() const noexcept` — runtime_desc::measurement (samples at least 1)
 - `scene::frame_schedule& schedule() noexcept` — Frame stages (scene/frame_schedule.h). Register world updates here
-- `scene::component_registry& components() noexcept` — Components saved in scene files (scene/component_registry.h). scene components and mesh/prefab loaders are already registered. Modules register their own (ambient lighting, light probes, animation, audio, physics, navigation) and their asset loaders (skeletons and clips by app::animation_module, sounds by app::audio_module). The app adds game components
+- `scene::component_registry& components() noexcept` — Components saved in scene files (scene/component_registry.h). scene components and mesh/prefab loaders are already registered. Modules register their own (ambient lighting, DDGI, animation, audio, physics, navigation) and their asset loaders (skeletons and clips by app::animation_module, sounds by app::audio_module). The app adds game components
 - `scene::debug_draw& debug_draw() noexcept` — Debug drawing lines (scene/debug_draw.h; added on the game thread). app::run() takes them at the end of the frame and passes them to rendering. To draw them, put ne.debug_draw between ne.tonemap and ne.output in the pipeline's output phase
 - `scene::scene_assets& prefabs() noexcept` — Prefabs (scene files; scene/prefab.h). app::run() applies finished loads and builds prefab instance parts every frame before update(). The loader is already registered in components()
 - `const std::filesystem::path& shader_directory() const noexcept` — Folder of compiled shaders
@@ -991,7 +1022,7 @@ Creates the engine's features together and destroys them in a fixed order
 
 ## `ne/app/runtime_module.h`
 
-Modules added to runtime. Things that take part in the frame flow (ambient light, light probes, animation, audio, physics, navigation) are modules, and only the ones you use are added through runtime_desc::modules. Code for modules you do not add is not referenced anywhere, so it is not linked into the executable.
+Modules added to runtime. Things that take part in the frame flow (ambient light, DDGI, animation, audio, physics, navigation) are modules, and only the ones you use are added through runtime_desc::modules. Code for modules you do not add is not referenced anywhere, so it is not linked into the executable.
 
 ```cpp
 desc.modules = { &ne::app::environment_module::type, &ne::app::animation_module::type };
@@ -1121,13 +1152,13 @@ desc.features = ne::app::register_standard_features;  // only features standard_
 desc.modules = ne::app::standard_modules();
 ```
 
-Deferred lighting (GBuffer → lighting) with shadows, AO, point lights, light probes, ray traced reflections, background (environment, sky and atmosphere), TAA, bloom, auto-exposure, tone mapping, debug drawing lines and UI. Notation and the feature list are in render/render_pipeline.h; add or remove with runtime::pipeline().
+Deferred lighting (GBuffer → lighting) with shadows, AO, point lights, DDGI probes, ray traced reflections, background (environment, sky and atmosphere), TAA, bloom, auto-exposure, tone mapping, debug drawing lines and UI. Notation and the feature list are in render/render_pipeline.h; add or remove with runtime::pipeline().
 
-Unused features do nothing if there is nothing to draw (scenes without point lights, light probe volumes, static acceleration structures (and the ray traced reflections using them), sky and atmosphere, UI, or debug drawing lines).
+Unused features do nothing if there is nothing to draw (scenes without point lights, DDGI volumes, static acceleration structures (and the ray traced reflections using them), sky and atmosphere, UI, or debug drawing lines).
 
 ### Functions, constants, type aliases and macros
 
-- `inline constexpr std::string_view standard_pipeline = R"( prepare scene_upload ne.scene_upload prepare raytracing ne.scene_raytracing opaque opaque ne.gbuffer after_opaque gtao ne.gtao after_opaque shadows ne.directional_shadows after_opaque light_clusters ne.light_clusters after_opaque local_shadows ne.local_shadows after_opaque light_probes ne.light_probes after_opaque lightmaps ne.lightmaps after_opaque reflections ne.reflections lighting lighting ne.lighting after_lighting background ne.environment_background after_lighting atmosphere ne.atmosphere after_lighting taa ne.taa transparent particles ne.particles post_process bloom ne.bloom post_process exposure ne.exposure output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"` — Standard render pipeline definition
+- `inline constexpr std::string_view standard_pipeline = R"( prepare scene_upload ne.scene_upload prepare raytracing ne.scene_raytracing opaque opaque ne.gbuffer after_opaque gtao ne.gtao after_opaque shadows ne.directional_shadows after_opaque light_clusters ne.light_clusters after_opaque local_shadows ne.local_shadows after_opaque ddgi ne.ddgi after_opaque lightmaps ne.lightmaps after_opaque irradiance ne.irradiance_volume after_opaque reflections ne.reflections lighting lighting ne.lighting after_lighting background ne.environment_background after_lighting atmosphere ne.atmosphere after_lighting taa ne.taa transparent particles ne.particles post_process bloom ne.bloom post_process exposure ne.exposure output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"`
 - `void register_standard_features( render::feature_registry& registry )` — Registers the features listed in standard_pipeline (and only those). Register others additionally (ne/render/builtin_features.h)
 - `void register_builtin_features( render::feature_registry& registry )` — Registers all built-in features (render::register_builtin_features() and ne.ui). Built-ins are enough even if the definition (.nrp) is changed in the editor or later. Features are created only when written in the definition, so registration alone does not slow rendering (the executable just gets bigger)
 - `inline constexpr std::string_view forward_pipeline = R"( prepare scene_upload ne.scene_upload after_opaque shadows ne.directional_shadows lighting forward ne.forward after_lighting background ne.environment_background output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"` — Simple forward definition: draws and lights in one pass (ne.forward), draws the environment background, tone maps and outputs. Uses only directional light shadows (remove the shadows line if not needed either). Register features with register_builtin_features()
@@ -1137,7 +1168,7 @@ Unused features do nothing if there is nothing to draw (scenes without point lig
 - `void register_material_preview_features( render::feature_registry& registry )` — Registers the features listed in material_preview_pipeline (and only those)
 - `inline constexpr std::string_view mesh_preview_pipeline = R"( lighting preview ne.mesh_preview after_lighting background ne.environment_background output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output )"` — Mesh preview (the editor's mesh tab): draws the mesh (ne.mesh_preview; render/mesh_preview.h), draws the environment background, tone maps, overlays lines (wireframe, bounds, bones; scene::debug_lines) and outputs. Does not draw the GPU scene
 - `void register_mesh_preview_features( render::feature_registry& registry )` — Registers the features listed in mesh_preview_pipeline (and only those)
-- `std::vector<const module_type*> standard_modules()` — Modules that pass lighting to standard_pipeline features: ambient lighting (app::environment_module), light probes (app::light_probe_module), lightmaps (app::lightmap_module). Sky and atmosphere are ne.atmosphere parameters (no scene component needed). Add app::animation_module too to draw skins and blend shapes
+- `std::vector<const module_type*> standard_modules()` — Modules that feed light to the standard_pipeline features: ambient lighting (app::environment_module), DDGI (app::ddgi_module), lightmaps (app::lightmap_module) and irradiance volumes (app::irradiance_volume_module). Sky and atmosphere are parameters of ne.atmosphere (no scene component needed). To draw skins and blend shapes, also add app::animation_module
 
 <a id="ne-app-sub_windows-h"></a>
 
@@ -1200,6 +1231,59 @@ Manages sub windows (OS windows that draw only UI)
 
 - `using window_id = u32` — Sub window id
 - `inline constexpr window_id no_window = 0` — Id meaning no sub window
+
+<a id="ne-app-terrain_module-h"></a>
+
+## `ne/app/terrain_module.h`
+
+The terrain module (runtime_module.h). Lives in ne_app and links ne_terrain PRIVATE (games that use the terrain headers link ne_terrain and register the render features with terrain::register_features()).
+
+```cpp
+desc.modules.push_back( &ne::app::terrain_module::type );
+ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
+field = ne::terrain::height_field( { .cells_x = 5120, .cells_z = 5120, .spacing = 2.0f } );
+field.modify( field.bounds(), []( ne::u32 x, ne::u32 z, float& h ) { h = ...; } );
+auto hit = ne::terrain::raycast( field, module.tree(), origin, direction );
+```
+
+- Modify field() on the game thread. extract() collects the changed tiles and passes them to the render thread (nothing is lost on frames that are not rendered; all views are redrawn)
+- Render thread (prepare_view): applies the received changes to terrain::gpu_terrain and puts terrain::terrain_view in the view's parameters
+- The water simulation (set_water_simulation()) is owned by the render thread (GPU)
+- Clearing the scene (runtime::clear_scene(), for example when the editor stops playing) also removes the terrain. The terrain is not saved in scene files (the game creates it; saving comes later)
+
+### `ne::app::terrain_module`(class)
+
+```cpp
+class terrain_module final : public runtime_module
+```
+
+- `static const module_type type`
+- `explicit terrain_module( runtime& rt )`
+- `terrain::height_field& field() noexcept` — Terrain heights (game thread). May be replaced (if the size changes, everything is resent)
+- `const terrain::lod_tree& tree()` — Minimum and maximum height of field() (game thread; pass to the raycast terrain::raycast()). If field() was modified since the last call, only the changed tiles are applied before returning
+- `terrain::lod_settings& lod() noexcept` — LOD selection and the placeholder look (game thread; used from the next frame)
+- `terrain::terrain_look& look() noexcept`
+- `terrain::water_look& water() noexcept` — Water look (ne.terrain_water)
+- `terrain::grass_look& grass() noexcept` — Grass look and growth (ne.terrain_grass; grows when enabled)
+- `terrain::terrain_overlay& overlay() noexcept` — Grid and area highlights drawn over the terrain (ne.terrain)
+- `terrain::cell_paint& cells() noexcept` — Per-cell paint layers (roads and so on; game thread; may be replaced; changed rows are sent to the renderer)
+- `terrain::cell_paint& cover( u32 index ) noexcept` — Per-cell cover (index up to terrain::max_covers; 0–255 = 0–1; forest floor, moss and so on; blends terrain_material::covers[ index ] by this weight; cover 0 also reduces grass). Use the same grid as cells() (otherwise it is not drawn). Modification as in cells()
+- `terrain::cell_paint& canopy() noexcept` — Height of the canopy top above the ground per cell (in terrain::canopy_unit; 0 means no canopy). ne.terrain_canopy combines it with the forest density cover and reduces sky light deeper inside the canopy (constant height if absent). Grid and modification as in cover()
+- `scene::strategy_camera_ground camera_ground()` — Ground height used by the top-down camera (scene::strategy_camera) (the higher of ground and water surface; call on the game thread)
+- `void set_material( terrain::terrain_material material )` — Texture layers (terrain/material.h; used from the next frame; the game loads the textures with rt.textures())
+- `terrain::waterfall_look& falls() noexcept` — Look of waterfalls (ne.terrain_waterfalls; found by the water simulation)
+- `void set_far_layers( std::vector<terrain::far_layer_source> layers )` — Far layers (the outside of the main terrain on coarse grids; from the inside, up to terrain::max_far_layers; game thread; an empty list removes them; clear_scene() also removes them; terrain/far_layer.h). A layer's hole is the extent of the next inner layer (field() for the first layer). Heights and the drawn water surface are height_field's heights() and surface(); cover 0 (forest and so on), if present, is blended into the ground. ne.terrain draws the ground and ne.terrain_water the water surface (no shadows, grass, cell paint, covers 1 and 2, or water simulation; terrain::terrain_far_layer)
+- `void set_water_simulation( terrain::water_simulation_setup setup )` — Runs the shallow water simulation (GPU; ne.terrain_water_simulation advances it each frame by the scene clock and writes the water surface to draw). Starts after the terrain has been sent (call again after replacing field(); a setup with no springs, sea or water stops it; clear_scene() also stops it). Water in field() stays the generated water (the simulated water is in water_snapshot())
+- `void set_water_inflow_scale( float scale ) noexcept` — Spring rate multiplier (heavy rain, drought; 1 is normal; from the next frame)
+- `float water_inflow_scale() const noexcept`
+- `float water_warm_up_remaining() const noexcept` — Remaining seconds of the warm-up before starting (water_simulation_setup::warm_up) (0 when done; arrives from the render thread slightly late)
+- `std::unique_ptr<terrain::water_report> take_water_report()`
+- `std::shared_ptr<const terrain::water_snapshot> water_snapshot() const` — Snapshot of the simulated water depth (for game checks; from any thread; nullptr if there is no simulation or it has not been made yet. gpu_shallow_water makes one every snapshot_settings().interval frames, and it arrives from the render thread slightly late)
+- `void extract( const module_extract_context& context ) override`
+- `void prepare_view( u32 packet_index, render::render_view& view ) override`
+- `u64 asset_revision() const override`
+- `void clear_scene() override`
+- `void release_scene() override`
 
 <a id="ne-app-ui_font_faces-h"></a>
 
@@ -1269,16 +1353,16 @@ Screen UI fonts (loads those in the asset folder fonts/)
 
 ## `ne/app/ui_images.h`
 
-app::ui_images: loads textures from .nui <image src="textures/coin.png"/> and registers them in ui::document under the same name (used by ui_screen and the editor preview).
+app::ui_images: loads textures from .nui <image src="textures/coin.png"/> and .nss url( textures/panel.png ) (background and border images) and registers them in ui::document under the same name (used by ui_screen and the editor preview).
 
 ```cpp
 app::ui_images images( rt.assets(), rt.textures() );
-images.request( markup, "ui/main.nui" );          // each time it is reloaded (releases ones no longer used)
+images.request( markup, sheets, "ui/main.nui" );  // each time a .nui or .nss is reloaded (releases ones no longer used)
 … every frame …
 images.update( doc, markup, instance );           // registers when loaded and replaces images of created elements
 ```
 
-- src is a path from assets/ (the source file name of the asset). If not in the assets, logged and only the space is reserved
+- src and url() are paths from assets/ (the source file name of the asset). If not in the assets, logged and only the space is reserved
 - Reloaded textures (reconverted) are also replaced in update()
 - Elements created from templates get images if registered when created (callers recreate those created before registration)
 
@@ -1293,7 +1377,7 @@ class ui_images final : non_copyable
 Loads .nui <image> textures and registers them in a document
 
 - `ui_images( const asset::asset_database& assets, render::texture_assets& textures )` — Creates it with the asset list and texture assets
-- `void request( const ui::markup& markup, std::string_view owner )` — Starts loading markup's <image src> (owner is the name used in logs)
+- `void request( const ui::markup& markup, std::span<const ui::style_sheet* const> sheets, std::string_view owner )` — Starts loading markup's <image src> and url() in style, and url() in the rules of sheets (owner is the name used in logs)
 - `bool update( ui::document& doc, const ui::markup& markup, const ui::markup_instance& instance )` — Registers loaded (replaced) textures in doc and replaces images of instance's elements. true if anything changed
 
 <a id="ne-app-ui_screen-h"></a>
@@ -1314,10 +1398,12 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. lay out and draw (puts u
 ```
 
 - Input: holds a ui::interaction. Hovered and pressed elements get :hover and :pressed (change appearance in .nss), and clicked() tells whether something was clicked. Asking by id means no re-lookup is needed after a reload rebuilds elements. The pointer over UI and keys while typing in an input field do not reach the game (input_focus; game controls read frame.focus.game_input()). Empty space (the root) passes through to the game
-- Keyboard and gamepad selection (set_navigation( true, "start" ) etc.; off by default): arrow keys, D-pad and left stick move between focusable elements (focusable: true in .nss; style with :focus), and Enter, Space and A press them (delivered to clicked()). While enabled, the UI takes keyboard and gamepad (they do not reach the game). Esc and B are reported via cancelled() (the game decides whether to close). Clicking empty space with the mouse drops the focus and ends selection
+- Keyboard and gamepad selection (set_navigation( true, "start" ) and so on; off by default): arrow keys, the d-pad and the left stick move between focusable elements (focusable: true in .nss; :focus changes their look), and Enter, Space and A press them (delivered to clicked()). While enabled, the UI takes the keyboard and gamepad (they are not passed to the game). Esc and B are reported by cancelled() (the game decides whether to close). If a mouse click on empty space removes the focus, selection stops (navigation() becomes false, and keys and the gamepad go to the game)
+- For a window that blocks everything else until closed, use ui::confirm_dialog( screen->doc(), screen->input() ) (ne/ui/confirm_dialog.h). While open it can be operated with keyboard and gamepad even if navigation is off, and neither reaches the game
+- Text in the .nui tooltip attribute (document::set_tooltip()) appears shortly after hovering or selecting the element (ui::tooltip; style with .ne-tooltip)
 - To overlay other UI on the same screen, draw into the same target via draw()'s extra (one ui::ui_overlay per packet)
 - <stylesheet src> is relative to the .nui source file name and looked up in the asset list (found by name even after conversion)
-- <image src> is a path from assets/; images appear in process() once textures finish loading (app::ui_images)
+- <image src> and .nss url() are paths from assets/; images appear in process() once textures finish loading (app::ui_images)
 - .nss @font-face fonts are added to a copy of fonts' families (app::ui_font_faces; re-laid out in process() once loaded)
 - With strings (app::ui_strings::table()), "@key" text is translated. Changing the language rewrites in process(). Use localize() for elements created later
 - Reloading (only when playing from the editor; app::asset_reloader): when .nss changes, only appearance changes (elements stay). When .nui changes, elements are rebuilt and on_rebuild is called. A .nui with errors is not read (the previous one stays; logged). Executables do nothing

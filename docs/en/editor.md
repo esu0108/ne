@@ -4,16 +4,16 @@ The public part of the editor used from game projects. The editor itself (panels
 
 - `editor_app` takes the game's definition (`app::runtime_desc`) and how to build and play its scene, and opens the same game in an editing screen (`editor_app.h`). The game executable and the editor executable are built from the same definition.
 - Editor text is `text_catalog` (looked up by key; Japanese and English); per-user settings are `user_settings`.
-- Selection, the gizmo, click selection, asset placement, prefab override marks and the light probe tools are editor tools.
+- Selection, the gizmo, click selection, asset placement, prefab override marks and the DDGI tools are editor tools.
 
 ## Headers
 
 - [`ne/editor/asset_placement.h`](#ne-editor-asset_placement-h) — Places assets in a scene
+- [`ne/editor/ddgi.h`](#ne-editor-ddgi-h) — Editor tools for DDGI
 - [`ne/editor/editor_app.h`](#ne-editor-editor_app-h) — The editor, which opens a game in an editing view
 - [`ne/editor/editor_fonts.h`](#ne-editor-editor_fonts-h) — Editor UI fonts
 - [`ne/editor/editor_texts.h`](#ne-editor-editor_texts-h) — Editor text table (Japanese and English)
 - [`ne/editor/gizmo.h`](#ne-editor-gizmo-h) — Gizmo (move, rotate, scale)
-- [`ne/editor/light_probes.h`](#ne-editor-light_probes-h) — Editor tools for light probes
 - [`ne/editor/prefab_marks.h`](#ne-editor-prefab_marks-h) — Prefab override marks
 - [`ne/editor/selection.h`](#ne-editor-selection-h) — Selection handling
 - [`ne/editor/selection_picker.h`](#ne-editor-selection_picker-h) — Picks entities by clicking in the 3D view
@@ -40,6 +40,66 @@ if( editor::is_placeable( entry ) ) { auto placed = editor::place_asset( registr
 - `bool is_placeable( const asset::asset_entry* entry ) noexcept` — An asset that can be placed in the scene (null cannot be placed)
 - `std::vector<const asset::asset_entry*> placeable_assets( const asset::asset_database& database )` — Placeable items in database (placeable_types order, index order within)
 - `std::optional<entt::entity> place_asset( entt::registry& registry, const scene::component_registry& components, const asset::asset_entry& entry )` — The placed root. None for unplaceable types or without a loader
+
+<a id="ne-editor-ddgi-h"></a>
+
+## `ne/editor/ddgi.h`
+
+DDGI editor tools:
+
+- ddgi_bake_session: bakes a whole volume (including bricks far from the camera) and collects values of all bricks (render::ddgi_bake; write with save_ddgi() when done).
+- save_ddgi(): writes volume values (render::ddgi_volume_values; read back by ne.ddgi) into the source .nddgi. Only bricks placed on the GPU are read back, so if the previous file has the same shape (placement, size, counts), other bricks keep their previous values. Once ne_cook converts the written file, it becomes the initial value at next startup (used without baking if the volume's placement, size and counts match).
+- draw_ddgi_bounds(): only the volume bounds frame (the editor's scene panel).
+- draw_ddgi_volume(): draws the volume bounds (frame and the inner frame of the edge fading back to ambient), the brick (4³ probes) boundary grid, and crosses at probe positions with debug drawing lines (used for the volume selected in the inspector; spacing uses the same settings as ne.ddgi, decided from all volumes in the scene). Large volumes with more than max_marks crosses or max_grid_lines grid lines draw only within mark_distance of the camera (omitted if no camera is passed).
+
+```cpp
+// game thread: request a readback and write render::ddgi_snapshots from render_result::outputs a few frames later
+frame.packet.parameters.set( render::ddgi_readback{ ++request } );
+if( const auto* probes = rendered.outputs.find<render::ddgi_snapshots>() )
+    for( const render::ddgi_snapshot& s : probes->snapshots ) { if( s.values ) { editor::save_ddgi( *s.values, path ); } }
+```
+
+### `ne::editor::ddgi_bake_session`(class)
+
+```cpp
+class ddgi_bake_session
+```
+
+Full bake of a volume. Request with start() (puts render::ddgi_bake in frame_packet::parameters), and pass finished results (render::ddgi_bake_results in render_result::outputs) to receive() every frame
+
+```cpp
+if( key_pressed ) { session.start( frame.packet, volume ); }
+if( auto done = session.receive( frame.rendered ) ) { if( *done ) { editor::save_ddgi( **done, path ); } }
+```
+
+- `void start( app::frame_packet& packet, entt::entity volume )` — Starts a full bake of volume volume (an entity with scene::ddgi_volume) (the previous one is discarded)
+- `std::optional<result<render::ddgi_volume_values>> receive( std::span<const app::render_result> rendered )` — Accumulates arrived results. Returns the volume values (all bricks) when complete, an error on failure, nullopt otherwise
+- `bool active() const noexcept` — Baking
+- `u32 done() const noexcept` — Number of finished bricks
+- `u32 total() const noexcept` — Number of bricks to bake
+
+### `ne::editor::ddgi_draw_options`(struct)
+
+```cpp
+struct ddgi_draw_options
+```
+
+How DDGI lines are shown (frame, probes, colors)
+
+- `render::ddgi_settings settings` — ne.ddgi settings (max_probes, min_spacing and stream_distance decide the spacing)
+- `std::optional<glm::vec3> camera` — Camera position (to draw only near the camera in a large volume)
+- `float mark_distance = 16.0f` — Range drawn in a large volume (distance from the camera, meters)
+- `u32 max_marks = 8192` — Maximum crosses (larger volumes draw only nearby; one cross is 6 vertices)
+- `u32 max_grid_lines = 4096` — Maximum brick grid lines (larger volumes draw only nearby)
+
+### Functions, constants, type aliases and macros
+
+- `std::vector<std::byte> ddgi_source_file( const render::ddgi_volume_values& values, std::span<const std::byte> previous = {} )` — Turns volume values into a source file (.nddgi holding brick contents). If previous is a source file with the same shape (placement, size, counts), bricks absent from values keep its values. The file GUID is empty (ne_cook fixes it to the meta file's GUID)
+- `result<void> save_ddgi( const render::ddgi_volume_values& values, const std::filesystem::path& path )` — Writes ddgi_source_file() to path (using the previous file as previous if it exists). Writes to a temporary file, then replaces (if interrupted, the previous file remains)
+- `inline constexpr glm::vec4 ddgi_volume_color = { 0.3f, 0.9f, 1.0f, 1.0f }` — Frame color of an enabled volume
+- `inline constexpr glm::vec4 ddgi_volume_off_color = { 0.6f, 0.6f, 0.6f, 1.0f }` — Frame color of disabled volumes
+- `bool draw_ddgi_bounds( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, float width = 1.5f )` — Only the volume bounds frame (visible behind objects; does not use spacing, so ne.ddgi settings are not needed). true if drawn
+- `bool draw_ddgi_volume( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, const ddgi_draw_options& options = {} )` — Draws if entity has scene::ddgi_volume and transform. true if drawn
 
 <a id="ne-editor-editor_app-h"></a>
 
@@ -215,66 +275,6 @@ Moves, rotates and scales the selected entity with on-screen handles
 - `platform::cursor_shape cursor() const noexcept` — Cursor shape for the handle under the pointer
 - `std::optional<ui::rect> text_input_area() const noexcept` — Input area while typing a number (IME position; nullopt if none)
 - `bool committed_composition() const noexcept` — IME composition was committed this frame
-
-<a id="ne-editor-light_probes-h"></a>
-
-## `ne/editor/light_probes.h`
-
-Light probe editor tools:
-
-- light_probe_bake_session: bakes a whole volume (including bricks far from the camera) and collects values of all bricks (render::light_probe_bake; write with save_light_probes() when done).
-- save_light_probes(): writes volume values (render::light_probe_volume_values; read back by ne.light_probes) into the source .nprobes. Only bricks placed on the GPU are read back, so if the previous file has the same shape (placement, size, counts), other bricks keep their previous values. Once ne_cook converts the written file, it becomes the initial value at next startup (used without baking if the volume's placement, size and counts match).
-- draw_light_probe_bounds(): only the volume bounds frame (the editor's scene panel).
-- draw_light_probe_volume(): draws the volume bounds (frame and the inner frame of the edge fading back to ambient), the brick (4³ probes) boundary grid, and crosses at probe positions with debug drawing lines (used for the volume selected in the inspector; spacing uses the same settings as ne.light_probes, decided from all volumes in the scene). Large volumes with more than max_marks crosses or max_grid_lines grid lines draw only within mark_distance of the camera (omitted if no camera is passed).
-
-```cpp
-// game thread: request a readback and write render::light_probe_snapshots from render_result::outputs a few frames later
-frame.packet.parameters.set( render::light_probe_readback{ ++request } );
-if( const auto* probes = rendered.outputs.find<render::light_probe_snapshots>() )
-    for( const render::light_probe_snapshot& s : probes->snapshots ) { if( s.values ) { editor::save_light_probes( *s.values, path ); } }
-```
-
-### `ne::editor::light_probe_bake_session`(class)
-
-```cpp
-class light_probe_bake_session
-```
-
-Full bake of a volume. Request with start() (puts render::light_probe_bake in frame_packet::parameters), and pass finished results (render::light_probe_bake_results in render_result::outputs) to receive() every frame
-
-```cpp
-if( key_pressed ) { session.start( frame.packet, volume ); }
-if( auto done = session.receive( frame.rendered ) ) { if( *done ) { editor::save_light_probes( **done, path ); } }
-```
-
-- `void start( app::frame_packet& packet, entt::entity volume )` — Starts a full bake of volume volume (an entity with scene::light_probe_volume) (the previous one is discarded)
-- `std::optional<result<render::light_probe_volume_values>> receive( std::span<const app::render_result> rendered )` — Accumulates arrived results. Returns the volume values (all bricks) when complete, an error on failure, nullopt otherwise
-- `bool active() const noexcept` — Baking
-- `u32 done() const noexcept` — Number of finished bricks
-- `u32 total() const noexcept` — Number of bricks to bake
-
-### `ne::editor::light_probe_draw_options`(struct)
-
-```cpp
-struct light_probe_draw_options
-```
-
-How light probe lines are shown (frame, probes, colors)
-
-- `render::light_probe_settings settings` — ne.light_probes settings (max_probes, min_spacing and stream_distance decide the spacing)
-- `std::optional<glm::vec3> camera` — Camera position (to draw only near the camera in a large volume)
-- `float mark_distance = 16.0f` — Range drawn in a large volume (distance from the camera, meters)
-- `u32 max_marks = 8192` — Maximum crosses (larger volumes draw only nearby; one cross is 6 vertices)
-- `u32 max_grid_lines = 4096` — Maximum brick grid lines (larger volumes draw only nearby)
-
-### Functions, constants, type aliases and macros
-
-- `std::vector<std::byte> light_probe_source_file( const render::light_probe_volume_values& values, std::span<const std::byte> previous = {} )` — Turns volume values into a source file (.nprobes holding brick contents). If previous is a source file with the same shape (placement, size, counts), bricks absent from values keep its values. The file GUID is empty (ne_cook fixes it to the meta file's GUID)
-- `result<void> save_light_probes( const render::light_probe_volume_values& values, const std::filesystem::path& path )` — Writes light_probe_source_file() to path (using the previous file as previous if it exists). Writes to a temporary file, then replaces (if interrupted, the previous file remains)
-- `inline constexpr glm::vec4 light_probe_volume_color = { 0.3f, 0.9f, 1.0f, 1.0f }` — Frame color of an enabled volume
-- `inline constexpr glm::vec4 light_probe_volume_off_color = { 0.6f, 0.6f, 0.6f, 1.0f }` — Frame color of disabled volumes
-- `bool draw_light_probe_bounds( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, float width = 1.5f )` — Only the volume bounds frame (visible behind objects; does not use spacing, so ne.light_probes settings are not needed). true if drawn
-- `bool draw_light_probe_volume( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, const light_probe_draw_options& options = {} )` — Draws if entity has scene::light_probe_volume and transform. true if drawn
 
 <a id="ne-editor-prefab_marks-h"></a>
 

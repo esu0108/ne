@@ -28,6 +28,8 @@ To add a feature, derive from `render_feature` and write `build()`, register it 
 - [`ne/render/atmosphere.h`](#ne-render-atmosphere-h) — Sky and atmosphere (ne.atmosphere) settings
 - [`ne/render/blackboard.h`](#ne-render-blackboard-h) — Blackboard for passing resources between render features
 - [`ne/render/builtin_features.h`](#ne-render-builtin_features-h) — Built-in render feature types
+- [`ne/render/ddgi.h`](#ne-render-ddgi-h) — DDGI (probe-based indirect light updated at run time)
+- [`ne/render/ddgi_planner.h`](#ne-render-ddgi_planner-h) — Planning DDGI placement and baking
 - [`ne/render/depth_of_field.h`](#ne-render-depth_of_field-h) — Depth of field (camera lens and blur size)
 - [`ne/render/environment.h`](#ne-render-environment-h) — Environment lighting (IBL)
 - [`ne/render/environment_bake.h`](#ne-render-environment_bake-h) — Builds environment lighting on the CPU
@@ -36,8 +38,7 @@ To add a feature, derive from `render_feature` and write `build()`, register it 
 - [`ne/render/gpu_scene.h`](#ne-render-gpu_scene-h) — The persistent GPU scene (writes only changes to the GPU)
 - [`ne/render/gpu_texture.h`](#ne-render-gpu_texture-h) — Textures uploaded to the GPU and their loading
 - [`ne/render/indirect_renderer.h`](#ne-render-indirect_renderer-h) — GPU-driven drawing (culling and ExecuteIndirect)
-- [`ne/render/light_probe_planner.h`](#ne-render-light_probe_planner-h) — Planning light probe placement and baking
-- [`ne/render/light_probes.h`](#ne-render-light_probes-h) — Light probes (DDGI)
+- [`ne/render/irradiance_volume.h`](#ne-render-irradiance_volume-h) — Irradiance volume (baked indirect light for dynamic objects)
 - [`ne/render/lightmap_atlas.h`](#ne-render-lightmap_atlas-h) — Lightmap atlas
 - [`ne/render/lightmaps.h`](#ne-render-lightmaps-h) — Lightmaps (indirect light for static objects)
 - [`ne/render/local_lights.h`](#ne-render-local_lights-h) — Point lights and spot lights
@@ -135,8 +136,6 @@ CPU transmittance and multiple scattering tables (same size, layout and formulas
 
 Blackboard: named, typed slots through which render_features pass resources to each other.
 
-- CPU value slots (`rg_value_slot<T>`): pass values that later features use on the CPU (such as shadow cascade matrices) instead of GPU resources. Write with `set( slot, value )` and read with `find( slot )` (nullptr if missing or of another type). Valid until the end of the frame
-
 The "name, format and meaning" of a slot are a public specification (ne/render/slots.h). When replacing a built-in feature, writing a resource with the same specification to the same slot keeps the features before and after it working.
 
 - set():  writes. An error if the format differs from the specification (which feature is known from the graph scope)
@@ -154,6 +153,8 @@ Creates and returns a texture (so readers do not break even if the writing featu
 
 Call get() outside the setup of add_pass() (it may add a pass for the default value).
 
+CPU value slots (rg_value_slot<T>): pass values that later features use on the CPU (shadow cascade matrices and so on) instead of GPU resources. The writing feature creates and copies the value, and it stays valid until the end of the frame (reset()). If absent, find() returns nullptr.
+
 ### `ne::render::rg_slot`(class template)
 
 ```cpp
@@ -167,6 +168,16 @@ A blackboard slot (name and type; accepted formats)
 - `bool optional = false` — Optional (get() does not fail)
 - `std::array<float, 4> default_value = { 0.0f, 0.0f, 0.0f, 0.0f }` — Value of the texture created when an optional slot's texture was not written
 - `bool accepts( rhi::format format ) const noexcept` — Accepts the format
+
+### `ne::render::rg_value_slot`(class template)
+
+```cpp
+template <class T> struct rg_value_slot
+```
+
+CPU value slot (name and type; the header that defines the slot decides what the value means)
+
+- `std::string_view name`
 
 ### `ne::render::rg_blackboard`(class)
 
@@ -187,6 +198,8 @@ Blackboard: named, typed slots through which render features pass resources
 - `rg_texture find( const rg_slot<rg_texture>& slot ) const noexcept` — Finds a texture (invalid if absent)
 - `rg_buffer find( const rg_slot<rg_buffer>& slot ) const noexcept` — Finds a buffer (invalid if absent)
 - `rg_acceleration_structure find( const rg_slot<rg_acceleration_structure>& slot ) const noexcept` — Finds an acceleration structure (invalid if absent)
+- `template <class T> void set( const rg_value_slot<T>& slot, T value )` — Write and read CPU values (a value with the same name is replaced; with the same name but a different type, find() returns nullptr)
+- `template <class T> const T* find( const rg_value_slot<T>& slot ) const noexcept`
 - `template <class Handle> bool contains( const rg_slot<Handle>& slot ) const noexcept` — The slot has a value
 
 #### `entry`(struct)
@@ -227,10 +240,11 @@ Types live in each feature's implementation file, so code for features you do no
 - `extern const feature_type gtao` — ne.gtao: screen-space ambient occlusion (GTAO)
 - `extern const feature_type light_clusters` — ne.light_clusters: assigns point lights and spotlights to frustum clusters
 - `extern const feature_type local_shadows` — ne.local_shadows: shadows of point lights and spotlights (atlas)
-- `extern const feature_type light_probes` — ne.light_probes: baking and placement of light probes (diffuse indirect light; render/light_probes.h)
+- `extern const feature_type ddgi` — ne.ddgi: baking and placement of DDGI (diffuse indirect light; render/ddgi.h)
 - `extern const feature_type lightmaps` — ne.lightmaps: lightmap baking (render/lightmaps.h)
+- `extern const feature_type irradiance_volume` — ne.irradiance_volume: puts irradiance volumes on the GPU (render/irradiance_volume.h)
 - `extern const feature_type reflections` — ne.reflections: ray traced specular reflections (DXR 1.1)
-- `extern const feature_type lighting` — ne.lighting: computes lighting from the GBuffer (directional light, point lights, ambient light, light probes)
+- `extern const feature_type lighting` — ne.lighting: computes lighting from the GBuffer (directional light, point lights, ambient light, DDGI probes)
 - `extern const feature_type forward` — ne.forward: draws and lights in one pass (no GBuffer; directional light and ambient only)
 - `extern const feature_type environment_background` — after_lighting / post_process ne.environment_background: environment cube map where nothing is drawn
 - `extern const feature_type atmosphere` — ne.atmosphere: sky and atmosphere (Hillaire 2020; render/atmosphere.h)
@@ -252,11 +266,535 @@ Types live in each feature's implementation file, so code for features you do no
 - `extern const feature_type debug_ambient_occlusion` — Debug views ne.debug.ambient_occlusion: shows ambient occlusion in gray
 - `extern const feature_type debug_motion_vectors` — ne.debug.motion_vectors: shows the magnitude of screen-space motion (motion vectors) as color
 - `extern const feature_type debug_light_clusters` — ne.debug.light_clusters: overlays the number of lights in each pixel's cluster as color
-- `extern const feature_type debug_light_probes` — ne.debug.light_probes: shows light probes as spheres
+- `extern const feature_type debug_ddgi` — ne.debug.ddgi: shows DDGI probes as spheres
 - `extern const feature_type debug_circle_of_confusion` — ne.debug.circle_of_confusion: shows the blur size as color
 - `extern const feature_type debug_raytrace` — ne.debug.raytrace: casts rays from the camera into the scene TLAS and shows the surfaces hit
 - `extern const feature_type debug_reflections` — ne.debug.reflections: shows intermediate data of ne.reflections
 - `void register_builtin_features( feature_registry& registry )` — Registers all built-in features (including the editor tools ne.pick and ne.outline; the UI's ne.ui is added separately with ui::feature; every feature ends up in the executable). Applications use app::register_builtin_features() (which also adds ne.ui)
+
+<a id="ne-render-ddgi-h"></a>
+
+## `ne/render/ddgi.h`
+
+DDGI (diffuse indirect lighting; DDGI). Probes laid out evenly in a volume (scene::ddgi_volume) store irradiance ÷ π and the distance to surrounding surfaces in small octahedral maps (layout in ne/interop/ddgi.h). ne.lighting blends the 8 nearest per pixel with trilinear × back-face down-weighting × visibility from the distance map (Chebyshev), so light from behind walls does not leak; outside and at the edges of volumes it fades smoothly back to ambient.
+
+- Spacing is automatic: one spacing for all volumes that uses the GPU buffer (max_probes) to the full (ddgi_spacing(); counted per volume by the bricks that can fall within stream_distance of the camera; never finer than min_spacing). Adding, moving or resizing a volume changes the spacing and re-bakes everything.
+- Probes are split into 4³ bricks, and only bricks within stream_distance of the camera are placed on the GPU (nearest first; far ones that do not fit in the buffer slots are not placed; once away, removed at stream_distance × unload_ratio). File bricks (.nddgibrick) are loaded when placed and sent over several frames after loading. Unloaded bricks use the index's coarse substitute (the brick's average irradiance) and transition to the probes over fade_time once loaded. Removed bricks keep their values in their slots on standby (taken oldest first when slots run out) and are reused without resending when they come back. Bricks whose values differ from the file are read back on removal and kept on the CPU (up to cache_bytes) as initial values when placed again (value priority: standby slot → CPU → file → bake). The coarse substitute is also rebuilt from read-back values.
+- Initial values come from the file if the index (.nddgi; ddgi_data) volume has the same shape; otherwise (not baked yet) they are baked on the GPU (bounces times; from the second on, lit by the previous result).
+- Static object changes are checked only for entities in gpu_scene::changes() (markers are remembered per entity), and only bricks near a change are re-compared (static objects are looked up in a world grid; one change costs about the number of surrounding bricks). Changes that cannot be detected automatically are reported as areas with ddgi_invalidations (applications put them in frame_packet::parameters).
+- At run time, re-baking happens when static objects (instance_flag_static) are added, removed or moved (probes near the object, within influence_distance) and when the sun or ambient lighting changes (all placed bricks, bounces times). max_updates per frame, from bricks nearest the camera. Nothing is baked while the environment map is loading (compared after loading).
+- If a volume's mode is dynamic, lighting changes do not trigger re-baking; instead, while the lighting changes and for a while after (until less than 5% of the old value remains), baked probes are re-captured nearest first and blended with the old value (1 − hysteresis of the new value; remaining bakes come first). Static object changes re-bake their surroundings in both modes (replacing). Static objects are identified by bounding sphere (1 mm units) and a content hash (placement, rotation, mesh, material, textures, shadow casting). The file records the static objects at bake time, and "objects in the file but absent now" are not treated as removed until the scene's static objects are complete (no re-baking while the scene loads). After that, they are treated as removed (the origin of a move or change) and their surroundings re-baked.
+- Baking (ne.ddgi): looks at static objects in all directions around a probe (emission + sun × shadow + diffuse × current probes/ambient) and builds irradiance and distance maps. Directions where nothing is seen use the environment map (or the hemisphere ambient if none). Two methods (ddgi_bake_settings): rays (DXR 1.1, when scene_tlas_complete exists; sun shadows via shadow rays) and raster (draws the 6 cube faces; sun shadows via a bake-only shadow map: an orthographic projection enclosing the placed bricks expanded by shadow_margin, drawing only static objects, redrawn only when the sun direction, static objects or range change). Neither depends on the main camera. For the initial bake and when static objects change, probes are first moved relocation_passes times out of walls and floors and away from surfaces (relocation; offset up to 0.45 × the shorter cell edge). Probes that still see many back faces are treated as "inside" and not used.
+- Volume sizes are clamped to an absolute value of at least 0.01 per axis. Volumes with a broken placement matrix (determinant nearly 0 or not finite) are not used.
+- Finding volumes from a pixel is one lookup in a world grid (up to 32 cells per axis, up to 4 volumes per cell). Up to max_ddgi_volumes volumes.
+
+Usage: place scene::ddgi_volume in the scene and put ne.ddgi in the pipeline's after_opaque before ne.lighting (it has its own sun shadows, so it need not come after ne.directional_shadows). Bake results can be read back with ddgi_readback in view.parameters (ddgi_snapshots in view_outputs a few frames later; ne_editor's editor::save_ddgi() writes them to .nddgi; unplaced bricks keep the previous file's values). Which bricks go where and which probes to bake when is in ne/render/ddgi_planner.h (used by ne.ddgi).
+
+### `ne::render::ddgi_data`(struct)
+
+```cpp
+struct ddgi_data
+```
+
+Volume index (converted .nddgi; read with asset::file_assets; CPU only)
+
+- `guid id` — Asset GUID
+- `asset::ddgi_format::volume_info info = {}` — Volume information
+- `std::vector<asset::ddgi_format::brick_entry> bricks` — List of bricks that have values (in ascending index order)
+- `glm::uvec3 counts() const noexcept` — Number of probes (xyz)
+- `glm::vec3 size() const noexcept` — Volume size (m)
+- `glm::mat4 world() const noexcept` — World matrix
+- `const asset::ddgi_format::brick_entry* find( u32 brick ) const noexcept` — Finds a brick (nullptr if absent)
+- `static constexpr std::string_view asset_type = "ddgi"` — Name of the asset type in the list (asset_manifest.txt) (asset::file_assets uses it to check the type)
+- `static constexpr std::string_view label = "DDGI"`
+- `static result<ddgi_data> load( std::vector<std::byte> file, const guid& asset_id )` — Validates and reads a converted file
+
+### `ne::render::ddgi_brick`(struct)
+
+```cpp
+struct ddgi_brick
+```
+
+One brick (.nddgibrick)
+
+- `guid id` — Asset GUID
+- `u32 index = 0` — Brick index
+- `std::vector<std::byte> probes` — Probe values of the brick (brick_bytes bytes; same layout as the GPU buffer)
+- `std::vector<asset::ddgi_format::static_signature> statics` — Static objects that affect this brick
+- `std::optional<asset::ddgi_format::lighting_info> lighting` — Sun and environment at bake time
+- `static constexpr std::string_view asset_type = "ddgi_brick"` — Asset type name
+- `static constexpr std::string_view label = "DDGI のブリック"`
+- `static result<ddgi_brick> load( std::vector<std::byte> file, const guid& asset_id )` — Validates and reads a converted file
+
+### `ne::render::ddgi_volume`(struct)
+
+```cpp
+struct ddgi_volume
+```
+
+One volume (app::ddgi_volumes_from() builds it from scene::ddgi_volume)
+
+- `u64 key = 0` — Value identifying the volume (entity). The same volume has the same value across frames
+- `glm::mat4 world = glm::mat4( 1.0f )` — Volume local ([-size/2, size/2]) → world
+- `glm::vec3 size = glm::vec3( 1.0f )` — Size (m)
+- `ddgi_mode mode = ddgi_mode::baked` — How the volume is updated (baked / dynamic; changing it restarts baking from the beginning)
+- `ddgi_asset probes` — Index (bake if empty or failed; the volume is not used while loading)
+
+### `ne::render::ddgi_volumes`(struct)
+
+```cpp
+struct ddgi_volumes
+```
+
+Type put in view.parameters
+
+- `std::vector<ddgi_volume> volumes` — Volumes (up to max_ddgi_volumes from the start are used)
+- `ddgi_brick_assets* bricks = nullptr` — Loads bricks (if absent, file bricks are also baked on the GPU)
+
+### `ne::render::ddgi_readback`(struct)
+
+```cpp
+struct ddgi_readback
+```
+
+Request to read back baked values (put in view.parameters; none if request is 0)
+
+- `u64 request = 0` — Request number
+
+### `ne::render::ddgi_region`(struct)
+
+```cpp
+struct ddgi_region
+```
+
+Reports changes that cannot be detected automatically (material values at run time, ...): re-bakes probes near the area (influence_distance) (put in view.parameters; placed bricks near the area, unplaced bricks whole later when placed from the file)
+
+- `glm::vec3 center = glm::vec3( 0.0f )` — Center
+- `float radius = 0.0f` — Radius (m)
+
+### `ne::render::ddgi_invalidations`(struct)
+
+```cpp
+struct ddgi_invalidations
+```
+
+Notification of DDGI areas to redraw (put in view.parameters)
+
+- `std::vector<ddgi_region> regions` — Range to rebake
+
+### `ne::render::ddgi_bake`(struct)
+
+```cpp
+struct ddgi_bake
+```
+
+Request to bake a whole volume and read it back (put in view.parameters; starts in the frame a new request is put; none if 0). Places and bakes every brick regardless of the camera and returns finished bricks in ddgi_bake_results. If the volume fits in bake_slot_ratio (3/4) of the slots, everything is placed at once (same quality as live); otherwise it is split into groups: the first pass bakes up to the first bounce and reads back (rebuilding the coarse substitute), and the second pass bakes the remaining bounces from those values (unplaced neighbor bricks are lit by the coarse substitute)
+
+- `u64 request = 0` — Request number
+- `u64 key = 0` — Identifier of the volume to bake (ddgi_volume::key)
+
+### `ne::render::ddgi_brick_values`(struct)
+
+```cpp
+struct ddgi_brick_values
+```
+
+Values of one brick (same layout as the GPU), the static objects seen, and the lighting used for baking
+
+- `u32 index = 0` — Brick index
+- `std::vector<std::byte> probes` — Probe values of the brick (brick_bytes bytes)
+- `std::vector<asset::ddgi_format::static_signature> statics` — Static objects seen
+- `std::optional<asset::ddgi_format::lighting_info> lighting` — Lighting used for baking
+
+### `ne::render::ddgi_volume_values`(struct)
+
+```cpp
+struct ddgi_volume_values
+```
+
+Shape and brick values of one volume (ne_editor's editor::save_ddgi() writes them to .nddgi)
+
+- `asset::ddgi_format::volume_info info = {}` — Shape of the volume (counts, size, world, spacing)
+- `std::vector<ddgi_brick_values> bricks` — Brick values (in ascending index order)
+
+### `ne::render::ddgi_snapshot`(struct)
+
+```cpp
+struct ddgi_snapshot
+```
+
+Result of ddgi_readback: bricks of one volume placed on the GPU that have finished baking
+
+- `u64 request = 0` — Request number
+- `u64 key = 0` — Volume identifier
+- `std::optional<ddgi_volume_values> values` — Volume values (none if baking of the placed bricks has not finished yet)
+
+### `ne::render::ddgi_snapshots`(struct)
+
+```cpp
+struct ddgi_snapshots
+```
+
+Type output in view_outputs (per request, one per volume in use)
+
+- `std::vector<ddgi_snapshot> snapshots` — Result per volume
+
+### `ne::render::ddgi_bake_result`(struct)
+
+```cpp
+struct ddgi_bake_result
+```
+
+Result of a full bake (ddgi_bake): bricks finished this frame and progress
+
+- `u64 request = 0` — Request number
+- `u64 key = 0` — Volume identifier
+- `ddgi_volume_values values` — Volume values (bricks holds only the bricks finished this frame)
+- `u32 total = 0` — Number of bricks in the volume
+- `u32 done = 0` — Number of finished bricks (running total)
+- `bool finished = false` — The final result (all bricks are done)
+- `bool failed = false` — Failed (the volume disappeared or its shape changed)
+
+### `ne::render::ddgi_bake_results`(struct)
+
+```cpp
+struct ddgi_bake_results
+```
+
+Type output in view_outputs
+
+- `std::vector<ddgi_bake_result> results` — Results
+
+### `ne::render::ddgi_lighting`(struct)
+
+```cpp
+struct ddgi_lighting
+```
+
+Lighting used for baking (sun and ambient). If it changes, placed bricks are re-baked
+
+- `glm::vec3 sun_direction = glm::vec3( 0.0f, -1.0f, 0.0f )` — Direction the sunlight travels
+- `glm::vec3 sun_illuminance = glm::vec3( 0.0f )` — Sun illuminance (RGB)
+- `glm::vec3 sky_ambient = glm::vec3( 0.0f )` — Sky ambient (RGB)
+- `glm::vec3 ground_ambient = glm::vec3( 0.0f )` — Ground ambient (RGB)
+- `guid environment` — GUID of the environment map (empty if none)
+- `float environment_intensity = 1.0f` — Environment map intensity
+- `float environment_rotation = 0.0f` — Environment map rotation (radians)
+- `static constexpr float direction_cos = 0.99996f` — Lower bound of the cosine at which sun directions count as the same (about 0.5 degrees)
+- `static constexpr float relative_tolerance = 0.01f` — Difference at which brightness, color and intensity count as the same (as a fraction of the larger value; 0.01 is 1%)
+- `static constexpr float rotation_tolerance = 0.01f` — Difference at which environment map rotations count as the same (radians)
+- `bool matches( const ddgi_lighting& other ) const noexcept` — Not different enough to re-bake
+- `asset::ddgi_format::lighting_info to_info() const noexcept` — Converts to the file form
+- `static ddgi_lighting from( const asset::ddgi_format::lighting_info& info ) noexcept` — Creates from the file form
+
+### `ne::render::ddgi_ray_tracing`(enum)
+
+```cpp
+enum class ddgi_ray_tracing : u8
+```
+
+Whether to use ray tracing (DXR 1.1) for baking
+
+- `automatic` — Rays in frames with slot scene_tlas_complete (ne.scene_raytracing); raster (drawing 6 faces) otherwise
+- `off` — Always bake with rasterization (drawing six faces)
+
+### `ne::render::ddgi_raster_settings`(struct)
+
+```cpp
+struct ddgi_raster_settings
+```
+
+Raster baking (draws the 6 cube faces)
+
+- `u32 max_updates = 8` — Probes baked per frame
+- `u32 face_size = 32` — Resolution of one cube face (pixels; rounded to a multiple of 16)
+- `u32 shadow_resolution = 2048` — Edge length of the shadow map used only for baking (texels)
+- `float shadow_margin = 16.0f` — How far the shadow map extends beyond the bricks (meters; probes also see surfaces outside the volume)
+
+### `ne::render::ddgi_ray_settings`(struct)
+
+```cpp
+struct ddgi_ray_settings
+```
+
+Ray baking (DXR 1.1)
+
+- `ddgi_ray_tracing mode = ddgi_ray_tracing::automatic` — Whether to bake with rays (auto, always, never)
+- `u32 max_updates = 32` — Probes baked per frame (rays are cheaper than drawing 6 faces)
+- `u32 rays_per_block = 1` — Rays per cell (6 cube faces × 16²) (1 gives 1536 rays per probe)
+
+### `ne::render::ddgi_bake_settings`(struct)
+
+```cpp
+struct ddgi_bake_settings
+```
+
+How to bake (used by ne.ddgi; the planner reads only ddgi_settings)
+
+- `ddgi_raster_settings raster` — Rasterized bake settings
+- `ddgi_ray_settings ray` — Ray bake settings
+
+### `ne::render::ddgi_settings`(struct)
+
+```cpp
+struct ddgi_settings
+```
+
+DDGI planning settings (slot count, bakes per frame, ...)
+
+- `u32 max_probes = 16384` — Number of probes the GPU buffer can hold (rounded to slots of 64; 1088 bytes each)
+- `float min_spacing = 0.5f` — Lower limit of automatic spacing (meters; too fine makes baking slow)
+- `float stream_distance = 48.0f` — Bricks within this distance of the camera are placed on the GPU (meters)
+- `float unload_ratio = 1.25f` — Placed bricks are removed beyond stream_distance × this
+- `float fade_time = 0.5f` — Time to move loaded bricks from the coarse substitute to the probes (seconds)
+- `u32 max_updates = 8` — Probes baked per frame (including dynamic re-captures; ne.ddgi puts in the max_updates of that frame's bake method (ddgi_bake_settings))
+- `float hysteresis = 0.85f` — dynamic: fraction of the old value kept on re-capture (larger is slower and smoother)
+- `float bake_slot_ratio = 0.75f` — Fraction of slots used by full bakes (the rest are used for display near the camera)
+- `u32 settle_frames = 30` — "Complete" when static objects are not loading and have not changed for this many frames
+- `u32 bounces = 2` — Number of bounces when baking from scratch (from the second on, lit by the previous result)
+- `u32 relocation_passes = 2` — Number of probe-moving bakes run first initially and when static objects change
+- `u32 max_upload_bytes = 4u << 20` — Initial amount of brick data sent to the GPU per frame (bytes)
+- `u32 cache_bytes = 64u << 20` — Upper limit for keeping removed bricks' values on the CPU (only those differing from the file; about 70 KB each; 0 keeps none)
+- `float influence_distance = 4.0f` — Distance (from the bounding sphere surface) of probes re-baked when static objects change
+- `float normal_bias = 0.1f` — Distance to offset lookups along the normal (meters; so light behind walls does not leak)
+- `float view_bias = 0.2f` — Distance to offset lookups toward the camera (meters)
+- `u32 slot_count() const noexcept` — Number of bricks the GPU can hold
+
+### Functions, constants, type aliases and macros
+
+- `inline constexpr u32 max_ddgi_volumes = shader::max_ddgi_volumes` — Maximum number of volumes
+- `inline constexpr u32 ddgi_brick_probes = shader::ddgi_brick_probes` — Number of probes in one brick
+- `using ddgi_asset = asset::asset<ddgi_data>` — Volume index asset reference
+- `using ddgi_assets = asset::file_assets<ddgi_data>` — Volume index asset storage
+- `using ddgi_brick_asset = asset::asset<ddgi_brick>` — Brick asset reference
+- `using ddgi_brick_assets = asset::file_assets<ddgi_brick>` — Brick asset storage
+- `using ddgi_mode = scene::ddgi_mode` — How the volume is updated (baked / dynamic; same type as scene)
+- `glm::vec3 ddgi_box_size( glm::vec3 size ) noexcept` — Volume size (clamped to an absolute value of at least 0.01 per axis)
+- `bool ddgi_usable_world( const glm::mat4& world ) noexcept` — Matrix usable for placement (finite and not degenerate)
+- `float ddgi_spacing( std::span<const ddgi_volume> volumes, const ddgi_settings& settings ) noexcept` — Probe spacing (meters) shared by all volumes (the usable ones among the first max_ddgi_volumes). The finest spacing of at least min_spacing at which the bricks that can be placed around the camera fit in the slots (min_spacing if there are no volumes)
+- `glm::uvec3 ddgi_counts( const glm::mat4& world, glm::vec3 size, float spacing ) noexcept` — Number of probes per volume axis from the spacing (world length ÷ spacing, rounded; at least 1)
+- `glm::vec3 ddgi_position( const glm::mat4& world, glm::vec3 size, glm::uvec3 counts, glm::uvec3 cell ) noexcept` — World position of cell cell
+- `asset::ddgi_format::static_signature static_signature_of( glm::vec3 center, float radius, u64 hash = 0 ) noexcept` — Rounds the bounding sphere to 1 mm. hash is ddgi_static_hash()
+- `u64 ddgi_static_hash( const math::affine_rows& world, u64 mesh_hash, bool cast_shadows ) noexcept` — Content hash of a static object: world matrix (translation rounded to 1 mm, rotation and scale to 1e-4), mesh content (gpu_mesh::content_hash: shape, materials, textures) and whether it casts shadows
+- `std::optional<std::array<glm::vec3, 6>> ddgi_ambient( std::span<const std::byte> probes ) noexcept` — Coarse substitute from a brick's probe values (brick_bytes) (average of 6-axis irradiance ÷ π; nullopt if no usable probes)
+
+<a id="ne-render-ddgi_planner-h"></a>
+
+## `ne/render/ddgi_planner.h`
+
+DDGI (ne/render/ddgi.h) planning: which bricks go into which GPU slots, and which probes are baked when. Runs only on the CPU and does not depend on the GPU (ne.ddgi calls plan() every frame and turns the result into passes). The implementation is in engine/src/render/ddgi/ (planner.cpp calls things in frame order)
+
+### `ne::render::ddgi_record`(struct)
+
+```cpp
+struct ddgi_record
+```
+
+Volumes on the GPU this frame (in the order of the volumes in the index)
+
+- `u64 key = 0` — Volume identifier
+- `glm::uvec3 counts = glm::uvec3( 1u )` — Number of probes (xyz)
+- `glm::mat4 world = glm::mat4( 1.0f )` — World matrix
+- `glm::vec3 size = glm::vec3( 1.0f )` — Size (m)
+- `float spacing = 1.0f` — Probe spacing (m)
+
+### `ne::render::ddgi_resident_brick`(struct)
+
+```cpp
+struct ddgi_resident_brick
+```
+
+Bricks placed on the GPU (used for readback)
+
+- `u32 index = 0` — Index of the brick within the volume
+- `u32 slot = 0` — Slot of the GPU buffer the brick is placed in
+- `bool complete = false` — No probes are waiting to be baked (once the GPU finishes this frame's work)
+- `std::span<const asset::ddgi_format::static_signature> accepted` — Static objects seen by probes (in ascending order)
+- `std::optional<ddgi_lighting> lighting` — Lighting at bake time (sun and environment)
+
+### `ne::render::ddgi_bounds`(struct)
+
+```cpp
+struct ddgi_bounds
+```
+
+World axis-aligned box
+
+- `glm::vec3 min = glm::vec3( 0.0f )` — Minimum
+- `glm::vec3 max = glm::vec3( 0.0f )` — Maximum
+
+### `ne::render::ddgi_shadow_view`(struct)
+
+```cpp
+struct ddgi_shadow_view
+```
+
+Projection of the bake-only shadow map (orthographic from the sun; reversed-Z with the light side at depth 1)
+
+- `glm::mat4 view_projection = glm::mat4( 1.0f )` — World-to-shadow-map clip space matrix
+- `float texel_size = 0.0f` — World size of one shadow map texel (meters)
+
+### `ne::render::ddgi_upload`(struct)
+
+```cpp
+struct ddgi_upload
+```
+
+Values written directly into the GPU probe buffer (initial brick values; 0 if there are none yet)
+
+- `u32 first_probe = 0` — First probe index
+- `std::vector<std::byte> bytes` — Values to write
+
+### `ne::render::ddgi_index_write`(struct)
+
+```cpp
+struct ddgi_index_write
+```
+
+Range to rewrite in the index buffer (slot ddgi_index)
+
+- `u32 offset = 0` — Start of the range to rewrite (bytes)
+- `u32 size = 0` — Size (bytes)
+
+### `ne::render::ddgi_update`(struct)
+
+```cpp
+struct ddgi_update
+```
+
+Probes baked this frame
+
+- `u32 probe = 0` — Index in the GPU buffer (slot × 64 + index within the brick)
+- `glm::vec3 position = glm::vec3( 0.0f )` — Points of the probe grid (world; the GPU adds the relocation offsets)
+- `bool relocate = false` — In this bake, moves probes away from walls and similar
+- `float blend = 1.0f` — Fraction of the new value (1 replaces; dynamic re-captures use 1 − hysteresis)
+- `float min_front = 0.0f` — Minimum distance from surfaces (shorter cell edge × 0.3)
+- `float max_offset = 0.0f` — Maximum distance to move (the short side of the cell × 0.45)
+- `float max_distance = 0.0f` — Maximum distance written into the distance map (cell diagonal × 1.5)
+
+### `ne::render::ddgi_bake_brick`(struct)
+
+```cpp
+struct ddgi_bake_brick
+```
+
+Bricks read back this frame in a full bake
+
+- `u32 index = 0` — Brick index
+- `u32 slot = 0` — GPU slot
+- `bool final = false` — Final value (if false, a first-pass value returned by ddgi_full_bake::deliver())
+- `std::vector<asset::ddgi_format::static_signature> accepted` — Accepted static objects
+- `std::optional<ddgi_lighting> lighting` — Sun and environment at bake time
+
+### `ne::render::ddgi_bake_status`(struct)
+
+```cpp
+struct ddgi_bake_status
+```
+
+Progress of a full bake
+
+- `u64 request = 0` — Request number
+- `u64 key = 0` — Volume identifier
+- `u32 total = 0` — Number of bricks to bake
+- `u32 done = 0` — Number of finished bricks
+- `bool finished = false` — Finished
+- `bool failed = false` — Failed (the volume disappeared or its shape changed)
+
+### `ne::render::ddgi_statistics`(struct)
+
+```cpp
+struct ddgi_statistics
+```
+
+DDGI statistics (placed bricks, bake counts, ...)
+
+- `float spacing = 0.0f` — Probe spacing this frame (meters)
+- `u32 volumes = 0` — Number of volumes in use
+- `u32 bricks = 0` — Number of bricks resident and in use on the GPU
+- `u32 probes = 0` — Number of probes in placed bricks (within the volume)
+- `u32 updates = 0` — Number of probes baked this frame
+- `u32 pending = 0` — Number of probes waiting to be baked (excluding this frame's)
+- `u32 dropped = 0` — Number of volumes unusable because their placement matrix is broken
+- `u32 loading = 0` — Index or bricks being loaded or being sent to the GPU
+- `u32 waiting = 0` — Number of bricks that should be placed but do not fit in the slots
+- `u32 refreshing = 0` — Number of bricks kept being recaptured because they are dynamic
+- `u32 parked = 0` — Number of bricks removed but whose values remain in their slots
+- `u32 cached = 0` — Number of bricks removed whose values are kept on the CPU
+
+### `ne::render::ddgi_eviction`(struct)
+
+```cpp
+struct ddgi_eviction
+```
+
+Reads back the values of removed bricks (this frame; return them with ddgi_planner::store_evicted() after reading)
+
+- `u64 key = 0` — Volume identifier
+- `u32 brick = 0` — Brick index
+- `u32 slot = 0` — GPU slot
+
+### `ne::render::ddgi_full_bake`(class)
+
+```cpp
+class ddgi_full_bake final : non_copyable
+```
+
+Full bake of a volume (ddgi_planner::full_bake()). Places and bakes every brick of the volume regardless of the camera and hands finished bricks out for readback. If the volume fits in bake_slot_ratio of the slots, all bricks are placed at once; otherwise they are split into groups (the first-pass values are returned with deliver())
+
+- `void start( u64 request, u64 key )` — Starts baking volume key (the previous one is discarded). Progresses from the next plan()
+- `std::optional<ddgi_bake_status> status() const noexcept` — Progress (nullopt if not baking) and the bricks read back this frame
+- `std::span<const ddgi_bake_brick> bricks() const noexcept` — Bricks read back this frame
+- `void deliver( u64 request, u64 key, u32 brick, std::span<const std::byte> probes )` — Returns the first-pass values (read back) of a grouped bake
+
+### `ne::render::ddgi_planner`(class)
+
+```cpp
+class ddgi_planner final : non_copyable
+```
+
+Decides which bricks go where and which probes to bake when (CPU side; GPU independent)
+
+- `ddgi_planner()` — Creates an empty owner
+
+#### `scene_state`(struct)
+
+```cpp
+struct scene_state
+```
+
+Static objects (from static_signature_of()) are passed as deltas: statics_removed are removed or pre-change ones, statics_added are added or post-change ones. Only bricks near a change are re-compared. With statics_reset, the planner's list is cleared before adding statics_added, and all bricks are re-compared (at the start, and when changes could not be read). statics_settled: the scene's static objects are complete (nothing is loading). After settling, static objects in the file but absent now are treated as removed and their surroundings re-baked (before settling, they are assumed not to have appeared yet). Bricks placed before settling are re-compared when settled. lighting: the current lighting; nullopt means the lighting is not decided yet (the environment map is loading), so nothing is baked. camera: position used to choose bricks. bricks: loads bricks (if absent, bakes without file bricks)
+
+- `bool statics_reset = false` — Re-add all static objects (statics_added is everything)
+- `std::span<const asset::ddgi_format::static_signature> statics_removed` — Removed static objects
+- `std::span<const asset::ddgi_format::static_signature> statics_added` — Added static objects
+- `bool statics_settled = false` — Static objects are complete (nothing loading)
+- `std::optional<ddgi_lighting> lighting` — Lighting used for baking (no baking if absent)
+- `glm::vec3 camera = glm::vec3( 0.0f )` — Camera position (bricks placed from nearest)
+- `float delta_time = 0.0f` — Time since the previous frame (seconds)
+- `ddgi_brick_assets* bricks = nullptr` — Brick assets (nullptr means bricks are not loaded)
+
+- `void plan( std::span<const ddgi_volume> volumes, const scene_state& scene_info, const ddgi_settings& settings )` — Plans this frame
+- `void invalidate() noexcept` — The GPU buffer contents were lost (recreated). The next plan() starts everything over
+- `void invalidate_region( glm::vec3 center, float radius )` — Re-bakes probes near the area (+ influence_distance). In the next plan(), placed bricks re-bake near the area; unplaced bricks are marked and baked whole later when placed from the file (the area itself is not remembered)
+- `ddgi_full_bake& full_bake() noexcept` — Full bake of a volume
+- `const ddgi_full_bake& full_bake() const noexcept` — State of the full bake
+- `std::span<const ddgi_eviction> evictions() const noexcept` — Returns the values to read back for bricks removed this frame (different from the file and finished baking), and their read-back values (empty if unreadable)
+- `void store_evicted( u64 key, u32 brick, std::span<const std::byte> probes )` — Remembers the read-back values of removed bricks
+- `std::span<const ddgi_record> records() const noexcept` — Volumes on the GPU this frame
+- `std::span<const ddgi_upload> uploads() const noexcept` — Values written to the GPU this frame
+- `std::span<const ddgi_update> updates() const noexcept` — Probes baked this frame
+- `const ddgi_statistics& statistics() const noexcept` — Statistics
+- `std::span<const std::byte> index() const noexcept` — Contents of the index buffer (in the same layout as the GPU) and the range to rewrite this frame (everything for index_rewrite())
+- `std::span<const ddgi_index_write> index_writes() const noexcept` — Range of the index buffer to rewrite this frame
+- `bool index_rewrite() const noexcept` — Rewrites the whole index buffer
+- `std::optional<ddgi_bounds> resident_bounds() const noexcept` — Box enclosing the placed bricks (nullopt if none; the range of the bake-only shadow map)
+- `std::vector<ddgi_resident_brick> resident( u64 key ) const` — Placed bricks of a volume (in ascending order)
+- `bool complete( u64 key ) const noexcept` — All placed bricks of the volume have finished baking and every brick that should be placed is placed
+
+### Functions, constants, type aliases and macros
+
+- `ddgi_shadow_view ddgi_shadow_projection( const ddgi_bounds& bounds, glm::vec3 sun_direction, float margin, u32 resolution ) noexcept` — Shadow map projection enclosing bounds expanded by margin. sun_direction is the direction light travels
 
 <a id="ne-render-depth_of_field-h"></a>
 
@@ -291,10 +829,6 @@ Thin-lens circle of confusion. Radius (pixels, negative in front) = scale × ( 1
 - `float largest_radius() const noexcept` — Largest |radius| from the near plane to infinity
 
 <a id="ne-render-environment-h"></a>
-
-## `ne/render/environment_light.h`
-
-- `ne/render/environment_light.h`: `environment_light_of( view, brdf_lut )` returns the view's environment lighting constants (`shader::environment_light`; read in shaders with `ne/environment.hlsli`). Used by features that compute their own lighting (such as water surfaces with their own shading)
 
 ## `ne/render/environment.h`
 
@@ -555,7 +1089,7 @@ No materials: a submesh's material_index is a material slot (material_slots; nam
 - `asset::mesh_format::bounds bounds = {}` — Bounds of the whole mesh (sphere and AABB)
 - `std::vector<std::string> material_slots` — Material slot names (indexed by a submesh's material_index)
 - `std::vector<guid> default_materials` — Default material per slot (.nmat GUID; invalid means the default material)
-- `u64 content_hash = 0` — Hash of the shape content (only when loaded by mesh_assets; changes when rebuilt even with the same GUID; light probes use it to detect changes to static objects)
+- `u64 content_hash = 0` — Hash of the shape content (only when loaded by mesh_assets; changes when rebuilt even with the same GUID; DDGI use it to detect changes to static objects)
 - `rhi::buffer_handle skin` — Skin (if skin is invalid, the mesh has no skin)
 - `guid skeleton` — Skeleton GUID (invalid without a skin)
 - `u32 skin_joint_count = 0` — Number of skin joints
@@ -760,7 +1294,7 @@ Texture uploaded to the GPU (all mips). Shaders read it from g_textures[] by bin
 - `u32 height = 0` — Height (pixels)
 - `u32 mip_count = 0` — Number of mips
 - `asset::texture_format::usage usage = asset::texture_format::usage::base_color` — Usage
-- `u64 content_hash = 0` — Hash of the file content (changes when rebuilt even with the same GUID; light probes use it to detect changes to static objects)
+- `u64 content_hash = 0` — Hash of the file content (changes when rebuilt even with the same GUID; DDGI use it to detect changes to static objects)
 
 ### `ne::render::staged_texture`(struct)
 
@@ -913,529 +1447,135 @@ Passes: {name}.cull_reset (write commands with instance count 0) → {name}.cull
 - `using draw_set = indirect_draw_set` — Groups to draw
 - `void draw( rg_context& context, const indirect_draw_list& list, draw_set set = {} ) const` — Call in the drawing pass's execute. The caller sets the pipeline and b1 constants. To draw each group kind with a different pipeline (no back-face culling for double-sided, pixel discard for cutout, ...), choose that kind with set and call (absent kinds do nothing). Omitting set draws everything with the same pipeline
 
-<a id="ne-render-light_probe_planner-h"></a>
+<a id="ne-render-irradiance_volume-h"></a>
 
-## `ne/render/light_probe_planner.h`
+## `ne/render/irradiance_volume.h`
 
-Light probe (ne/render/light_probes.h) planning: which bricks go into which GPU slots, and which probes are baked when. Runs only on the CPU and does not depend on the GPU (ne.light_probes calls plan() every frame and turns the result into passes). The implementation is in engine/src/render/light_probes/ (planner.cpp calls things in frame order)
+Irradiance volume (diffuse indirect light). In scenes where the light does not change, it complements the lightmaps on static objects by lighting dynamic objects and objects without lightmaps (for changing light, use DDGI; ne/render/ddgi.h). Probes hold SH L1 (sh_l1 in ne/interop/sh.h) computed from the same light as the lightmaps, arranged in sparse hierarchical bricks refined only near static surfaces (format in ne/asset/irradiance_volume_format.h, brick layout in ne/interop/irradiance_volume.h).
 
-### `ne::render::light_probe_record`(struct)
+- Placement (place_irradiance_volume()): covers the volume with level-0 bricks (edge 4 × coarse_spacing) and splits bricks that touch the static objects' bounds grown by surface_distance into 8 until the spacing reaches fine_spacing. Children outside the volume hold no values. When leaf bricks exceed max_bricks, no further levels are split (logged).
+- Lookup (irradiance_volume_layout::find()): follows children from the level-0 table and returns the leaf brick containing the position and the position within it in probe units.
+- CPU sampling (irradiance_volume_data::sample()): blend the 8 probes in the brick trilinearly into irradiance ÷ π for the normal.
+- Bake (ne.lightmaps; ne/render/lightmaps.h): the editor merges probes at the same position (brick borders) with irradiance_probe_set_of(), requests the bake, and turns the returned values into .nirvol values with finish_irradiance_volume(). Probes inside objects (where many paths first hit a back face) are not used and are filled with the average of usable neighboring probes in the brick.
+- Rendering (ne.irradiance_volume): puts loaded volumes from irradiance_volumes in view.parameters on the GPU (atlas and lookup table; ne/interop/irradiance_volume.h) and writes the slot irradiance_volumes. ne.lighting reads the diffuse ambient light of pixels without lightmaps from it (shader in ne/irradiance_volume.hlsli). Usage: put scene::irradiance_volume in the scene (app::irradiance_volume_module) and place ne.irradiance_volume in after_opaque of the pipeline before ne.lighting.
+- Volumes are drawn at the placement they were baked at (irradiance_volume_data::world). The values are the light at that place, so they do not follow the entity when it moves (bake again; the editor draws the frame of a volume whose placement or shape differs from the bake in another color).
 
-```cpp
-struct light_probe_record
-```
-
-Volumes on the GPU this frame (in the order of the volumes in the index)
-
-- `u64 key = 0` — Volume identifier
-- `glm::uvec3 counts = glm::uvec3( 1u )` — Number of probes (xyz)
-- `glm::mat4 world = glm::mat4( 1.0f )` — World matrix
-- `glm::vec3 size = glm::vec3( 1.0f )` — Size (m)
-- `float spacing = 1.0f` — Probe spacing (m)
-
-### `ne::render::light_probe_resident_brick`(struct)
+### `ne::render::irradiance_volume_shape`(struct)
 
 ```cpp
-struct light_probe_resident_brick
+struct irradiance_volume_shape
 ```
 
-Bricks placed on the GPU (used for readback)
+Volume shape (made from scene::irradiance_volume and its entity's placement)
 
-- `u32 index = 0` — Index of the brick within the volume
-- `u32 slot = 0` — Slot of the GPU buffer the brick is placed in
-- `bool complete = false` — No probes are waiting to be baked (once the GPU finishes this frame's work)
-- `std::span<const asset::light_probe_format::static_signature> accepted` — Static objects seen by probes (in ascending order)
-- `std::optional<light_probe_lighting> lighting` — Lighting at bake time (sun and environment)
+- `glm::mat4 world = glm::mat4( 1.0f )` — Local to world
+- `glm::vec3 size = glm::vec3( 16.0f, 8.0f, 16.0f )` — Local [-size/2, size/2] (meters)
+- `float coarse_spacing = 8.0f` — Level-0 probe spacing (meters)
+- `float fine_spacing = 1.0f` — Probe spacing at the finest level (meters; rounded to coarse_spacing divided by a power of 2)
+- `float surface_distance = 2.0f` — Bricks within this distance (meters) of static objects are refined
 
-### `ne::render::light_probe_bounds`(struct)
+### `ne::render::irradiance_volume_layout`(struct)
 
 ```cpp
-struct light_probe_bounds
+struct irradiance_volume_layout
 ```
 
-World axis-aligned box
+Leaf bricks and the table to look them up
 
-- `glm::vec3 min = glm::vec3( 0.0f )` — Minimum
-- `glm::vec3 max = glm::vec3( 0.0f )` — Maximum
+- `glm::vec3 size = glm::vec3( 0.0f )` — Volume size (meters)
+- `float coarse_spacing = 0.0f` — Level-0 probe spacing (meters)
+- `u32 levels = 0` — Number of levels
+- `glm::uvec3 top_counts = glm::uvec3( 0 )` — Number of level-0 bricks (xyz)
+- `std::vector<u32> top` — An entry per level-0 brick
+- `std::vector<u32> nodes` — The 8 child entries of each node
+- `std::vector<asset::irradiance_volume_format::brick_info> bricks` — Leaf bricks
 
-### `ne::render::light_probe_shadow_view`(struct)
+#### `hit`(struct)
 
 ```cpp
-struct light_probe_shadow_view
+struct hit
 ```
 
-Projection of the bake-only shadow map (orthographic from the sun; reversed-Z with the light side at depth 1)
+The leaf brick containing the position. position is the position within the brick in probe units (0 to 4)
 
-- `glm::mat4 view_projection = glm::mat4( 1.0f )` — World-to-shadow-map clip space matrix
-- `float texel_size = 0.0f` — World size of one shadow map texel (meters)
+- `u32 brick = 0` — Leaf brick index
+- `glm::vec3 position = glm::vec3( 0.0f )` — Position within the brick in probe units (0 to 4)
 
-### `ne::render::light_probe_upload`(struct)
+- `float spacing( u32 level ) const noexcept` — Probe spacing at level level
+- `float normal_bias() const noexcept` — Distance the lookup position is offset along the normal (a quarter of the finest spacing; avoids probes behind the surface)
+- `float fade_width() const noexcept` — Width over which the weight falls to 0 at the edges (half the level-0 spacing, at most a quarter of the shortest side)
+- `glm::vec3 brick_origin( u32 brick ) const noexcept` — −x −y −z corner of the leaf brick (local)
+- `glm::vec3 probe_position( u32 brick, u32 probe ) const noexcept` — Probe position (local)
+- `std::optional<hit> find( glm::vec3 local ) const noexcept` — None if absent (outside the volume or no value)
+
+### `ne::render::irradiance_volume_data`(struct)
 
 ```cpp
-struct light_probe_upload
+struct irradiance_volume_data
 ```
 
-Values written directly into the GPU probe buffer (initial brick values; 0 if there are none yet)
+Baked data (.nirvol)
 
-- `u32 first_probe = 0` — First probe index
-- `std::vector<std::byte> bytes` — Values to write
+- `guid id` — Asset GUID
+- `u64 serial = next_serial()` — Number that identifies the value (changes every time a value is made; a reloaded value gets a different number even with the same GUID)
+- `glm::mat4 world = glm::mat4( 1.0f )` — Placement of the volume when baked (also used for drawing)
+- `irradiance_volume_layout layout` — Leaf bricks and the table to look them up
+- `std::vector<asset::irradiance_volume_format::probe> probes` — brick_probe_count per leaf brick, in leaf brick order
+- `std::optional<glm::vec3> sample( glm::vec3 local, glm::vec3 normal ) const noexcept` — Irradiance ÷ π at local position local for the world-space normal normal (none if absent)
+- `static constexpr std::string_view asset_type = "irradiance_volume"` — Name of the asset type in the list (asset_manifest.txt) (asset::file_assets uses it to check the type)
+- `static constexpr std::string_view label = "照度のボリューム"` — Type name shown in logs
+- `static result<irradiance_volume_data> load( std::vector<std::byte> file, const guid& asset_id )` — Loads from a file (used by asset::file_assets)
+- `static u64 next_serial() noexcept` — A new serial (from any thread)
 
-### `ne::render::light_probe_index_write`(struct)
+### `ne::render::irradiance_atlas_layout`(struct)
 
 ```cpp
-struct light_probe_index_write
+struct irradiance_atlas_layout
 ```
 
-Range to rewrite in the index buffer (slot light_probe_index)
+Atlas layout (from the number of leaf bricks; one brick is shader::irradiance_atlas_brick_width × irradiance_atlas_brick_height)
 
-- `u32 offset = 0` — Start of the range to rewrite (bytes)
-- `u32 size = 0` — Size (bytes)
+- `u32 row_bricks = 1` — Bricks per row
+- `u32 width = 0` — Texels
+- `u32 height = 0` — Texels
 
-### `ne::render::light_probe_update`(struct)
+### `ne::render::irradiance_volumes`(struct)
 
 ```cpp
-struct light_probe_update
+struct irradiance_volumes
 ```
 
-Probes baked this frame
+Type placed in view.parameters (app::irradiance_volume_module makes it from the data of the scene's enabled scene::irradiance_volume components). Up to shader::max_irradiance_volumes from the front are used; values that are loading or failed are skipped
 
-- `u32 probe = 0` — Index in the GPU buffer (slot × 64 + index within the brick)
-- `glm::vec3 position = glm::vec3( 0.0f )` — Points of the probe grid (world; the GPU adds the relocation offsets)
-- `bool relocate = false` — In this bake, moves probes away from walls and similar
-- `float blend = 1.0f` — Fraction of the new value (1 replaces; dynamic re-captures use 1 − hysteresis)
-- `float min_front = 0.0f` — Minimum distance from surfaces (shorter cell edge × 0.3)
-- `float max_offset = 0.0f` — Maximum distance to move (the short side of the cell × 0.45)
-- `float max_distance = 0.0f` — Maximum distance written into the distance map (cell diagonal × 1.5)
+- `std::vector<irradiance_volume_asset> volumes`
 
-### `ne::render::light_probe_bake_brick`(struct)
+### `ne::render::irradiance_probe_set`(struct)
 
 ```cpp
-struct light_probe_bake_brick
+struct irradiance_probe_set
 ```
 
-Bricks read back this frame in a full bake
+Probes to bake: world positions with probes at the same position (brick borders) merged into one, and a table from brick probes (brick × brick_probe_count + index) to merged indices
 
-- `u32 index = 0` — Brick index
-- `u32 slot = 0` — GPU slot
-- `bool final = false` — Final value (if false, a first-pass value returned by light_probe_full_bake::deliver())
-- `std::vector<asset::light_probe_format::static_signature> accepted` — Accepted static objects
-- `std::optional<light_probe_lighting> lighting` — Sun and environment at bake time
-
-### `ne::render::light_probe_bake_status`(struct)
-
-```cpp
-struct light_probe_bake_status
-```
-
-Progress of a full bake
-
-- `u64 request = 0` — Request number
-- `u64 key = 0` — Volume identifier
-- `u32 total = 0` — Number of bricks to bake
-- `u32 done = 0` — Number of finished bricks
-- `bool finished = false` — Finished
-- `bool failed = false` — Failed (the volume disappeared or its shape changed)
-
-### `ne::render::light_probe_statistics`(struct)
-
-```cpp
-struct light_probe_statistics
-```
-
-Light probe statistics (placed bricks, bake counts, ...)
-
-- `float spacing = 0.0f` — Probe spacing this frame (meters)
-- `u32 volumes = 0` — Number of volumes in use
-- `u32 bricks = 0` — Number of bricks resident and in use on the GPU
-- `u32 probes = 0` — Number of probes in placed bricks (within the volume)
-- `u32 updates = 0` — Number of probes baked this frame
-- `u32 pending = 0` — Number of probes waiting to be baked (excluding this frame's)
-- `u32 dropped = 0` — Number of volumes unusable because their placement matrix is broken
-- `u32 loading = 0` — Index or bricks being loaded or being sent to the GPU
-- `u32 waiting = 0` — Number of bricks that should be placed but do not fit in the slots
-- `u32 refreshing = 0` — Number of bricks kept being recaptured because they are dynamic
-- `u32 parked = 0` — Number of bricks removed but whose values remain in their slots
-- `u32 cached = 0` — Number of bricks removed whose values are kept on the CPU
-
-### `ne::render::light_probe_eviction`(struct)
-
-```cpp
-struct light_probe_eviction
-```
-
-Reads back the values of removed bricks (this frame; return them with light_probe_planner::store_evicted() after reading)
-
-- `u64 key = 0` — Volume identifier
-- `u32 brick = 0` — Brick index
-- `u32 slot = 0` — GPU slot
-
-### `ne::render::light_probe_full_bake`(class)
-
-```cpp
-class light_probe_full_bake final : non_copyable
-```
-
-Full bake of a volume (light_probe_planner::full_bake()). Places and bakes every brick of the volume regardless of the camera and hands finished bricks out for readback. If the volume fits in bake_slot_ratio of the slots, all bricks are placed at once; otherwise they are split into groups (the first-pass values are returned with deliver())
-
-- `void start( u64 request, u64 key )` — Starts baking volume key (the previous one is discarded). Progresses from the next plan()
-- `std::optional<light_probe_bake_status> status() const noexcept` — Progress (nullopt if not baking) and the bricks read back this frame
-- `std::span<const light_probe_bake_brick> bricks() const noexcept` — Bricks read back this frame
-- `void deliver( u64 request, u64 key, u32 brick, std::span<const std::byte> probes )` — Returns the first-pass values (read back) of a grouped bake
-
-### `ne::render::light_probe_planner`(class)
-
-```cpp
-class light_probe_planner final : non_copyable
-```
-
-Decides which bricks go where and which probes to bake when (CPU side; GPU independent)
-
-- `light_probe_planner()` — Creates an empty owner
-
-#### `scene_state`(struct)
-
-```cpp
-struct scene_state
-```
-
-Static objects (from static_signature_of()) are passed as deltas: statics_removed are removed or pre-change ones, statics_added are added or post-change ones. Only bricks near a change are re-compared. With statics_reset, the planner's list is cleared before adding statics_added, and all bricks are re-compared (at the start, and when changes could not be read). statics_settled: the scene's static objects are complete (nothing is loading). After settling, static objects in the file but absent now are treated as removed and their surroundings re-baked (before settling, they are assumed not to have appeared yet). Bricks placed before settling are re-compared when settled. lighting: the current lighting; nullopt means the lighting is not decided yet (the environment map is loading), so nothing is baked. camera: position used to choose bricks. bricks: loads bricks (if absent, bakes without file bricks)
-
-- `bool statics_reset = false` — Re-add all static objects (statics_added is everything)
-- `std::span<const asset::light_probe_format::static_signature> statics_removed` — Removed static objects
-- `std::span<const asset::light_probe_format::static_signature> statics_added` — Added static objects
-- `bool statics_settled = false` — Static objects are complete (nothing loading)
-- `std::optional<light_probe_lighting> lighting` — Lighting used for baking (no baking if absent)
-- `glm::vec3 camera = glm::vec3( 0.0f )` — Camera position (bricks placed from nearest)
-- `float delta_time = 0.0f` — Time since the previous frame (seconds)
-- `light_probe_brick_assets* bricks = nullptr` — Brick assets (nullptr means bricks are not loaded)
-
-- `void plan( std::span<const light_probe_volume> volumes, const scene_state& scene_info, const light_probe_settings& settings )` — Plans this frame
-- `void invalidate() noexcept` — The GPU buffer contents were lost (recreated). The next plan() starts everything over
-- `void invalidate_region( glm::vec3 center, float radius )` — Re-bakes probes near the area (+ influence_distance). In the next plan(), placed bricks re-bake near the area; unplaced bricks are marked and baked whole later when placed from the file (the area itself is not remembered)
-- `light_probe_full_bake& full_bake() noexcept` — Full bake of a volume
-- `const light_probe_full_bake& full_bake() const noexcept` — State of the full bake
-- `std::span<const light_probe_eviction> evictions() const noexcept` — Returns the values to read back for bricks removed this frame (different from the file and finished baking), and their read-back values (empty if unreadable)
-- `void store_evicted( u64 key, u32 brick, std::span<const std::byte> probes )` — Remembers the read-back values of removed bricks
-- `std::span<const light_probe_record> records() const noexcept` — Volumes on the GPU this frame
-- `std::span<const light_probe_upload> uploads() const noexcept` — Values written to the GPU this frame
-- `std::span<const light_probe_update> updates() const noexcept` — Probes baked this frame
-- `const light_probe_statistics& statistics() const noexcept` — Statistics
-- `std::span<const std::byte> index() const noexcept` — Contents of the index buffer (in the same layout as the GPU) and the range to rewrite this frame (everything for index_rewrite())
-- `std::span<const light_probe_index_write> index_writes() const noexcept` — Range of the index buffer to rewrite this frame
-- `bool index_rewrite() const noexcept` — Rewrites the whole index buffer
-- `std::optional<light_probe_bounds> resident_bounds() const noexcept` — Box enclosing the placed bricks (nullopt if none; the range of the bake-only shadow map)
-- `std::vector<light_probe_resident_brick> resident( u64 key ) const` — Placed bricks of a volume (in ascending order)
-- `bool complete( u64 key ) const noexcept` — All placed bricks of the volume have finished baking and every brick that should be placed is placed
+- `std::vector<glm::vec3> positions` — World positions of the merged probes
+- `std::vector<u32> of_probe` — Table from the probes of bricks to merged indices
 
 ### Functions, constants, type aliases and macros
 
-- `light_probe_shadow_view light_probe_shadow_projection( const light_probe_bounds& bounds, glm::vec3 sun_direction, float margin, u32 resolution ) noexcept` — Shadow map projection enclosing bounds expanded by margin. sun_direction is the direction light travels
-
-<a id="ne-render-light_probes-h"></a>
-
-## `ne/render/light_probes.h`
-
-Light probes (diffuse indirect lighting; DDGI). Probes laid out evenly in a volume (scene::light_probe_volume) store irradiance ÷ π and the distance to surrounding surfaces in small octahedral maps (layout in ne/interop/light_probes.h). ne.lighting blends the 8 nearest per pixel with trilinear × back-face down-weighting × visibility from the distance map (Chebyshev), so light from behind walls does not leak; outside and at the edges of volumes it fades smoothly back to ambient.
-
-- Spacing is automatic: one spacing for all volumes that uses the GPU buffer (max_probes) to the full (light_probe_spacing(); counted per volume by the bricks that can fall within stream_distance of the camera; never finer than min_spacing). Adding, moving or resizing a volume changes the spacing and re-bakes everything.
-- Probes are split into 4³ bricks, and only bricks within stream_distance of the camera are placed on the GPU (nearest first; far ones that do not fit in the buffer slots are not placed; once away, removed at stream_distance × unload_ratio). File bricks (.nbrick) are loaded when placed and sent over several frames after loading. Unloaded bricks use the index's coarse substitute (the brick's average irradiance) and transition to the probes over fade_time once loaded. Removed bricks keep their values in their slots on standby (taken oldest first when slots run out) and are reused without resending when they come back. Bricks whose values differ from the file are read back on removal and kept on the CPU (up to cache_bytes) as initial values when placed again (value priority: standby slot → CPU → file → bake). The coarse substitute is also rebuilt from read-back values.
-- Initial values come from the file if the index (.nprobes; light_probe_data) volume has the same shape; otherwise (not baked yet) they are baked on the GPU (bounces times; from the second on, lit by the previous result).
-- Static object changes are checked only for entities in gpu_scene::changes() (markers are remembered per entity), and only bricks near a change are re-compared (static objects are looked up in a world grid; one change costs about the number of surrounding bricks). Changes that cannot be detected automatically are reported as areas with light_probe_invalidations (applications put them in frame_packet::parameters).
-- At run time, re-baking happens when static objects (instance_flag_static) are added, removed or moved (probes near the object, within influence_distance) and when the sun or ambient lighting changes (all placed bricks, bounces times). max_updates per frame, from bricks nearest the camera. Nothing is baked while the environment map is loading (compared after loading).
-- If a volume's mode is dynamic, lighting changes do not trigger re-baking; instead, while the lighting changes and for a while after (until less than 5% of the old value remains), baked probes are re-captured nearest first and blended with the old value (1 − hysteresis of the new value; remaining bakes come first). Static object changes re-bake their surroundings in both modes (replacing). Static objects are identified by bounding sphere (1 mm units) and a content hash (placement, rotation, mesh, material, textures, shadow casting). The file records the static objects at bake time, and "objects in the file but absent now" are not treated as removed until the scene's static objects are complete (no re-baking while the scene loads). After that, they are treated as removed (the origin of a move or change) and their surroundings re-baked.
-- Baking (ne.light_probes): looks at static objects in all directions around a probe (emission + sun × shadow + diffuse × current probes/ambient) and builds irradiance and distance maps. Directions where nothing is seen use the environment map (or the hemisphere ambient if none). Two methods (light_probe_bake_settings): rays (DXR 1.1, when scene_tlas_complete exists; sun shadows via shadow rays) and raster (draws the 6 cube faces; sun shadows via a bake-only shadow map: an orthographic projection enclosing the placed bricks expanded by shadow_margin, drawing only static objects, redrawn only when the sun direction, static objects or range change). Neither depends on the main camera. For the initial bake and when static objects change, probes are first moved relocation_passes times out of walls and floors and away from surfaces (relocation; offset up to 0.45 × the shorter cell edge). Probes that still see many back faces are treated as "inside" and not used.
-- Volume sizes are clamped to an absolute value of at least 0.01 per axis. Volumes with a broken placement matrix (determinant nearly 0 or not finite) are not used.
-- Finding volumes from a pixel is one lookup in a world grid (up to 32 cells per axis, up to 4 volumes per cell). Up to max_light_probe_volumes volumes.
-
-Usage: place scene::light_probe_volume in the scene and put ne.light_probes in the pipeline's after_opaque before ne.lighting (it has its own sun shadows, so it need not come after ne.directional_shadows). Bake results can be read back with light_probe_readback in view.parameters (light_probe_snapshots in view_outputs a few frames later; ne_editor's editor::save_light_probes() writes them to .nprobes; unplaced bricks keep the previous file's values). Which bricks go where and which probes to bake when is in ne/render/light_probe_planner.h (used by ne.light_probes).
-
-### `ne::render::light_probe_data`(struct)
-
-```cpp
-struct light_probe_data
-```
-
-Volume index (converted .nprobes; read with asset::file_assets; CPU only)
-
-- `guid id` — Asset GUID
-- `asset::light_probe_format::volume_info info = {}` — Volume information
-- `std::vector<asset::light_probe_format::brick_entry> bricks` — List of bricks that have values (in ascending index order)
-- `glm::uvec3 counts() const noexcept` — Number of probes (xyz)
-- `glm::vec3 size() const noexcept` — Volume size (m)
-- `glm::mat4 world() const noexcept` — World matrix
-- `const asset::light_probe_format::brick_entry* find( u32 brick ) const noexcept` — Finds a brick (nullptr if absent)
-- `static constexpr std::string_view asset_type = "light_probes"` — Name of the asset type in the list (asset_manifest.txt) (asset::file_assets uses it to check the type)
-- `static constexpr std::string_view label = "ライトプローブ"` — Name of the asset type shown in logs
-- `static result<light_probe_data> load( std::vector<std::byte> file, const guid& asset_id )` — Validates and reads a converted file
-
-### `ne::render::light_probe_brick`(struct)
-
-```cpp
-struct light_probe_brick
-```
-
-One brick (.nbrick)
-
-- `guid id` — Asset GUID
-- `u32 index = 0` — Brick index
-- `std::vector<std::byte> probes` — Probe values of the brick (brick_bytes bytes; same layout as the GPU buffer)
-- `std::vector<asset::light_probe_format::static_signature> statics` — Static objects that affect this brick
-- `std::optional<asset::light_probe_format::lighting_info> lighting` — Sun and environment at bake time
-- `static constexpr std::string_view asset_type = "light_probe_brick"` — Asset type name
-- `static constexpr std::string_view label = "ライトプローブのブリック"` — Name of the asset type shown in logs
-- `static result<light_probe_brick> load( std::vector<std::byte> file, const guid& asset_id )` — Validates and reads a converted file
-
-### `ne::render::light_probe_volume`(struct)
-
-```cpp
-struct light_probe_volume
-```
-
-One volume (app::light_probe_volumes_from() builds it from scene::light_probe_volume)
-
-- `u64 key = 0` — Value identifying the volume (entity). The same volume has the same value across frames
-- `glm::mat4 world = glm::mat4( 1.0f )` — Volume local ([-size/2, size/2]) → world
-- `glm::vec3 size = glm::vec3( 1.0f )` — Size (m)
-- `light_probe_mode mode = light_probe_mode::baked` — How the volume is updated (baked / dynamic; changing it restarts baking from the beginning)
-- `light_probe_asset probes` — Index (bake if empty or failed; the volume is not used while loading)
-
-### `ne::render::light_probe_volumes`(struct)
-
-```cpp
-struct light_probe_volumes
-```
-
-Type put in view.parameters
-
-- `std::vector<light_probe_volume> volumes` — Volumes (up to max_light_probe_volumes from the start are used)
-- `light_probe_brick_assets* bricks = nullptr` — Loads bricks (if absent, file bricks are also baked on the GPU)
-
-### `ne::render::light_probe_readback`(struct)
-
-```cpp
-struct light_probe_readback
-```
-
-Request to read back baked values (put in view.parameters; none if request is 0)
-
-- `u64 request = 0` — Request number
-
-### `ne::render::light_probe_region`(struct)
-
-```cpp
-struct light_probe_region
-```
-
-Reports changes that cannot be detected automatically (material values at run time, ...): re-bakes probes near the area (influence_distance) (put in view.parameters; placed bricks near the area, unplaced bricks whole later when placed from the file)
-
-- `glm::vec3 center = glm::vec3( 0.0f )` — Center
-- `float radius = 0.0f` — Radius (m)
-
-### `ne::render::light_probe_invalidations`(struct)
-
-```cpp
-struct light_probe_invalidations
-```
-
-Notification of light probe areas to redraw (put in view.parameters)
-
-- `std::vector<light_probe_region> regions` — Range to rebake
-
-### `ne::render::light_probe_bake`(struct)
-
-```cpp
-struct light_probe_bake
-```
-
-Request to bake a whole volume and read it back (put in view.parameters; starts in the frame a new request is put; none if 0). Places and bakes every brick regardless of the camera and returns finished bricks in light_probe_bake_results. If the volume fits in bake_slot_ratio (3/4) of the slots, everything is placed at once (same quality as live); otherwise it is split into groups: the first pass bakes up to the first bounce and reads back (rebuilding the coarse substitute), and the second pass bakes the remaining bounces from those values (unplaced neighbor bricks are lit by the coarse substitute)
-
-- `u64 request = 0` — Request number
-- `u64 key = 0` — Identifier of the volume to bake (light_probe_volume::key)
-
-### `ne::render::light_probe_brick_values`(struct)
-
-```cpp
-struct light_probe_brick_values
-```
-
-Values of one brick (same layout as the GPU), the static objects seen, and the lighting used for baking
-
-- `u32 index = 0` — Brick index
-- `std::vector<std::byte> probes` — Probe values of the brick (brick_bytes bytes)
-- `std::vector<asset::light_probe_format::static_signature> statics` — Static objects seen
-- `std::optional<asset::light_probe_format::lighting_info> lighting` — Lighting used for baking
-
-### `ne::render::light_probe_volume_values`(struct)
-
-```cpp
-struct light_probe_volume_values
-```
-
-Shape and brick values of one volume (ne_editor's editor::save_light_probes() writes them to .nprobes)
-
-- `asset::light_probe_format::volume_info info = {}` — Shape of the volume (counts, size, world, spacing)
-- `std::vector<light_probe_brick_values> bricks` — Brick values (in ascending index order)
-
-### `ne::render::light_probe_snapshot`(struct)
-
-```cpp
-struct light_probe_snapshot
-```
-
-Result of light_probe_readback: bricks of one volume placed on the GPU that have finished baking
-
-- `u64 request = 0` — Request number
-- `u64 key = 0` — Volume identifier
-- `std::optional<light_probe_volume_values> values` — Volume values (none if baking of the placed bricks has not finished yet)
-
-### `ne::render::light_probe_snapshots`(struct)
-
-```cpp
-struct light_probe_snapshots
-```
-
-Type output in view_outputs (per request, one per volume in use)
-
-- `std::vector<light_probe_snapshot> snapshots` — Result per volume
-
-### `ne::render::light_probe_bake_result`(struct)
-
-```cpp
-struct light_probe_bake_result
-```
-
-Result of a full bake (light_probe_bake): bricks finished this frame and progress
-
-- `u64 request = 0` — Request number
-- `u64 key = 0` — Volume identifier
-- `light_probe_volume_values values` — Volume values (bricks holds only the bricks finished this frame)
-- `u32 total = 0` — Number of bricks in the volume
-- `u32 done = 0` — Number of finished bricks (running total)
-- `bool finished = false` — The final result (all bricks are done)
-- `bool failed = false` — Failed (the volume disappeared or its shape changed)
-
-### `ne::render::light_probe_bake_results`(struct)
-
-```cpp
-struct light_probe_bake_results
-```
-
-Type output in view_outputs
-
-- `std::vector<light_probe_bake_result> results` — Results
-
-### `ne::render::light_probe_lighting`(struct)
-
-```cpp
-struct light_probe_lighting
-```
-
-Lighting used for baking (sun and ambient). If it changes, placed bricks are re-baked
-
-- `glm::vec3 sun_direction = glm::vec3( 0.0f, -1.0f, 0.0f )` — Direction the sunlight travels
-- `glm::vec3 sun_illuminance = glm::vec3( 0.0f )` — Sun illuminance (RGB)
-- `glm::vec3 sky_ambient = glm::vec3( 0.0f )` — Sky ambient (RGB)
-- `glm::vec3 ground_ambient = glm::vec3( 0.0f )` — Ground ambient (RGB)
-- `guid environment` — GUID of the environment map (empty if none)
-- `float environment_intensity = 1.0f` — Environment map intensity
-- `float environment_rotation = 0.0f` — Environment map rotation (radians)
-- `static constexpr float direction_cos = 0.99996f` — Lower bound of the cosine at which sun directions count as the same (about 0.5 degrees)
-- `static constexpr float relative_tolerance = 0.01f` — Difference at which brightness, color and intensity count as the same (as a fraction of the larger value; 0.01 is 1%)
-- `static constexpr float rotation_tolerance = 0.01f` — Difference at which environment map rotations count as the same (radians)
-- `bool matches( const light_probe_lighting& other ) const noexcept` — Not different enough to re-bake
-- `asset::light_probe_format::lighting_info to_info() const noexcept` — Converts to the file form
-- `static light_probe_lighting from( const asset::light_probe_format::lighting_info& info ) noexcept` — Creates from the file form
-
-### `ne::render::light_probe_ray_tracing`(enum)
-
-```cpp
-enum class light_probe_ray_tracing : u8
-```
-
-Whether to use ray tracing (DXR 1.1) for baking
-
-- `automatic` — Rays in frames with slot scene_tlas_complete (ne.scene_raytracing); raster (drawing 6 faces) otherwise
-- `off` — Always bake with rasterization (drawing six faces)
-
-### `ne::render::light_probe_raster_settings`(struct)
-
-```cpp
-struct light_probe_raster_settings
-```
-
-Raster baking (draws the 6 cube faces)
-
-- `u32 max_updates = 8` — Probes baked per frame
-- `u32 face_size = 32` — Resolution of one cube face (pixels; rounded to a multiple of 16)
-- `u32 shadow_resolution = 2048` — Edge length of the shadow map used only for baking (texels)
-- `float shadow_margin = 16.0f` — How far the shadow map extends beyond the bricks (meters; probes also see surfaces outside the volume)
-
-### `ne::render::light_probe_ray_settings`(struct)
-
-```cpp
-struct light_probe_ray_settings
-```
-
-Ray baking (DXR 1.1)
-
-- `light_probe_ray_tracing mode = light_probe_ray_tracing::automatic` — Whether to bake with rays (auto, always, never)
-- `u32 max_updates = 32` — Probes baked per frame (rays are cheaper than drawing 6 faces)
-- `u32 rays_per_block = 1` — Rays per cell (6 cube faces × 16²) (1 gives 1536 rays per probe)
-
-### `ne::render::light_probe_bake_settings`(struct)
-
-```cpp
-struct light_probe_bake_settings
-```
-
-How to bake (used by ne.light_probes; the planner reads only light_probe_settings)
-
-- `light_probe_raster_settings raster` — Rasterized bake settings
-- `light_probe_ray_settings ray` — Ray bake settings
-
-### `ne::render::light_probe_settings`(struct)
-
-```cpp
-struct light_probe_settings
-```
-
-Light probe planning settings (slot count, bakes per frame, ...)
-
-- `u32 max_probes = 16384` — Number of probes the GPU buffer can hold (rounded to slots of 64; 1088 bytes each)
-- `float min_spacing = 0.5f` — Lower limit of automatic spacing (meters; too fine makes baking slow)
-- `float stream_distance = 48.0f` — Bricks within this distance of the camera are placed on the GPU (meters)
-- `float unload_ratio = 1.25f` — Placed bricks are removed beyond stream_distance × this
-- `float fade_time = 0.5f` — Time to move loaded bricks from the coarse substitute to the probes (seconds)
-- `u32 max_updates = 8` — Probes baked per frame (including dynamic re-captures; ne.light_probes puts in the max_updates of that frame's bake method (light_probe_bake_settings))
-- `float hysteresis = 0.85f` — dynamic: fraction of the old value kept on re-capture (larger is slower and smoother)
-- `float bake_slot_ratio = 0.75f` — Fraction of slots used by full bakes (the rest are used for display near the camera)
-- `u32 settle_frames = 30` — "Complete" when static objects are not loading and have not changed for this many frames
-- `u32 bounces = 2` — Number of bounces when baking from scratch (from the second on, lit by the previous result)
-- `u32 relocation_passes = 2` — Number of probe-moving bakes run first initially and when static objects change
-- `u32 max_upload_bytes = 4u << 20` — Initial amount of brick data sent to the GPU per frame (bytes)
-- `u32 cache_bytes = 64u << 20` — Upper limit for keeping removed bricks' values on the CPU (only those differing from the file; about 70 KB each; 0 keeps none)
-- `float influence_distance = 4.0f` — Distance (from the bounding sphere surface) of probes re-baked when static objects change
-- `float normal_bias = 0.1f` — Distance to offset lookups along the normal (meters; so light behind walls does not leak)
-- `float view_bias = 0.2f` — Distance to offset lookups toward the camera (meters)
-- `u32 slot_count() const noexcept` — Number of bricks the GPU can hold
-
-### Functions, constants, type aliases and macros
-
-- `inline constexpr u32 max_light_probe_volumes = shader::max_light_probe_volumes` — Maximum number of volumes
-- `inline constexpr u32 light_probe_brick_probes = shader::light_probe_brick_probes` — Number of probes in one brick
-- `using light_probe_asset = asset::asset<light_probe_data>` — Volume index asset reference
-- `using light_probe_assets = asset::file_assets<light_probe_data>` — Volume index asset storage
-- `using light_probe_brick_asset = asset::asset<light_probe_brick>` — Brick asset reference
-- `using light_probe_brick_assets = asset::file_assets<light_probe_brick>` — Brick asset storage
-- `using light_probe_mode = scene::light_probe_mode` — How the volume is updated (baked / dynamic; same type as scene)
-- `glm::vec3 light_probe_box_size( glm::vec3 size ) noexcept` — Volume size (clamped to an absolute value of at least 0.01 per axis)
-- `bool light_probe_usable_world( const glm::mat4& world ) noexcept` — Matrix usable for placement (finite and not degenerate)
-- `float light_probe_spacing( std::span<const light_probe_volume> volumes, const light_probe_settings& settings ) noexcept` — Probe spacing (meters) shared by all volumes (the usable ones among the first max_light_probe_volumes). The finest spacing of at least min_spacing at which the bricks that can be placed around the camera fit in the slots (min_spacing if there are no volumes)
-- `glm::uvec3 light_probe_counts( const glm::mat4& world, glm::vec3 size, float spacing ) noexcept` — Number of probes per volume axis from the spacing (world length ÷ spacing, rounded; at least 1)
-- `glm::vec3 light_probe_position( const glm::mat4& world, glm::vec3 size, glm::uvec3 counts, glm::uvec3 cell ) noexcept` — World position of cell cell
-- `asset::light_probe_format::static_signature static_signature_of( glm::vec3 center, float radius, u64 hash = 0 ) noexcept` — Rounds the bounding sphere to 1 mm. hash is light_probe_static_hash()
-- `u64 light_probe_static_hash( const math::affine_rows& world, u64 mesh_hash, bool cast_shadows ) noexcept` — Content hash of a static object: world matrix (translation rounded to 1 mm, rotation and scale to 1e-4), mesh content (gpu_mesh::content_hash: shape, materials, textures) and whether it casts shadows
-- `std::optional<std::array<glm::vec3, 6>> light_probe_ambient( std::span<const std::byte> probes ) noexcept` — Coarse substitute from a brick's probe values (brick_bytes) (average of 6-axis irradiance ÷ π; nullopt if no usable probes)
+- `u32 irradiance_volume_levels( float coarse_spacing, float fine_spacing ) noexcept` — Number of levels (1 + log2( coarse_spacing ÷ fine_spacing ), rounded; 1 to max_levels)
+- `irradiance_volume_layout place_irradiance_volume( const irradiance_volume_shape& shape, std::span<const math::box> statics, u32 max_bricks = asset::irradiance_volume_format::max_bricks )` — statics are the bounds of static objects (world axis-aligned boxes)
+- `asset::irradiance_volume_format::probe pack_irradiance_probe( const shader::sh_l1::rgb& sh ) noexcept` — Converting between SH and the format's values (half)
+- `shader::sh_l1::rgb unpack_irradiance_probe( const asset::irradiance_volume_format::probe& probe ) noexcept` — From the format's values to SH
+- `using irradiance_volume_asset = asset::asset<irradiance_volume_data>` — Irradiance volume asset
+- `using irradiance_volume_assets = asset::file_assets<irradiance_volume_data>` — Storage for irradiance volume assets
+- `std::vector<std::byte> write_irradiance_volume( const irradiance_volume_data& data )` — Makes a file (the editor uses it to save; the GUID is data.id)
+- `bool irradiance_volume_matches( const irradiance_volume_shape& shape, const irradiance_volume_data& data ) noexcept` — Whether the shape shape is the same as when data was baked (compares placement, size, level-0 spacing and number of levels, normalized by the same rules as place_irradiance_volume(); changes to static objects are not checked). If not, bake again
+- `irradiance_atlas_layout irradiance_atlas_layout_of( u32 bricks ) noexcept` — Decides the atlas layout from the number of leaf bricks
+- `std::array<std::vector<u16>, 3> irradiance_atlas_texels( const irradiance_volume_data& data, const irradiance_atlas_layout& atlas )` — The three atlas textures (t0, t1, t2; RGBA16F as 4 halves, row order)
+- `std::vector<u32> irradiance_tree_of( const irradiance_volume_layout& layout )` — GPU lookup table (level-0 entries followed by node entries) and leaf bricks (uint4 × count: xyz position, w level)
+- `std::vector<u32> irradiance_bricks_of( const irradiance_volume_layout& layout )` — Positions and levels of the leaf bricks (u32 × 4 × count)
+- `irradiance_probe_set irradiance_probe_set_of( const irradiance_volume_layout& layout, const glm::mat4& world )` — Creates the probes to bake (world is the volume's placement)
+- `irradiance_volume_data finish_irradiance_volume( irradiance_volume_layout layout, const glm::mat4& world, const irradiance_probe_set& set, std::span<const shader::sh_l1::rgb> sh, std::span<const float> back_ratio, float inside_ratio )` — Builds the data from baked values (in merged index order). Probes whose back_ratio exceeds inside_ratio are treated as inside objects and filled with the average of usable neighboring probes in the brick (or, failing that, the average of all usable probes)
 
 <a id="ne-render-lightmap_atlas-h"></a>
 
@@ -1513,13 +1653,13 @@ Color: irradiance ÷ π (RGB; excluding direct sunlight; sky, emission, and sunl
 Direction: dominant direction × directionality (length 0–1), and the half Lambert of the baked normal (at run time, normal maps bias the light)
 ```
 
-Baking (ne.lightmaps; after_opaque, after ne.light_probes): while lightmap_bake is in view.parameters, pages are baked in order, and progress and finished page values are returned in lightmap_bake_results (app::render_result::frame_outputs; render_feature::publish_frame()). Removing it (or setting request to 0) stops baking. Changing request starts over. One page goes:
+Baking (ne.lightmaps; after_opaque, after ne.ddgi): while lightmap_bake is in view.parameters, pages are baked in order, and progress and finished page values are returned in lightmap_bake_results (app::render_result::frame_outputs; render_feature::publish_frame()). Removing it (or setting request to 0) stops baking. Changing request starts over. One page goes:
 
 1. Raster: place the object's triangles on the page by lightmap UV, and find the surface position and normal each texel copies (including texels only touching an edge)
-2. Trace (DXR 1.1; only on frames that have the scene_tlas_complete slot, otherwise wait): samples rays per texel, samples_per_frame rays per frame. A hit surface gives emission + sun × shadow ray + diffuse × light probes (or environment lighting if there are none)
+2. Trace (DXR 1.1; only in frames that have the slot scene_tlas_complete, otherwise wait): trace samples paths per texel, samples_per_frame per frame (path tracing: at each hit, add emission + sun × a shadow ray, and bounce diffusely up to bounces surfaces; a miss returns the sky)
 3. Average → denoise (À-trous denoise_passes times) → fill texels without values from their neighbors dilation times → encode color to BC6H and read back
 
-Waits if an object's mesh is loading. Objects without lightmap UVs or that failed to load are skipped.
+After the pages, bakes the irradiance volume probes (ne/render/irradiance_volume.h) with the same light (lightmap_bake::probes, max_probe_batch at a time). From each probe position, probe_samples paths are traced in all directions and the radiance is projected to SH L1. The fraction of paths that first hit a back face is also returned (to detect probes inside objects). Waits while object meshes are loading. Objects without lightmap UVs or that failed to load are skipped.
 
 At run time: baked results are .nlmap (ne/asset/lightmap_format.h). lightmap_assets turns them into gpu_lightmap (per page, a BC6H color texture and a BC7 direction texture), passed through lightmap_view in view.parameters. For objects with an allocation (gpu_scene's instance_lightmaps, from scene::lightmap_instance) and lightmap UVs, ne.gbuffer computes the lightmap indirect (diffuse) light, adds it to scene_color, and sets ne_gbuffer_flag_lightmap in the GBuffer. ne.lighting does not add ambient diffuse for that pixel (specular is added). Run-time irradiance ÷ π = color × ( 0.5 × n·d + 0.5 ) ÷ w (d = direction.xyz × 2 − 1, w = direction.w; n is the normal including the normal map)
 
@@ -1548,6 +1688,7 @@ Bake request (put in view.parameters; none if request is 0)
 - `u32 page_resolution = 1024` — Edge length of a page (texels)
 - `u32 page_count = 0` — Number of pages
 - `std::vector<lightmap_bake_target> targets` — Objects to bake
+- `std::vector<glm::vec3> probes` — Irradiance volume probes (world positions)
 
 ### `ne::render::lightmap_bake_settings`(struct)
 
@@ -1563,6 +1704,8 @@ How to bake (parameters of ne.lightmaps)
 - `u32 denoise_passes = 4` — Number of denoising (À-trous) iterations (spacing 1, 2, 4, …)
 - `u32 dilation = 4` — Number of passes filling texels without values (texels to expand outside charts)
 - `float inside_ratio = 0.25f` — Texels where the fraction of rays hitting back faces exceeds this are inside an object (no value; filled from neighbors)
+- `u32 probe_samples = 1024` — Paths traced per probe
+- `u32 probe_samples_per_frame = 16` — Samples added per probe per frame
 
 ### `ne::render::lightmap_page_values`(struct)
 
@@ -1576,6 +1719,18 @@ Values of one page (texel row order)
 - `u32 resolution = 0` — Resolution
 - `std::vector<std::byte> color` — BC6H (unsigned; 4×4 blocks in row order; irradiance ÷ π)
 - `std::vector<std::byte> direction` — RGBA8 (xyz direction × 0.5 + 0.5; w half Lambert of the baked normal)
+
+### `ne::render::irradiance_probe_values`(struct)
+
+```cpp
+struct irradiance_probe_values
+```
+
+Values of the probe batch (in order from first in lightmap_bake::probes)
+
+- `u32 first = 0` — Index of the first probe (within lightmap_bake::probes)
+- `std::vector<shader::sh_l1::rgb> sh` — Radiance SH L1
+- `std::vector<float> back_ratio` — Fraction of paths that first hit a back face (large means inside an object)
 
 ### `ne::render::lightmap_bake_state`(enum)
 
@@ -1604,6 +1759,7 @@ Bake result (state and finished page values)
 - `u32 page_count = 0` — Number of pages
 - `float progress = 0.0f` — Overall progress (0–1)
 - `std::optional<lightmap_page_values> values` — Values of the page finished this frame (none if none)
+- `std::optional<irradiance_probe_values> probes` — Values of the probe batch that finished this frame (none if none)
 - `std::string error` — Description on failure
 
 ### `ne::render::lightmap_bake_results`(struct)
@@ -1654,6 +1810,7 @@ Lightmaps put in view.parameters (app::lightmap_module puts them from scene::lig
 
 ### Functions, constants, type aliases and macros
 
+- `inline constexpr u32 max_probe_batch = 1u << 18` — Probes baked at a time
 - `using lightmap_asset = asset::asset<gpu_lightmap>` — Lightmap asset reference
 - `result<gpu_lightmap> create_gpu_lightmap( rhi::device& device, const asset::lightmap_file_view& file, std::string_view debug_name )` — Creates GPU lightmaps from .nlmap
 - `void destroy_gpu_lightmap( rhi::device& device, gpu_lightmap& lightmap )` — Destroys GPU lightmaps
@@ -2176,7 +2333,7 @@ Emitter settings. Out-of-range values are corrected by particle_system (max = mi
 - `bool flipbook_random_start = false` — For fps: randomizes the starting frame per particle
 - `particle_blend blend = particle_blend::additive` — Blend mode (additive or alpha)
 - `float soft_distance = 0.2f` — Width of the fade near the surface behind (m)
-- `bool lit = false` — Receives light (sun, shadows, light probes or ambient)
+- `bool lit = false` — Receives light (sun, shadows, DDGI probes or ambient)
 - `float scattering = 0.0f` — When lit: phase function g (−0.9–0.9; positive is brighter against the light)
 - `float emission = 0.0f` — When lit: brightness emitted regardless of light (multiplied by color)
 
@@ -2586,6 +2743,7 @@ Base of render features. build() adds passes to the render graph
 
 - `virtual void prepare_view( render_view& )` — Called every frame before build() of all features. May change the view (TAA adds jitter to the camera, etc.). The changed view is passed to build() of all features
 - `virtual void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) = 0` — Called every frame. Adds passes to the graph and reads and writes blackboard slots. Called after device::begin_frame() (the GPU has finished the frame that last used this frame number), so per-frame upload heap regions (frame_number() % frames_in_flight) may be written here
+- `virtual void build_depth( render_graph&, rg_blackboard&, const render_view& )` — Depth prepass: only for features in the opaque phase, called every frame before any opaque feature's build() (in registration order). It adds depth only to scene_depth (created by ne.gbuffer). In build(), only pixels with equal depth are drawn to the GBuffer (hidden pixels are not shaded, whether drawn earlier or later). Features without a prepass also write depth in build()
 - `virtual void publish( view_outputs& )` — Called after build() of all features (only when view_outputs is passed to renderer::render()). Appends results to outputs
 - `virtual void publish_frame( view_outputs& )` — Called once at the end of the frame (regardless of which views were drawn; app::render_result::frame_outputs). Appends results of work that finishes in a frame after the requesting view (readbacks, ...)
 - `virtual bool waiting() const` — There is unfinished work (readbacks, ...). The render thread keeps running frames even with nothing to draw (until it reaches publish_frame())
@@ -2632,7 +2790,7 @@ Rules:
 
 Scope of the implementation:
 
-- Passes are recorded in declaration order (not reordered). async_compute passes are recorded on the compute queue, and submission and GPU waits happen only where there are cross-queue dependencies.
+- Passes are recorded in declaration order (not reordered). async_compute passes are recorded on the compute queue, and submission and GPU waits happen only where there are cross-queue dependencies. If the graphics queue has no pass it could run in the meantime, async_compute passes run on the graphics queue too (nothing would overlap, and handing work between queues costs time).
 - Temporary resources are allocated from a pool; those with non-overlapping lifetimes reuse instances or are placed in the same GPU memory (aliasing).
 - Barriers are legacy ResourceBarriers. Consecutive reads on the same queue are merged into one transition.
 - GPU time is measured per pass (pass_timings()).
@@ -2646,7 +2804,7 @@ enum class queue_type : u8
 Queue a pass runs on
 
 - `graphics` — Runs in order on the graphics queue (both drawing and compute dispatch allowed)
-- `async_compute` — Runs on the compute queue alongside graphics-queue passes (no render targets). With set_async_compute( false ), runs in order on the graphics queue
+- `async_compute` — Runs on the compute queue alongside graphics-queue passes (no render targets). Runs in order on the graphics queue when there is no graphics pass to run alongside, or with set_async_compute( false )
 
 ### `ne::render::rg_access`(enum)
 
@@ -2785,7 +2943,7 @@ What is passed to the execute lambda
 - `rhi::texture_handle texture( rg_texture graph_texture ) const noexcept` — Instance (an invalid handle for back buffers)
 - `rhi::buffer_handle buffer( rg_buffer graph_buffer ) const noexcept` — Buffer instance
 - `rhi::acceleration_structure_handle acceleration_structure( rg_acceleration_structure structure ) const noexcept` — Acceleration structure instance
-- `u32 bindless( rg_texture graph_texture ) const noexcept` — Bindless index (Texture2D g_textures[] / ByteAddressBuffer g_buffers[] / RaytracingAccelerationStructure g_acceleration_structures[]; TLAS only for acceleration structures)
+- `u32 bindless( rg_texture graph_texture ) const noexcept` — Bindless index (Texture2D g_textures[] / ByteAddressBuffer g_buffers[] / RaytracingAccelerationStructure g_acceleration_structures[]; TLAS only for acceleration structures). The back buffer can be read too (no sRGB conversion, so it returns the sRGB values as is)
 - `u32 bindless( rg_buffer graph_buffer ) const noexcept` — Bindless index of a buffer
 - `u32 bindless( rg_acceleration_structure structure ) const noexcept` — Bindless index of an acceleration structure
 - `rhi::unordered_access_view uav( rg_texture graph_texture, u32 mip = 0 ) const noexcept` — Form passed to set_unordered_access()
@@ -2962,7 +3120,7 @@ Render graph: builds one frame of rendering as declarations of passes and resour
 - `result<void> compile()` — Removes unneeded passes, validates, allocates temporary resources and plans barriers (reuses the previous result if the declarations match the previous frame)
 - `void execute( rhi::command_context& commands )` — Records. Call once after compile() succeeds. commands is the graphics command list (from begin_frame()). Async compute passes are recorded on the device's compute queue and may be submitted mid-frame (device::submit) for cross-queue synchronization
 - `void set_view_constants( const shader::view_constants& constants )` — This view's common constants (b2; shader::view_constants). execute() sets them once each on the graphics and compute lists (the renderer sets them per view; not set if not given). Cleared by reset()
-- `void set_async_compute( bool enabled ) noexcept` — Whether queue_type::async_compute passes run on the compute queue (if false, they run in order on the graphics queue). Takes effect from the next compile()
+- `void set_async_compute( bool enabled ) noexcept` — Whether queue_type::async_compute passes run on the compute queue when they can overlap graphics passes (if false, they always run in order on the graphics queue). Takes effect from the next compile()
 - `void set_aliasing( bool enabled ) noexcept` — Whether temporary resources with non-overlapping lifetimes are placed in the same GPU memory (memory aliasing). Applies to resources used on only one queue that need no initialization (render targets and depth are cleared or discarded first)
 - `void set_plan_cache( bool enabled ) noexcept` — Whether to reuse compile() results (pass removal, state transitions, aliasing placement, temporary resource instances) when declarations match the previous frame (reused by default). Compared: pass order and queues, accesses, temporary resource definitions, graph settings. Frames where pool instances were added or discarded rebuild. false rebuilds every frame
 - `void set_pass_timing( bool enabled ) noexcept` — Whether to measure GPU time per pass (measured by default). Takes effect from the next execute()
@@ -3128,7 +3286,7 @@ Render pipeline: holds feature instances in order (render thread)
 - `const render_pipeline_desc& desc() const noexcept` — Current definition
 - `std::vector<feature_info> describe()` — Features in phase order, with current parameter values and ranges (for the editor; includes features inserted with set())
 - `void prepare_view( render_view& view )` — Calls each feature's prepare_view() in phase order
-- `void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view )` — Calls each feature's build() in phase order (sets the id as the graph scope)
+- `void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view )` — Calls each feature's build() in phase order (sets the id as the graph scope). Before the first opaque feature, calls build_depth() (the depth prepass) of the opaque features in registration order
 - `void publish( view_outputs& outputs )` — Appends feature results to outputs
 - `void publish_frame( view_outputs& outputs )` — Calls publish_frame() on all features
 - `bool waiting() const` — Some feature is waiting (waiting())
@@ -3197,7 +3355,7 @@ Draws one view following the render pipeline
 
 Scene ray tracing acceleration structures (DXR 1.1 inline; device_caps::inline_raytracing()).
 
-- The TLAS contains static instances (shader::instance_flag_static; mask raytracing_mask_static) and, with settings' dynamic_objects, non-static instances (mask raytracing_mask_dynamic). Bakes (light probes, lightmaps) cast rays with only the static mask. The ID (InstanceID()) is the GPU scene instance index (index into gpu_scene::instances()), and the matrix is the world matrix from instance_data(). Everything is opaque (force_opaque).
+- The TLAS contains static instances (shader::instance_flag_static; mask raytracing_mask_static) and, with settings' dynamic_objects, non-static instances (mask raytracing_mask_dynamic). Bakes (DDGI probes, lightmaps) cast rays with only the static mask. The ID (InstanceID()) is the GPU scene instance index (index into gpu_scene::instances()), and the matrix is the world matrix from instance_data(). Everything is opaque (force_opaque).
 - One BLAS per mesh (index into gpu_scene::meshes()), from level 1 (LOD 0) positions (float3) and indices, with triangle groups in submesh order (GeometryIndex() is the submesh index).
 - Deforming instances (skin, blend shapes; deformed_objects) get a BLAS per instance from the deformed vertex region (allow_update), refit in frames where they deform, and rebuilt every deformed_rebuild_frames and when the deformed vertex location changes. Their mask is the same as non-static objects (bakes do not hit them). For hit surfaces, ne_hit_surface() reads the deformed vertices.
 - Instances are recollected only when the set changes: gpu_scene::changes() shows objects added to the TLAS, a change in mesh or static-ness of objects in the TLAS, or objects no longer eligible; the instance count changed (removal moves indices); a frame where apply() was not read; dynamic_objects changed. Objects that merely moved do not trigger recollection. The TLAS is fully rebuilt when the set changes, when BLASes are built, and every frame while it contains moving objects. BLASes are built gradually, up to the settings' count per frame.
@@ -3320,6 +3478,7 @@ One cascade
 - `float split_far = 0.0f` — Far distance of this cascade (along the camera forward direction, meters)
 - `float radius = 0.0f` — Radius of the bounding sphere this cascade covers (meters)
 - `float texel_size = 0.0f` — World size of one texel (meters)
+- `std::array<glm::vec4, 6> receivers = { glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ) }` — Planes that discard objects whose shadows cannot reach the receiving region (the range visible to the camera that reads this cascade, widened by the blend width and the shadow lookup offset). If a sphere is outside any plane (dot( n, center ) + w < −radius), moving it along the light direction cannot bring it in. Unused planes are (0, 0, 0, 1)
 
 ### `ne::render::shadow_cascade_set`(struct)
 
@@ -3375,15 +3534,30 @@ A place for unchanging resources shared between render features
 
 Built-in blackboard slots (a public specification). When replacing a render_feature, write a resource with the same specification to the same slot. Optional slots where defaults make no sense (shadows, exposure, bloom) are read with rg_blackboard::find(), and readers draw without that feature if absent.
 
-- Drawing on top: opaque things that are not in the resident scene (things a feature draws itself) may be added by features after `ne.gbuffer` in the opaque phase, using scene_depth, gbuffer_a to d, scene_color and motion_vectors as load targets and writing the same slots back
-- `directional_shadow_views` (CPU value): cascade matrices, resolution and depth bias written by `ne.directional_shadows`. Later features use it to add depth to slices of `directional_shadow` with load
+### `ne::render::directional_shadow_views`(struct)
+
+```cpp
+struct directional_shadow_views
+```
+
+Directional light shadow cascades (CPU value; written by ne.directional_shadows together with directional_shadow). For objects not in the GPU scene (drawn by features themselves) to cast shadows, a feature after ne.directional_shadows in after_opaque adds depth to slice i of directional_shadow with load and writes directional_shadow back. Draw the same way as ne.directional_shadows: view = set.cascades[ i ].view_projection, depth test greater_equal with writes, no depth clip (pancake objects in front of the light), and this rasterizer depth bias
+
+- `shadow_cascade_set set`
+- `u32 resolution = 0` — Shadow map edge length (texels)
+- `i32 depth_bias = 0`
+- `float slope_scaled_depth_bias = 0.0f`
 
 ### Functions, constants, type aliases and macros
 
 - `inline constexpr rg_slot<rg_texture> final_output{ .name = "final_output" }` — Final output (the view's back buffer). Written by the renderer at the start of the frame. Format depends on the swap chain
 - `inline constexpr rg_slot<rg_texture> scene_color{ .name = "scene_color", .formats = { rhi::format::r16g16b16a16_float, rhi::format::r11g11b10_float } }` — Scene color. Linear HDR (RGBA16F or R11G11B10F). After tone mapping, linear display values (0–1, Rec.709 primaries)
 - `inline constexpr rg_slot<rg_texture> scene_depth{ .name = "scene_depth", .formats = { rhi::format::d32_float } }` — Scene depth. D32F, reversed-Z (near is 1, far is 0), infinite far
-- `inline constexpr rg_slot<rg_texture> gbuffer_a{ .name = "gbuffer_a", .formats = { rhi::format::r8g8b8a8_unorm_srgb } }` — GBuffer (read with ne_decode_gbuffer() in ne/gbuffer.hlsli; d is per shading model)
+- `inline constexpr rg_slot<rg_texture> gbuffer_a{ .name = "gbuffer_a", .formats = { rhi::format::r8g8b8a8_unorm_srgb } }`
+
+  GBuffer (read with ne_decode_gbuffer() in ne/gbuffer.hlsli; d is per shading model)
+
+  Drawing extra: opaque objects not in the GPU scene (drawn by features themselves) may be added by features after ne.gbuffer in the opaque phase. Use scene_depth (depth test greater_equal with writes), gbuffer_a–d, scene_color and motion_vectors as load targets; the pixel shader writes the GBuffer with ne_encode_gbuffer(), emission to scene_color (0 if none) and screen-space motion to motion_vectors. Afterwards, write the same slots back (later features read the result with the additions)
+
 - `inline constexpr rg_slot<rg_texture> gbuffer_b{ .name = "gbuffer_b", .formats = { rhi::format::r10g10b10a2_unorm } }` — GBuffer B (normals)
 - `inline constexpr rg_slot<rg_texture> gbuffer_c{ .name = "gbuffer_c", .formats = { rhi::format::r8g8b8a8_unorm } }` — GBuffer C (material)
 - `inline constexpr rg_slot<rg_texture> gbuffer_d{ .name = "gbuffer_d", .formats = { rhi::format::r8g8b8a8_unorm } }` — GBuffer D (model values)
@@ -3404,12 +3578,14 @@ Built-in blackboard slots (a public specification). When replacing a render_feat
 - `inline constexpr rg_slot<rg_texture> motion_vectors{ .name = "motion_vectors", .formats = { rhi::format::r16g16_float }, .optional = true }` — Screen-space motion (optional; R16G16F). In UV units, "this frame's position − previous frame's position" (previous position is uv − motion). Without jitter. Includes both object and camera motion; 0 where nothing is drawn (background). Readers use find(), and compute camera motion from depth where absent or for background
 - `inline constexpr rg_slot<rg_texture> directional_shadow{ .name = "directional_shadow", .formats = { rhi::format::d32_float }, .optional = true }` — Cascaded shadows of the directional light (optional; no shadows if no feature writes them) directional_shadow: D32F texture array (slice = cascade), reversed-Z (1 is closer to the light) shadow_cascades: cascade matrices and splits (shader::shadow_cascades in ne/interop/shadow_cascades.h, read through ne/shadow.hlsli)
 - `inline constexpr rg_slot<rg_buffer> shadow_cascades{ .name = "shadow_cascades", .optional = true }` — Directional light shadow cascade table
+- `inline constexpr rg_value_slot<directional_shadow_views> directional_shadow_views{ .name = "directional_shadow_views" }` — Directional light shadow cascades (optional; CPU value; render::directional_shadow_views)
 - `inline constexpr rg_slot<rg_buffer> light_clusters{ .name = "light_clusters", .optional = true }` — Point and spot lights and per-cluster light lists of the frustum (optional; written by ne.light_clusters; without it, only directional light and ambient). Layout in ne/interop/light_clusters.h; shaders read it with ne/light_clusters.hlsli
 - `inline constexpr rg_slot<rg_buffer> local_shadows{ .name = "local_shadows", .optional = true }` — Point and spot light shadows (optional; written by ne.local_shadows; no shadows if absent). local_shadows: faces per light and their atlas locations (ne/interop/local_shadows.h; shaders read with ne/local_shadows.hlsli). local_shadow_atlas: D32F 2D texture (split into tiles per face; reversed-Z, closer to the light is 1)
 - `inline constexpr rg_slot<rg_texture> local_shadow_atlas{ .name = "local_shadow_atlas", .formats = { rhi::format::d32_float }, .optional = true }` — Point and spot light shadow atlas
-- `inline constexpr rg_slot<rg_buffer> light_probes{ .name = "light_probes", .optional = true }` — Light probes (optional; written by ne.light_probes. Without them, diffuse ambient light is only the environment map or hemisphere colors). light_probes: probes (DDGI; slots of 64), light_probe_index: the index (volumes, slots, grids, brick tables, coarse fallbacks; ne/interop/light_probes.h, read by shaders through ne/light_probes.hlsli)
-- `inline constexpr rg_slot<rg_buffer> light_probe_index{ .name = "light_probe_index", .optional = true }` — Light probe index
-- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — Scene ray tracing TLAS (optional; written by ne.scene_raytracing; absent without DXR 1.1). Contains only static instances; the instance ID (InstanceID()) is the GPU scene instance index, and the geometry index (GeometryIndex()) is the level-1 submesh index. Everything is opaque. Shaders read it with NE_ACCELERATION_STRUCTURE( index ) from ne/raytracing.hlsli. scene_tlas: while mesh BLASes are being built, a TLAS of only finished ones (for visual uses). scene_tlas_complete: the same TLAS, written only in frames where all static BLASes are complete (for uses like light probe baking, where missing objects would leave lasting results)
+- `inline constexpr rg_slot<rg_buffer> ddgi{ .name = "ddgi", .optional = true }` — DDGI (optional; written by ne.ddgi. Without them, diffuse ambient light is only the environment map or hemisphere colors). ddgi: probes (DDGI; slots of 64), ddgi_index: the index (volumes, slots, grids, brick tables, coarse fallbacks; ne/interop/ddgi.h, read by shaders through ne/ddgi.hlsli)
+- `inline constexpr rg_slot<rg_buffer> ddgi_index{ .name = "ddgi_index", .optional = true }` — DDGI index
+- `inline constexpr rg_slot<rg_buffer> irradiance_volumes{ .name = "irradiance_volumes", .optional = true }` — Irradiance volumes (optional; written by ne.irradiance_volume; layout in ne/interop/irradiance_volume.h, read in shaders with ne/irradiance_volume.hlsli). ne.lighting reads the diffuse ambient light of pixels without lightmaps from this inside volumes (before DDGI)
+- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — Scene ray tracing TLAS (optional; written by ne.scene_raytracing; absent without DXR 1.1). Contains only static instances; the instance ID (InstanceID()) is the GPU scene instance index, and the geometry index (GeometryIndex()) is the level-1 submesh index. Everything is opaque. Shaders read it with NE_ACCELERATION_STRUCTURE( index ) from ne/raytracing.hlsli. scene_tlas: while mesh BLASes are being built, a TLAS of only finished ones (for visual uses). scene_tlas_complete: the same TLAS, written only in frames where all static BLASes are complete (for uses like DDGI baking, where missing objects would leave lasting results)
 - `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas_complete{ .name = "scene_tlas_complete", .optional = true }` — Completed TLAS
 - `inline constexpr rg_slot<rg_buffer> exposure{ .name = "exposure", .optional = true }` — Post effects (optional). exposure: exposure state (shader::exposure_state in ne/interop/exposure_state.h); multiplier 1 if absent. bloom: bloom (half the resolution of scene_color, linear HDR, before exposure); tone mapping mixes it with scene_color
 - `inline constexpr rg_slot<rg_texture> bloom{ .name = "bloom", .optional = true }` — Bloom

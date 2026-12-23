@@ -80,7 +80,7 @@ One converted (or skipped) asset
 - `std::string output_file` — The cooked file (relative path from output_dir)
 - `std::string source` — Relative path from source_root ('/' separators)
 - `bool skipped = false` — Cooking was skipped because nothing changed
-- `std::vector<cooked_asset> sub_assets` — Assets built together (model skeletons and animations, light probe bricks; source is "<source file>#<name>")
+- `std::vector<cooked_asset> sub_assets` — Assets built together (model skeletons and animations, DDGI bricks; source is "<source file>#<name>")
 
 ### `ne::cook::cook_summary`(struct)
 

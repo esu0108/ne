@@ -8,7 +8,7 @@
 2. `application` を継承したゲームを作り、`app::run()` に渡す(`application.h`)。
 3. `app::run()` は、ゲームスレッドでフレーム N、描画スレッドでフレーム N-1、GPU でフレーム N-2 を並行して処理する(`frame_pipeline.h`)。
 
-**モジュール**: 環境光・ライトプローブ・ライトマップ・アニメーション・音・物理・ナビゲーション・パーティクルは、`runtime_module` の派生。使うものだけを `runtime_desc::modules` に足す。足さないモジュールのコードは実行ファイルに入らない(`runtime_module.h`)。
+**モジュール**: 環境光・DDGI・ライトマップ・照度のボリューム・アニメーション・音・物理・ナビゲーション・パーティクルは、`runtime_module` の派生。使うものだけを `runtime_desc::modules` に足す。足さないモジュールのコードは実行ファイルに入らない(`runtime_module.h`)。
 
 ```cpp
 desc.modules = { &ne::app::environment_module::type, &ne::app::animation_module::type };
@@ -26,18 +26,18 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/asset_reloader.h`](#ne-app-asset_reloader-h) — アセットのホットリロード(エディタからのプレイだけ)
 - [`ne/app/audio_module.h`](#ne-app-audio_module-h) — 音のモジュール
 - [`ne/app/camera_input.h`](#ne-app-camera_input-h) — 入力からカメラの操作の量を作る
+- [`ne/app/ddgi_module.h`](#ne-app-ddgi_module-h) — DDGI のモジュール
 - [`ne/app/environment_module.h`](#ne-app-environment_module-h) — 環境光(IBL)と背景のモジュール
+- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — 植物のモジュール
 - [`ne/app/frame_pipeline.h`](#ne-app-frame_pipeline-h) — 3 段のフレームパイプライン(ゲーム・描画・GPU)
 - [`ne/app/game_input.h`](#ne-app-game_input-h) — ゲームの入力の割り当て(.ninput)からアクションを作る
 - [`ne/app/gpu_work.h`](#ne-app-gpu_work-h) — 描画スレッドの外から GPU の作業を頼む
 - [`ne/app/input_focus.h`](#ne-app-input_focus-h) — 1 フレームの入力を UI とゲームに振り分ける
-- [`ne/app/light_probe_module.h`](#ne-app-light_probe_module-h) — ライトプローブのモジュール
+- [`ne/app/irradiance_volume_module.h`](#ne-app-irradiance_volume_module-h) — 照度のボリュームのモジュール
 - [`ne/app/lighting.h`](#ne-app-lighting-h) — シーンの光のコンポーネントから描画の光を作る
 - [`ne/app/lightmap_module.h`](#ne-app-lightmap_module-h) — ライトマップのモジュール
 - [`ne/app/nav_module.h`](#ne-app-nav_module-h) — ナビゲーションのモジュール
 - [`ne/app/particle_module.h`](#ne-app-particle_module-h) — GPU パーティクルのモジュール
-- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — 地形のモジュール
-- [`ne/app/foliage_module.h`](#ne-app-foliage_module-h) — 植物のモジュール
 - [`ne/app/physics_module.h`](#ne-app-physics_module-h) — 物理のモジュール
 - [`ne/app/pipeline_file.h`](#ne-app-pipeline_file-h) — レンダーパイプラインのファイル(.nrp)を読む
 - [`ne/app/runtime.h`](#ne-app-runtime-h) — エンジンの各機能を決まった順に作り、破棄する
@@ -46,6 +46,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/scene_loading.h`](#ne-app-scene_loading-h) — シーンのファイル(.nscene)を読んで作る
 - [`ne/app/standard_pipeline.h`](#ne-app-standard_pipeline-h) — 標準のレンダーパイプラインと、それが使う機能とモジュール
 - [`ne/app/sub_windows.h`](#ne-app-sub_windows-h) — ツールウィンドウ(UI だけを描くサブウィンドウ)
+- [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — 地形のモジュール
 - [`ne/app/ui_font_faces.h`](#ne-app-ui_font_faces-h) — .nss の @font-face のフォントを読む
 - [`ne/app/ui_fonts.h`](#ne-app-ui_fonts-h) — 画面の UI のフォント(ne の言語とフォントの表から)
 - [`ne/app/ui_images.h`](#ne-app-ui_images-h) — .nui の画像のテクスチャを読む
@@ -105,7 +106,7 @@ class animation_module final : public runtime_module
                   late_game  : application::late_update() → 登録した関数
                   audio      : 登録した関数(app::audio_module の audio::register_systems())
                 その後でシーンの差分(scene::extract_changes())と光(lighting_from())をパケットに入れ、モジュールの extract() を呼ぶ
-                (runtime_module.h。スキンの変形・環境光・ライトプローブなど)。
+                (runtime_module.h。スキンの変形・環境光・DDGI など)。
 描画スレッド:   読み込みの終わったメッシュ・テクスチャ(とモジュールのアセット)を受け取り、差分を常駐描画シーンへ入れる。
                 リサイズ、最小化の間の待ち、HDR の切り替えと画面の情報を扱い、パケットから render_view を作って描く。
                 描き終えたら render_result をゲームスレッドへ返す(次の update() の frame_context::rendered)。
@@ -198,7 +199,7 @@ struct frame_packet
 - `glm::mat4 view = glm::mat4( 1.0f )` — ビュー行列
 - `scene::camera lens` — カメラのレンズ(縦横比は描画スレッドがスワップチェーンから決める)
 - `std::array<float, 4> background = { 0.0016f, 0.0021f, 0.0032f, 1.0f }` — 消す色(線形)
-- `render::view_parameters parameters` — 描画の機能への入力(型で引く。描くビューの parameters になる)。ui::ui_overlay、ui::world_ui_panels、render::lod_settings、render::output_settings、render::picking(ne.pick)、render::light_probe_readback / light_probe_bake / light_probe_invalidations(ne.light_probes)など。結果は render_result::outputs
+- `render::view_parameters parameters` — 描画の機能への入力(型で引く。描くビューの parameters になる)。ui::ui_overlay、ui::world_ui_panels、render::lod_settings、render::output_settings、render::picking(ne.pick)、render::ddgi_readback / ddgi_bake / ddgi_invalidations(ne.ddgi)など。結果は render_result::outputs
 - `bool hdr = false` — HDR10 で出したい(モニターの HDR が有効なときだけ HDR10 になる)
 - `std::vector<pipeline_parameter> pipeline_parameters` — 実行中に機能のパラメータを変える。描画スレッドがこのフレームを描く前に、入れた順に runtime::pipeline().set_parameter() する(失敗はログに出す。変えた値は次のフレームからも残る)。機能の足し外しは、アプリを作る間に runtime::pipeline() で行う
 - `std::vector<pipeline_rebuild> pipeline_rebuilds` — パラメータの変更より先に、入れた順に(作り直したビューは描き直す)
@@ -228,7 +229,7 @@ struct render_result
 - `u32 height = 0` — 描いた高さ(ピクセル)
 - `bool hdr = false` — HDR10 で出した
 - `rhi::display_info display` — モニターの情報
-- `render::view_outputs outputs` — 描画の機能の結果(型で引く。renderer::render() の view_outputs)。render::pick_hits(ne.pick)、render::light_probe_snapshots /light_probe_bake_results(ne.light_probes)など。要求したフレームより数フレーム後に出る
+- `render::view_outputs outputs` — 描画の機能の結果(型で引く。renderer::render() の view_outputs)。render::pick_hits(ne.pick)、render::ddgi_snapshots /ddgi_bake_results(ne.ddgi)など。要求したフレームより数フレーム後に出る
 - `std::vector<render::view_outputs> offscreen_outputs` — frame_packet::offscreen_views の順(描かなかったビューは空)
 - `render::view_outputs frame_outputs` — ビューによらない結果(render_feature::publish_frame()。全部のパイプラインの機能から。render::lightmap_bake_results・environment_capture_results など、頼んだビューより後のフレームに終わる仕事)
 
@@ -371,21 +372,58 @@ scene::update_third_person_cameras( registry, app::third_person_camera_input_fro
 - 自由に飛べるカメラ(エディタとデバッグ用)は、キーとマウスの状態から作る(割り当ては fly_camera_input_from() に固定)
 - ゲームのカメラは、ゲームの入力の割り当て(.ninput のアクション)から作る。アクションの名前はどのカメラでも同じで、カメラは使うものだけを読む(どれを読むかは、それぞれの *_camera_input_from() に書く):
 
-| アクション | 種類 | 意味 | 例 |
-| --- | --- | --- | --- |
-| camera_look | 2 軸 | マウスの移動量で回す | `camera_look mouse.delta` |
-| camera_turn | 2 軸 | スティックで回す | `camera_turn pad.right_stick` |
-| camera_zoom | 1 軸 | 寄る・引く(正で寄る) | `camera_zoom mouse.wheel` |
-| camera_pan | 2 軸 | 見る点を動かす(右・奥が正) | `camera_pan pad.left_stick` |
-| camera_rotate | 1 軸 | キーで回す(正で右回り) | `camera_rotate key.e` / `camera_rotate key.q -` |
-| camera_orbit | ボタン | 押している間だけ camera_look で回す | `camera_orbit mouse.right` |
-| camera_drag | ボタン | 押している間、camera_look で地面をつかんで動かす | `camera_drag mouse.middle` |
+```
+camera_look    2 軸     マウスの移動量で回す                       例: camera_look mouse.delta
+camera_turn    2 軸     スティックで回す                           例: camera_turn pad.right_stick
+camera_zoom    1 軸     寄る・引く(正で寄る)                     例: camera_zoom mouse.wheel
+camera_pan     2 軸     見る点を動かす(右・奥が正)               例: camera_pan pad.left_stick
+camera_rotate  1 軸     キーで回す(正で右回り)                   例: camera_rotate key.e / camera_rotate key.q -
+camera_orbit   ボタン   押している間だけ camera_look で回す         例: camera_orbit mouse.right
+camera_drag    ボタン   押している間、camera_look で地面をつかんで動かす   例: camera_drag mouse.middle
+```
 
 ### 関数・定数・型の別名・マクロ
 
-- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — 自由に飛べるカメラ(scene::fly_camera)。割り当てはここに固定する(Unreal Engine のビューポートに近い): 右ドラッグで回す、W A S D で前後左右、E Q で上下(ワールドの上下)、Shift で速く、ホイールで移動の速さを変える。UI がキーを使っている間は、キーを消した input_state を渡す(マウスとホイールは効く)
+- `scene::fly_camera_input fly_camera_input_from( const platform::input_state& input ) noexcept` — 自由に飛べるカメラ(scene::fly_camera)。割り当てはここに固定する(Unreal Engine のビューポートに近い):右ドラッグで回す、W A S D で前後左右、E Q で上下(ワールドの上下)、Shift で速く、ホイールで移動の速さを変える。UI がキーを使っている間は、キーを消した input_state を渡す(マウスとホイールは効く)
 - `scene::third_person_camera_input third_person_camera_input_from( const platform::input_actions& actions ) noexcept` — 三人称のカメラ(scene::third_person_camera)。読むアクション: camera_look・camera_turn・camera_zoom
 - `scene::strategy_camera_input strategy_camera_input_from( const platform::input_actions& actions, float viewport_height ) noexcept` — 地面を見下ろすカメラ(scene::strategy_camera)。読むアクション: camera_pan・camera_rotate・camera_turn(x で回す)・camera_zoom と、camera_orbit・camera_drag を押している間の camera_look。viewport_height は画面の高さ(物理ピクセル。地面をつかんで動かす量に使う)
+
+<a id="ne-app-ddgi_module-h"></a>
+
+## `ne/app/ddgi_module.h`
+
+DDGI のモジュール(runtime_module.h。描画の機能 ne.ddgi と使う)。
+
+```cpp
+desc.modules.push_back( &ne::app::ddgi_module::type );
+registry.emplace<scene::ddgi_volume>( e, scene::ddgi_volume{ .size = …, .probes = rt.module<app::ddgi_module>().assets().load( id ) } );
+```
+
+- インデックス(.nddgi)とブリック(.nddgibrick)の置き場を持ち、描画スレッドで読み込みを最終処理する。
+- コンポーネント scene::ddgi_volume と、インデックスを読む関数を runtime::components() に登録する。
+- シーンの enabled なボリュームを render::ddgi_volumes として渡す。読み戻し・全体のベイク・知らせる変化は、アプリが frame_packet::parameters に入れる(render::ddgi_readback / ddgi_bake / ddgi_invalidations)。結果は render_result::outputs の render::ddgi_snapshots / ddgi_bake_results。
+
+### `ne::app::ddgi_module`(クラス)
+
+```cpp
+class ddgi_module final : public runtime_module
+```
+
+DDGI のモジュール
+
+- `static const module_type type` — モジュールの種類(runtime_desc::modules に入れる)
+- `explicit ddgi_module( runtime& rt )` — runtime を受け取って作る(runtime が作る)
+- `render::ddgi_assets& assets() noexcept` — インデックスの置き場(load() はどのスレッドでも)。ブリックは ne.ddgi が描画スレッドで読み込む
+- `void extract( const module_extract_context& context ) override` — ゲームスレッド。描画へ渡すものをパケットに集める
+- `void update_assets() override` — 描画スレッド。読み込みの終わったアセットを最終処理する
+- `void prepare_view( u32 packet_index, render::render_view& view ) override` — 描画スレッド。パケットの値をビューに入れる
+- `u32 loading_count() const override` — 読み込み中のアセットの数
+- `u64 asset_revision() const override` — 読み込んであるアセットを入れ替えた回数
+
+### 関数・定数・型の別名・マクロ
+
+- `void ddgi_volumes_from( const entt::registry& registry, std::vector<render::ddgi_volume>& out )` — シーンの enabled なボリューム(transform を持つもの。エンティティの並びの順)。out を作り直す(領域は使い回す)
+- `std::vector<render::ddgi_volume> ddgi_volumes_from( const entt::registry& registry )` — シーンの DDGI のボリュームを集める
 
 <a id="ne-app-environment_module-h"></a>
 
@@ -423,6 +461,42 @@ class environment_module final : public runtime_module
 
 - `void register_environment_components( scene::component_registry& components )` — scene::environment_light と scene::environment_capture を登録する(environment_module が使う。環境の読み込みは別に登録する)
 - `std::optional<render::environment_lighting> environment_from( const entt::registry& registry )` — シーンの最初の environment_light(無ければ値なし)
+
+<a id="ne-app-foliage_module-h"></a>
+
+## `ne/app/foliage_module.h`
+
+木などの植物のモジュール(runtime_module.h)。ne_app に置き、ne_terrain を PRIVATE でリンクする(植物のヘッダー ne/terrain/foliage.h を使うゲームは ne_terrain をリンクし、描画の機能を terrain::register_features() で登録する)。
+
+```cpp
+desc.modules.push_back( &ne::app::foliage_module::type );
+auto& foliage = rt.module<ne::app::foliage_module>();
+foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
+foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
+foliage.set().modify_chunk( chunk, []( std::span<ne::terrain::foliage_instance> trees ) { trees[ 0 ].scale = 0.0f; } );
+```
+
+- ゲームスレッドで set() を書き換える。extract() で変わった塊を集め、描画スレッドへ渡す(描画しないフレームがあっても失わない)
+- 描画スレッド(prepare_view): 変更を terrain::gpu_foliage に入れる。種類の LOD のメッシュが全部読み終わったら、マテリアルの無い LOD はメッシュの既定のマテリアルを読む。ビューの parameters に terrain::foliage_view を入れる(種類か読み込みの具合が変われば kinds_revision を進める)
+- シーンを空にしたら(runtime::clear_scene())植物も消す。植物はシーンのファイルに入らない(ゲームが作る)
+
+### `ne::app::foliage_module`(クラス)
+
+```cpp
+class foliage_module final : public runtime_module
+```
+
+- `static const module_type type`
+- `explicit foliage_module( runtime& rt )`
+- `terrain::foliage_set& set() noexcept` — 全部の植物(ゲームスレッド)
+- `terrain::foliage_look& look() noexcept` — 全体の見た目(ゲームスレッド。次のフレームから)
+- `void set_kinds( std::vector<terrain::foliage_kind> kinds )` — 種類(foliage_instance::kind の番号の順。ゲームスレッド。次のフレームから)
+- `void extract( const module_extract_context& context ) override`
+- `void prepare_view( u32 packet_index, render::render_view& view ) override`
+- `u32 loading_count() const override`
+- `u64 asset_revision() const override`
+- `void clear_scene() override`
+- `void release_scene() override`
 
 <a id="ne-app-frame_pipeline-h"></a>
 
@@ -502,7 +576,8 @@ class game_input final : non_copyable
 - `static result<std::unique_ptr<game_input>> create( runtime& rt, std::string_view source )` — 元のファイルの名前で割り当てを読んで作る
 - `static result<std::unique_ptr<game_input>> create( runtime& rt )` — ランタイム設定の input で。設定・割り当てが無ければエラー
 - `void update( frame_context& frame )` — 読み直し(変わっていれば)→ UI が取った分を除いた入力からアクションを作る
-- `platform::input_actions& actions() noexcept` — アクション(const の版もある)
+- `platform::input_actions& actions() noexcept` — アクション
+- `const platform::input_actions& actions() const noexcept`
 - `bool down( std::string_view action ) const noexcept` — アクションの入力を押している
 - `bool pressed( std::string_view action ) const noexcept` — このフレームにアクションの入力を押した
 - `bool released( std::string_view action ) const noexcept` — このフレームにアクションの入力を離した
@@ -576,48 +651,49 @@ class input_focus
 - `platform::gamepad_states game_gamepads() const` — UI が使った分を消したゲームパッド(取られていれば、つながっているかだけを残してボタン・スティック・トリガーを 0 に)
 - `void apply( platform::window& window )` — app::run() が late_update() の後に呼ぶ
 
-<a id="ne-app-light_probe_module-h"></a>
+<a id="ne-app-irradiance_volume_module-h"></a>
 
-## `ne/app/light_probe_module.h`
+## `ne/app/irradiance_volume_module.h`
 
-ライトプローブのモジュール(runtime_module.h。描画の機能 ne.light_probes と使う)。
-
-```cpp
-desc.modules.push_back( &ne::app::light_probe_module::type );
-registry.emplace<scene::light_probe_volume>( e, scene::light_probe_volume{ .size = …, .probes = rt.module<app::light_probe_module>().assets().load( id ) } );
-```
-
-- インデックス(.nprobes)とブリック(.nbrick)の置き場を持ち、描画スレッドで読み込みを最終処理する。
-- コンポーネント scene::light_probe_volume と、インデックスを読む関数を runtime::components() に登録する。
-- シーンの enabled なボリュームを render::light_probe_volumes として渡す。読み戻し・全体のベイク・知らせる変化は、アプリが frame_packet::parameters に入れる(render::light_probe_readback / light_probe_bake / light_probe_invalidations)。結果は render_result::outputs の render::light_probe_snapshots / light_probe_bake_results。
-
-### `ne::app::light_probe_module`(クラス)
+照度のボリュームのモジュール(runtime_module.h)。
 
 ```cpp
-class light_probe_module final : public runtime_module
+desc.modules.push_back( &ne::app::irradiance_volume_module::type );
+registry.emplace<scene::irradiance_volume>( e, scene::irradiance_volume{ .size = …,
+                                            .data = rt.module<app::irradiance_volume_module>().assets().load( id ) } );
 ```
 
-ライトプローブのモジュール
+- ベイクした値(.nirvol)の置き場を持つ。
+- コンポーネント scene::irradiance_volume と、値を読む関数を runtime::components() に登録する。
+- シーンの enabled なボリュームの値を render::irradiance_volumes として渡す(描くのは ne.irradiance_volume。ベイクしたときの配置に描く)。
+- irradiance_volume_shape_of() はコンポーネントから形を作る(エディタがベイクと、ベイクしたときとの比較に使う)。
+
+### `ne::app::irradiance_volume_module`(クラス)
+
+```cpp
+class irradiance_volume_module final : public runtime_module
+```
+
+照度のボリュームのモジュール
 
 - `static const module_type type` — モジュールの種類(runtime_desc::modules に入れる)
-- `explicit light_probe_module( runtime& rt )` — runtime を受け取って作る(runtime が作る)
-- `render::light_probe_assets& assets() noexcept` — インデックスの置き場(load() はどのスレッドでも)。ブリックは ne.light_probes が描画スレッドで読み込む
-- `void extract( const module_extract_context& context ) override` — ゲームスレッド。描画へ渡すものをパケットに集める
+- `explicit irradiance_volume_module( runtime& rt )` — runtime を受け取って作る(runtime が作る)
+- `render::irradiance_volume_assets& assets() noexcept` — 値の置き場(load() はどのスレッドでも)
+- `void extract( const module_extract_context& context ) override` — ゲームスレッド。enabled なボリュームの今の配置と値をパケットに集める
 - `void update_assets() override` — 描画スレッド。読み込みの終わったアセットを最終処理する
-- `void prepare_view( u32 packet_index, render::render_view& view ) override` — 描画スレッド。パケットの値をビューに入れる
+- `void prepare_view( u32 packet_index, render::render_view& view ) override` — 描画スレッド。パケットのボリュームを render::irradiance_volumes としてビューに入れる
 - `u32 loading_count() const override` — 読み込み中のアセットの数
 - `u64 asset_revision() const override` — 読み込んであるアセットを入れ替えた回数
 
 ### 関数・定数・型の別名・マクロ
 
-- `void light_probe_volumes_from( const entt::registry& registry, std::vector<render::light_probe_volume>& out )` — シーンの enabled なボリューム(transform を持つもの。エンティティの並びの順)。out を作り直す(領域は使い回す)
-- `std::vector<render::light_probe_volume> light_probe_volumes_from( const entt::registry& registry )` — シーンのライトプローブのボリュームを集める
+- `render::irradiance_volume_shape irradiance_volume_shape_of( const scene::irradiance_volume& volume, const glm::mat4& world ) noexcept` — コンポーネント volume と、そのエンティティのワールド行列 world から、ボリュームの形を作る
 
 <a id="ne-app-lighting-h"></a>
 
 ## `ne/app/lighting.h`
 
-シーンの光のコンポーネント(scene::directional_light、scene::ambient_light、scene::point_light、scene::spot_light)から、描画の光(render::directional_light、render::local_light の配列)を作る。環境マップとライトプローブはモジュール(app::environment_module、app::light_probe_module)が渡す。scene は描画を知らないので、変換はここに置く。app::run() が update() の後に毎フレーム呼ぶ。
+シーンの光のコンポーネント(scene::directional_light、scene::ambient_light、scene::point_light、scene::spot_light)から、描画の光(render::directional_light、render::local_light の配列)を作る。環境マップと DDGI はモジュール(app::environment_module、app::ddgi_module)が渡す。scene は描画を知らないので、変換はここに置く。app::run() が update() の後に毎フレーム呼ぶ。
 
 今の描画が使う平行光源は1つ。2 つ以上あれば最初の1つ(エンティティの並びの順)を使う。光のエンティティが無ければ render::directional_light の既定の値。
 
@@ -726,51 +802,6 @@ class nav_module final : public runtime_module
 - `u32 loading_count() const override` — 読み込み中のアセットの数
 - `u64 asset_revision() const override` — 読み込んであるアセットを入れ替えた回数
 - `void clear_scene() override` — シーンのエンティティを全部消した後に、シーンにつないだ状態を消す
-
-<a id="ne-app-foliage_module-h"></a>
-
-## `ne/app/foliage_module.h`
-
-植物(木など)のモジュール。ne_app に置き、ne_terrain を PRIVATE でリンクする([terrain](terrain.md) の `ne/terrain/foliage.h`)。
-
-```cpp
-desc.modules.push_back( &ne::app::foliage_module::type );
-auto& foliage = rt.module<ne::app::foliage_module>();
-foliage.set_kinds( { { .lods = { { .mesh = rt.meshes().load( cedar ) } }, .max_distance = 3000.0f } } );
-foliage.set().assign( std::move( instances ), std::move( chunk_starts ) );
-```
-
-- ゲームスレッドで `set()` を書き換える。`extract()` で書き換えた塊を集め、描画スレッドへ渡す(描かないフレームがあっても失わない)
-- 描画スレッド(`prepare_view`): 変更を `terrain::gpu_foliage` に入れ、メッシュが読み終わった種類の、マテリアルの無い LOD はスロットの既定のマテリアルを読む。ビューの parameters に `terrain::foliage_view` を入れる(種類か読み込みの具合が変われば `kinds_revision` を進める)
-- `set_kinds()`・`look()`: 種類(`foliage_instance::kind` の番号の順)と全体の見た目(次のフレームから)
-- シーンを空にすると(`runtime::clear_scene()`)植物も消す。植物はシーンのファイルに入らない
-
-<a id="ne-app-terrain_module-h"></a>
-
-## `ne/app/terrain_module.h`
-
-地形のモジュール(runtime_module.h)。ne_app に置き、ne_terrain を PRIVATE でリンクする(地形のヘッダーを使うゲームは ne_terrain をリンクし、描画の機能を `terrain::register_features()` で登録する。[terrain](terrain.md))。
-
-```cpp
-desc.modules.push_back( &ne::app::terrain_module::type );
-ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
-```
-
-- ゲームスレッドで `field()` を書き換える。`extract()` で変わったタイルを集め、描画スレッドへ渡す(描かないフレームがあっても失わない。全ビューを描き直す)
-- 描画スレッド(`prepare_view`): 受け取った変更を `terrain::gpu_terrain` に入れ、ビューの parameters に `terrain::terrain_view` を入れる
-- `tree()`: field の高さの最小・最大(`terrain::raycast()` に渡す。前に呼んでから書き換えたタイルだけを反映して返す)
-- `lod()`・`look()`・`water()`・`overlay()`: LOD の選び方、仮の見た目、水の見た目、地形に重ねて描くグリッドと範囲の強調(`terrain::terrain_overlay`)(次のフレームから使う)
-- `cells()`: マスごとの塗り(`terrain::cell_paint`。道など)。ゲームスレッドで書き換え、変わった行を描画へ送る。地形を消すと空にする
-- `cover( index )`: マスごとの覆い(`terrain::max_covers` = 3 枚。0〜255。森の地面・苔など。`terrain_material::covers[ index ]` で混ぜ、覆い 0 は草も減らす。格子は `cells()` と同じ)。書き換え方は `cells()` と同じ
-- `canopy()`: マスごとの樹冠の上端の、地面からの高さ(`terrain::canopy_unit` = 0.25 m 単位。0 は樹冠が無い)。`ne.terrain_canopy` が森の密度の覆いと合わせて、樹冠の中に入るほど空の光を減らす。格子と書き換え方は `cover()` と同じ
-- `camera_ground()`: 地面を見下ろすカメラ(`scene::strategy_camera`)が使う地面の高さの関数(地面と水面の高いほう。ゲームスレッドで呼ぶ)
-- `set_material()`: テクスチャのレイヤー(`terrain::terrain_material`。テクスチャはゲームが `rt.textures()` で読む)
-- `set_far_layers( layers )`: 遠景の層(`terrain::far_layer_source` の並び: 高さと水の `height_field` と、あれば覆い 0(森など。格子は自由)。内側から `terrain::max_far_layers` まで。空で消す。シーンを空にしても消える)。ゲームスレッドで LOD の木を作って描画スレッドへ送る。層の穴は 1 つ内側の層(最初は `field()`)の範囲、LOD の倍率は間隔の比(`terrain::terrain_far_layer`)
-- `falls()`: 水の計算が見つけた滝(`ne.terrain_waterfalls` が描く)の見た目(`terrain::waterfall_look`)
-- `set_water_simulation()`: 浅水方程式で水を流す(`terrain::gpu_shallow_water`。`ne.terrain_water_simulation` がフレームごとにシーンの時計の分だけ進める)。湧く所・海・初めの水と、読み込みの間に先に進める時間(`warm_up`)を渡す。地形を送った後に始め、空の setup か `clear_scene()` で止まる
-- `set_water_inflow_scale()`・`water_inflow_scale()`: 湧く量の倍率(大雨・干ばつ。1 が平常)。`water_warm_up_remaining()`: 先回しの残り(秒。0 なら終わった)
-- `water_snapshot()`: 計算の水深のスナップショット(`terrain::water_snapshot`。どのスレッドからでも。ゲームの判定用。`gpu_shallow_water` が `snapshot_settings().interval` フレームごとに、計算したタイルだけを読み戻して作る。計算が無ければ nullptr)。`field()` の水は生成の水のまま
-- シーンを空にしたら(`runtime::clear_scene()`)地形も消す。地形はシーンのファイルに入らない
 
 <a id="ne-app-particle_module-h"></a>
 
@@ -969,7 +1000,7 @@ class runtime final : non_copyable
 - `const frame_pacing& pacing() const noexcept` — runtime_desc::pacing(settle_frames は 1 以上にしたもの)
 - `const gpu_timing& measurement() const noexcept` — runtime_desc::measurement(samples は 1 以上にしたもの)
 - `scene::frame_schedule& schedule() noexcept` — フレームのステージ(scene/frame_schedule.h)。world の update はここに登録する
-- `scene::component_registry& components() noexcept` — シーンのファイルに保存するコンポーネント(scene/component_registry.h)。scene のコンポーネントと、メッシュ・プレハブを読む関数は登録済み。モジュールは自分のもの(環境光、ライトプローブ、アニメーション、音、物理、ナビゲーション)と、そのアセットを読む関数を登録する(スケルトン・クリップは app::animation_module、音は app::audio_module)。ゲームのコンポーネントはアプリが足す
+- `scene::component_registry& components() noexcept` — シーンのファイルに保存するコンポーネント(scene/component_registry.h)。scene のコンポーネントと、メッシュ・プレハブを読む関数は登録済み。モジュールは自分のもの(環境光、DDGI、アニメーション、音、物理、ナビゲーション)と、そのアセットを読む関数を登録する(スケルトン・クリップは app::animation_module、音は app::audio_module)。ゲームのコンポーネントはアプリが足す
 - `scene::debug_draw& debug_draw() noexcept` — デバッグ描画の線(scene/debug_draw.h。ゲームスレッドで足す)。app::run() がフレームの終わりに取り出して描画へ渡す。描くには、パイプラインの output のフェーズの ne.tonemap と ne.output の間に ne.debug_draw を置く
 - `scene::scene_assets& prefabs() noexcept` — プレハブ(シーンのファイル。scene/prefab.h)。読み込みを終えたものの反映と、プレハブのインスタンスのパーツを作るのは app::run() が毎フレーム update() の前に行う。読む関数は components() に登録済み
 - `const std::filesystem::path& shader_directory() const noexcept` — コンパイル済みのシェーダーのフォルダ
@@ -991,7 +1022,7 @@ class runtime final : non_copyable
 
 ## `ne/app/runtime_module.h`
 
-runtime に足すモジュール。フレームの流れに加わるもの(環境光、ライトプローブ、アニメーション、音、物理、ナビゲーション)はモジュールにし、使うものだけを runtime_desc::modules で足す。足さないモジュールのコードは、どこからも参照されないので実行ファイルに入らない。
+runtime に足すモジュール。フレームの流れに加わるもの(環境光、DDGI、アニメーション、音、物理、ナビゲーション)はモジュールにし、使うものだけを runtime_desc::modules で足す。足さないモジュールのコードは、どこからも参照されないので実行ファイルに入らない。
 
 ```cpp
 desc.modules = { &ne::app::environment_module::type, &ne::app::animation_module::type };
@@ -1121,13 +1152,13 @@ desc.features = ne::app::register_standard_features;  // standard_pipeline が�
 desc.modules = ne::app::standard_modules();
 ```
 
-遅延ライティング(GBuffer → ライティング)に、影・AO・点光源・ライトプローブ・レイトレーシングの反射・背景(環境、空と大気)・TAA・ブルーム・自動露出・トーンマッピング・デバッグ描画の線・UI を並べたもの。書き方と機能の一覧は render/render_pipeline.h、足し外しは runtime::pipeline()。
+遅延ライティング(GBuffer → ライティング)に、影・AO・点光源・DDGI・レイトレーシングの反射・背景(環境、空と大気)・TAA・ブルーム・自動露出・トーンマッピング・デバッグ描画の線・UI を並べたもの。書き方と機能の一覧は render/render_pipeline.h、足し外しは runtime::pipeline()。
 
-使わない機能は、描くものが無ければ何もしない(点光源・ライトプローブのボリューム・静的な物の加速構造(と、それを使うレイトレーシングの反射)・空と大気・UI・デバッグ描画の線が無いシーンなど)。
+使わない機能は、描くものが無ければ何もしない(点光源・DDGI のボリューム・静的な物の加速構造(と、それを使うレイトレーシングの反射)・空と大気・UI・デバッグ描画の線が無いシーンなど)。
 
 ### 関数・定数・型の別名・マクロ
 
-- `inline constexpr std::string_view standard_pipeline = R"( prepare scene_upload ne.scene_upload prepare raytracing ne.scene_raytracing opaque opaque ne.gbuffer after_opaque gtao ne.gtao after_opaque shadows ne.directional_shadows after_opaque light_clusters ne.light_clusters after_opaque local_shadows ne.local_shadows after_opaque light_probes ne.light_probes after_opaque lightmaps ne.lightmaps after_opaque reflections ne.reflections lighting lighting ne.lighting after_lighting background ne.environment_background after_lighting atmosphere ne.atmosphere after_lighting taa ne.taa transparent particles ne.particles post_process bloom ne.bloom post_process exposure ne.exposure output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"` — 標準のレンダーパイプラインの定義
+- `inline constexpr std::string_view standard_pipeline = R"( prepare scene_upload ne.scene_upload prepare raytracing ne.scene_raytracing opaque opaque ne.gbuffer after_opaque gtao ne.gtao after_opaque shadows ne.directional_shadows after_opaque light_clusters ne.light_clusters after_opaque local_shadows ne.local_shadows after_opaque ddgi ne.ddgi after_opaque lightmaps ne.lightmaps after_opaque irradiance ne.irradiance_volume after_opaque reflections ne.reflections lighting lighting ne.lighting after_lighting background ne.environment_background after_lighting atmosphere ne.atmosphere after_lighting taa ne.taa transparent particles ne.particles post_process bloom ne.bloom post_process exposure ne.exposure output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"`
 - `void register_standard_features( render::feature_registry& registry )` — standard_pipeline に並べた機能(と、それだけ)を登録する。ほかの機能は足して登録する(ne/render/builtin_features.h)
 - `void register_builtin_features( render::feature_registry& registry )` — 組み込みの機能を全部登録する(render::register_builtin_features() と ne.ui)。定義(.nrp)をエディタや後から変えても、組み込みの機能なら足りる。機能は定義に書いたときだけ作るので、登録だけなら描画は重くならない(実行ファイルが大きくなるだけ)
 - `inline constexpr std::string_view forward_pipeline = R"( prepare scene_upload ne.scene_upload after_opaque shadows ne.directional_shadows lighting forward ne.forward after_lighting background ne.environment_background output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output after_output ui ne.ui compose compose ne.compose )"` — フォワードで描く簡単な定義: 1 パスで描いて光を求め(ne.forward)、環境の背景を描き、トーンマッピングして出す。平行光源の影だけを使う(影も要らなければ shadows の行を消す)。機能は register_builtin_features() で登録する
@@ -1137,7 +1168,7 @@ desc.modules = ne::app::standard_modules();
 - `void register_material_preview_features( render::feature_registry& registry )` — material_preview_pipeline に並べた機能(と、それだけ)を登録する
 - `inline constexpr std::string_view mesh_preview_pipeline = R"( lighting preview ne.mesh_preview after_lighting background ne.environment_background output tonemap ne.tonemap output debug_draw ne.debug_draw output output ne.output )"` — メッシュの確認(エディタのメッシュのタブ): メッシュを描き(ne.mesh_preview。render/mesh_preview.h)、環境の背景を描き、トーンマッピングして、線(ワイヤーフレーム・境界・ボーン。scene::debug_lines)を重ねて出す。常駐描画シーンは描かない
 - `void register_mesh_preview_features( render::feature_registry& registry )` — mesh_preview_pipeline に並べた機能(と、それだけ)を登録する
-- `std::vector<const module_type*> standard_modules()` — standard_pipeline の機能に光を渡すモジュール: 環境光(app::environment_module)、ライトプローブ(app::light_probe_module)、ライトマップ(app::lightmap_module)。空と大気は ne.atmosphere のパラメータ(シーンのコンポーネントは要らない)。スキンやブレンドシェイプを描くなら app::animation_module も足す
+- `std::vector<const module_type*> standard_modules()` — standard_pipeline の機能に光を渡すモジュール: 環境光(app::environment_module)、DDGI(app::ddgi_module)、ライトマップ(app::lightmap_module)、照度のボリューム(app::irradiance_volume_module)。空と大気は ne.atmosphere のパラメータ(シーンのコンポーネントは要らない)。スキンやブレンドシェイプを描くなら app::animation_module も足す
 
 <a id="ne-app-sub_windows-h"></a>
 
@@ -1200,6 +1231,59 @@ class sub_windows final : non_copyable
 
 - `using window_id = u32` — サブウィンドウの番号
 - `inline constexpr window_id no_window = 0` — サブウィンドウが無いことを表す番号
+
+<a id="ne-app-terrain_module-h"></a>
+
+## `ne/app/terrain_module.h`
+
+地形のモジュール(runtime_module.h)。ne_app に置き、ne_terrain を PRIVATE でリンクする(地形のヘッダーを使うゲームは ne_terrain をリンクし、描画の機能を terrain::register_features() で登録する)。
+
+```cpp
+desc.modules.push_back( &ne::app::terrain_module::type );
+ne::terrain::height_field& field = rt.module<ne::app::terrain_module>().field();
+field = ne::terrain::height_field( { .cells_x = 5120, .cells_z = 5120, .spacing = 2.0f } );
+field.modify( field.bounds(), []( ne::u32 x, ne::u32 z, float& h ) { h = ...; } );
+auto hit = ne::terrain::raycast( field, module.tree(), origin, direction );
+```
+
+- ゲームスレッドで field() を書き換える。extract() で変わったタイルを集め、描画スレッドへ渡す(描画しないフレームがあっても失わない。全ビューを描き直す)
+- 描画スレッド(prepare_view): 受け取った変更を terrain::gpu_terrain に入れ、ビューの parameters に terrain::terrain_view を入れる
+- 水の計算(set_water_simulation())は描画スレッドが持つ(GPU)
+- シーンを空にしたら(runtime::clear_scene()。エディタの再生を止めるなど)地形も消す。地形はシーンのファイルに入らない(ゲームが作る。保存は後で)
+
+### `ne::app::terrain_module`(クラス)
+
+```cpp
+class terrain_module final : public runtime_module
+```
+
+- `static const module_type type`
+- `explicit terrain_module( runtime& rt )`
+- `terrain::height_field& field() noexcept` — 地形の高さ(ゲームスレッド)。入れ替えてもよい(大きさが変われば全部を送り直す)
+- `const terrain::lod_tree& tree()` — field() の高さの最小・最大(ゲームスレッド。レイキャスト terrain::raycast() に渡す)。前に呼んでから field() を書き換えていれば、変わったタイルだけを反映してから返す
+- `terrain::lod_settings& lod() noexcept` — LOD の選び方と、仮の見た目(ゲームスレッド。次のフレームから使う)
+- `terrain::terrain_look& look() noexcept`
+- `terrain::water_look& water() noexcept` — 水の見た目(ne.terrain_water)
+- `terrain::grass_look& grass() noexcept` — 草の見た目と生やし方(ne.terrain_grass。enabled で生やす)
+- `terrain::terrain_overlay& overlay() noexcept` — 地形に重ねて描くグリッドと範囲の強調(ne.terrain)
+- `terrain::cell_paint& cells() noexcept` — マスごとに塗るレイヤー(道など。ゲームスレッド。入れ替えてもよい。変わった行を描画へ送る)
+- `terrain::cell_paint& cover( u32 index ) noexcept` — マスごとの覆い(index は terrain::max_covers まで。0〜255 = 0〜1。森の地面・苔など。terrain_material::covers[ index ] をこの重みで混ぜる。覆い 0 は草も減らす)。格子は cells() と同じにする(違えば描かない)。書き換え方は cells() と同じ
+- `terrain::cell_paint& canopy() noexcept` — マスごとの樹冠の上端の、地面からの高さ(terrain::canopy_unit 単位。0 は樹冠が無い)。ne.terrain_canopy が森の密度の覆いと合わせて、樹冠の中に入るほど空の光を減らす(無ければ高さ一定)。格子と書き換え方は cover() と同じ
+- `scene::strategy_camera_ground camera_ground()` — 地面を見下ろすカメラ(scene::strategy_camera)が使う地面の高さ(地面と水面の高いほう。ゲームスレッドで呼ぶ)
+- `void set_material( terrain::terrain_material material )` — テクスチャのレイヤー(terrain/material.h。次のフレームから使う。テクスチャはゲームが rt.textures() で読む)
+- `terrain::waterfall_look& falls() noexcept` — 滝(ne.terrain_waterfalls。水の計算が見つけたもの)の見た目
+- `void set_far_layers( std::vector<terrain::far_layer_source> layers )` — 遠景の層(本体の地形の外を粗い格子で。内側から terrain::max_far_layers まで。ゲームスレッド。空で消す。clear_scene() でも消える。terrain/far_layer.h)。層の穴は 1 つ内側の層(最初の層は field())の範囲。高さと描く水面は height_field の heights() と surface()、覆い 0(森など)があれば地面に混ぜる。ne.terrain が地面を、ne.terrain_water が水面を描く(影・草・マスの塗り・覆い 1・2・水の計算は無い。terrain::terrain_far_layer)
+- `void set_water_simulation( terrain::water_simulation_setup setup )` — 浅水方程式で水を流す(GPU。ne.terrain_water_simulation がフレームごとにシーンの時計の分だけ進め、描く水面を書く)。地形を送った後に始める(field() を入れ替えたら呼び直す。湧く所も海も水も無い setup で止める。clear_scene() でも止まる)。field() の水は生成の水のまま(計算の水は water_snapshot())
+- `void set_water_inflow_scale( float scale ) noexcept` — 湧く量の倍率(大雨・干ばつ。1 が平常。次のフレームから)
+- `float water_inflow_scale() const noexcept`
+- `float water_warm_up_remaining() const noexcept` — 始める前の先回し(water_simulation_setup::warm_up)の残りの秒(0 なら終わった。描画スレッドから少し遅れて届く)
+- `std::unique_ptr<terrain::water_report> take_water_report()`
+- `std::shared_ptr<const terrain::water_snapshot> water_snapshot() const` — 計算の水深のスナップショット(ゲームの判定用。どのスレッドからでも。計算が無い・まだ作っていなければ nullptr。gpu_shallow_water が snapshot_settings().interval フレームごとに作り、描画スレッドから少し遅れて届く)
+- `void extract( const module_extract_context& context ) override`
+- `void prepare_view( u32 packet_index, render::render_view& view ) override`
+- `u64 asset_revision() const override`
+- `void clear_scene() override`
+- `void release_scene() override`
 
 <a id="ne-app-ui_font_faces-h"></a>
 
@@ -1269,16 +1353,16 @@ class ui_fonts final : non_copyable
 
 ## `ne/app/ui_images.h`
 
-app::ui_images: .nui の <image src="textures/coin.png"/> のテクスチャを読み、ui::document に同じ名前で登録する(ui_screen とエディタのプレビューが使う)。
+app::ui_images: .nui の <image src="textures/coin.png"/> と、.nss の url( textures/panel.png )(背景の画像・枠の画像)のテクスチャを読み、ui::document に同じ名前で登録する(ui_screen とエディタのプレビューが使う)。
 
 ```cpp
 app::ui_images images( rt.assets(), rt.textures() );
-images.request( markup, "ui/main.nui" );          // 読み直したら、そのつど(使わなくなったものは放す)
+images.request( markup, sheets, "ui/main.nui" );  // .nui か .nss を読み直したら、そのつど(使わなくなったものは放す)
 … 毎フレーム …
 images.update( doc, markup, instance );           // 読み終わったら登録し、作ってある要素の絵を替える
 ```
 
-- src は assets/ からのパス(アセットの元のファイルの名前)。アセットに無ければログに出し、場所だけ空ける
+- src と url() は assets/ からのパス(アセットの元のファイルの名前)。アセットに無ければログに出し、場所だけ空ける
 - 読み直したテクスチャ(変換し直した)も update() で替わる
 - テンプレートから作った要素は、作るときに登録してあれば絵が付く(登録より前に作ったものは呼ぶ側が作り直す)
 
@@ -1293,7 +1377,7 @@ class ui_images final : non_copyable
 .nui の <image> のテクスチャを読み、document に登録する
 
 - `ui_images( const asset::asset_database& assets, render::texture_assets& textures )` — アセットの一覧とテクスチャのアセットを受け取って作る
-- `void request( const ui::markup& markup, std::string_view owner )` — markup の <image src> を読み始める(owner はログに出す名前)
+- `void request( const ui::markup& markup, std::span<const ui::style_sheet* const> sheets, std::string_view owner )` — markup の <image src>・style の url() と、sheets の規則の url() を読み始める(owner はログに出す名前)
 - `bool update( ui::document& doc, const ui::markup& markup, const ui::markup_instance& instance )` — 読み終わった(替わった)テクスチャを doc に登録し、instance の要素の絵を替える。何か替えたら true
 
 <a id="ne-app-ui_screen-h"></a>
@@ -1314,10 +1398,12 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. 並べて描く(frame.pa
 ```
 
 - 入力: ui::interaction を持つ。乗っている・押している要素に :hover・:pressed が付き(.nss で見た目を変える)、clicked() で押されたかを聞く。id で聞けば、読み直して要素を作り直しても引き直さなくてよい。UI の上のポインタと、入力フィールドに打っている間のキーはゲームに渡らない(input_focus。ゲームの操作は frame.focus.game_input() で読む)。何も無い所(ルート)はゲームに渡る
-- キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる
+- キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(navigation() が false になり、キーとゲームパッドはゲームへ)
+- 閉じるまでほかを操作させない窓は ui::confirm_dialog( screen->doc(), screen->input() )(ne/ui/confirm_dialog.h)。開いている間は、選ぶのを切っていてもキーボード・ゲームパッドで操作でき、どちらもゲームには渡らない
+- .nui の tooltip 属性(document::set_tooltip())の文字は、要素に乗るか、選んでしばらくすると出す(ui::tooltip。見た目は .ne-tooltip)
 - ほかの UI を同じ画面に重ねるなら、draw() の extra で同じ描く物に描き足す(ui::ui_overlay はパケットに 1 つ)
 - <stylesheet src> は .nui の元のファイルの名前からの相対で、アセットの一覧から引く(変換しても名前で見つかる)
-- <image src> は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)
+- <image src> と .nss の url() は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)
 - .nss の @font-face は、fonts の系統をコピーしたものに足して使う(app::ui_font_faces。読み終わったら process() で並べ直す)
 - strings(app::ui_strings::table())があれば、文字の "@キー" を訳す。言語を変えると process() で書き直す。後から作った要素は localize()
 - 読み直し(エディタからプレイするときだけ。app::asset_reloader):.nss が変わったら見た目だけが変わる(要素はそのまま)。.nui が変わったら要素を作り直し、on_rebuild を呼ぶ。書き間違いのある .nui は読まない(前のまま。ログに出す)。実行ファイルでは何もしない

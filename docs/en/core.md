@@ -507,6 +507,22 @@ Affine transform passed to an HLSL row_major float3x4 (the top three rows of a 4
 
 - `float rows[ 3 ][ 4 ]` — 3 rows × 4 columns
 
+### `ne::math::box`(struct)
+
+```cpp
+struct box
+```
+
+Axis-aligned box (minimum and maximum corners)
+
+- `glm::vec3 min = glm::vec3( 0.0f )` — Minimum corner
+- `glm::vec3 max = glm::vec3( 0.0f )` — Maximum corner
+- `glm::vec3 center() const noexcept` — Center
+- `float radius() const noexcept` — Radius of the circumscribed sphere
+- `glm::vec3 corner( u32 index ) const noexcept` — The index-th of the 8 corners (where bits 1, 2 and 4 of index are set, x, y and z are on the max side)
+- `bool overlaps( const box& other ) const noexcept` — Whether the interiors overlap (touching faces do not count)
+- `box merged( const box& other ) const noexcept` — Box enclosing both
+
 ### `ne::math::frustum`(struct)
 
 ```cpp
@@ -527,6 +543,7 @@ View frustum. Planes are (normal, d); inside means dot( normal, p ) + d >= 0. No
 - `inline glm::mat4 perspective_reversed_z( float fovy_radians, float aspect, float near_z, float far_z )` — Right-handed, reversed-Z perspective projection with a far plane (point and spot light shadow maps). View-space z = -near_z maps to depth 1 and z = -far_z to depth 0
 - `inline glm::mat4 crop_matrix( glm::vec2 origin, glm::vec2 size, glm::vec2 viewport )` — Matrix that maps only a screen rectangle (pixels; origin top-left, y down) to [-1, 1]. Applied before the projection, it draws that rectangle filling the target (a rectangle version of gluPickMatrix; a single pixel gives a picking matrix)
 - `inline affine_rows to_affine_rows( const glm::mat4& m )` — Converts a 4x4 matrix into affine_rows of its top three rows
+- `inline box transform_box( const glm::mat4& m, const box& b ) noexcept` — Transforms the box b by the matrix m and returns the axis-aligned box enclosing it (transforms the 8 corners and encloses them)
 - `inline float halton( u32 index, u32 base )` — The index-th element (from 1) of the Halton sequence. base is a prime. Uniformly spread over 0..1 (TAA jitter, etc.)
 - `inline frustum extract_frustum( const glm::mat4& view_projection )` — Extracts frustum planes from a view-projection matrix (clip = M * world) (Gribb-Hartmann). Assumes a reversed-Z depth range (near 1, far 0). With an infinite-far projection the far plane degenerates, so it becomes the always-inside plane (0, 0, 0, 1)
 

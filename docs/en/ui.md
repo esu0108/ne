@@ -5,7 +5,7 @@ Retained-mode UI. Both the game's screen UI and the editor's UI are built with i
 - **document**: a tree of elements. Computes layout (a subset of CSS Flexbox and Grid), draws into a `draw_list`, and hit-tests (`document.h`). Only changed subtrees are re-laid out and redrawn.
 - **Styles**: appearance is written in `.nss` (a subset of CSS: classes and states), and structure in `.nui` (`markup.h`). Things valid in CSS but not supported by nss are reported when read (`style_sheet.h`).
 - **Input**: `interaction` turns input to a document (pointer, keyboard, gamepad) into events. When a window has several UIs, `ui_root` decides which UI receives the pointer and keyboard, and holds the popup layer.
-- **Widgets**: input fields (`text_field.h`); checkboxes, number fields and dropdowns (`widgets.h`); menus (`context_menu.h`, `menu_bar.h`); docking (`dock.h`); virtualized long lists (`virtual_list.h`, `virtual_grid.h`). Widgets take a document and an interaction when created, and `process()` is called every frame.
+- **Widgets**: input fields (`text_field.h`); checkboxes, number fields, dropdowns, sliders and progress bars (`widgets.h`); tooltips (`tooltip.h`); menus (`context_menu.h`, `menu_bar.h`); docking (`dock.h`); virtualized long lists (`virtual_list.h`, `virtual_grid.h`). Widgets take a document and an interaction when created, and `process()` is called every frame.
 - **Text**: shaping, fallback and wrapping are in `text.h`. Font families and languages are in `font_library.h`; translation is in `string_table.h` and `localization.h` (`@key` in `.nui`).
 - **UI in 3D**: `world_panel.h` and `world_ui.h`.
 - **For debugging**: immediate-mode UI (`immediate.h`).
@@ -38,6 +38,8 @@ Threads: used on the game thread; the `draw_list` produced by `paint()` is passe
 - [`ne/ui/text.h`](#ne-ui-text-h) — Text layout (shaping, wrapping)
 - [`ne/ui/text_field.h`](#ne-ui-text_field-h) — Text input fields
 - [`ne/ui/title_bar.h`](#ne-ui-title_bar-h) — UI for custom-drawn title bars
+- [`ne/ui/confirm_dialog.h`](#ne-ui-confirm_dialog-h) — Confirmation dialog that blocks everything else until answered
+- [`ne/ui/tooltip.h`](#ne-ui-tooltip-h) — Tooltips that describe an element near it
 - [`ne/ui/ui_root.h`](#ne-ui-ui_root-h) — Coordinator for one window's UI
 - [`ne/ui/virtual_grid.h`](#ne-ui-virtual_grid-h) — Virtualized long lists of equal-sized cells
 - [`ne/ui/virtual_list.h`](#ne-ui-virtual_list-h) — Virtualized long lists of items with varying heights
@@ -407,9 +409,9 @@ ui::document: a tree of UI elements (retained). Computes layout (a subset of CSS
 - update() lays out only marked subtrees. Elements without marks whose size constraints from the parent match last time reuse the previous result.
 - Text elements are laid out with ui::text_system and re-laid out only when the width changes (two widths are remembered: the one used to measure content size and the last one). Shaping is remembered per element (ui::shaped_text), and when only the width changes, only wrapping is redone.
 - When states or classes change, styles are recomputed only within the range the style sheet rules depend on (self, children, descendants; style_dependencies).
-- paint() walks the tree in order and adds shapes to the draw_list (element order = draw order; overflow hidden / scroll clips). Commands from the previous paint() are remembered, and subtrees whose content and placement did not change copy those commands (everything is copied if nothing changed). draw_lists inside clips and transforms are drawn fresh, not reused.
+- paint() walks the tree in order and adds shapes to the draw_list (element order = draw order; z-index changes the order among siblings; overflow hidden / scroll clips). Commands from the previous paint() are remembered, and subtrees whose content and placement did not change copy those commands (everything is copied if nothing changed). draw_lists inside clips and transforms are drawn fresh, not reused.
 
-Threads: used on the game thread. The painted draw_list is passed to the render thread. Layout is CSS Flexbox (including reverse, wrap and align-content) and Grid (grid_template_columns / rows tracks). Out of scope: order, aspect-ratio, writing direction.
+Threads: used on the game thread. The painted draw_list is passed to the render thread. Layout is CSS Flexbox (including reverse, wrap and align-content) and Grid (grid_template_columns / rows tracks). Out of scope: order, writing direction.
 
 ### `ne::ui::node`(struct)
 
@@ -497,7 +499,7 @@ Conventions for widgets (text_field, checkbox, number_field, dropdown, split_vie
 - Construction: ( document&, interaction& input, [ui_root&,] node parent, const <widget>_options& = {}, const layout_style& = {} ). Elements are created as the last child of parent, and box() returns the root element. document and interaction are held by reference, so keep them alive longer than the widget (ui_root too; when recreating, destroy the widget first). Widgets that copy and paste (text_field, number_field) receive the clipboard through options' board.
 - Destruction: the destructor destroys the created elements, and document_components are detached with remove_component() (callers need not destroy the elements).
 - Every frame: process() (no arguments) after interaction::process() and before document::update(). Input is read from the held interaction (events and queries, the copy of the latest input frame_input(), elapsed time frame_delta()). Returns void; results are read with changed() and the like.
-- Exceptions (and why): menu_bar and context_menu place themselves on ui_root layers, so they take ui_root (and the layer) instead of interaction and read from that layer's interaction (ui_root decides which interaction; process() still takes no arguments). title_bar is a container owning its own document and interaction, so raw input is passed to begin_frame() (inner widgets are created with input()). virtual_list and virtual_grid read no input and only lay out, so they have no interaction; update( focus ) receives only the focused element.
+- Exceptions (and why): menu_bar and context_menu place themselves on ui_root layers, so they take ui_root (and the layer) instead of interaction and read from that layer's interaction (ui_root decides which interaction; process() still takes no arguments). title_bar is a container owning its own document and interaction, so raw input is passed to begin_frame() (inner widgets are created with input()). tooltip is one per document and appears on the root, so it takes no parent. progress_bar only displays, so it has neither an interaction nor process(). virtual_list and virtual_grid read no input and only lay out, so they have no interaction; update( focus ) receives only the focused element.
 
 A widget that participates in document updates (text_field, virtual_list, context_menu, ...). Register with document::add_component() and detach with remove_component() before destroying the widget (keep the document alive longer than the widget)
 
@@ -551,14 +553,17 @@ A tree of UI elements (retained). Computes layout, draws into a draw_list, and h
 - `void toggle_class( node n, std::string_view name, bool on )` — Adds or removes a class
 - `bool has_class( node n, std::string_view name ) const` — Has the class
 - `void set_state( node n, state_flags flags, bool on )` — States (ui::state_bit). hover / pressed / focus / focus_visible are set by ui::interaction
+- `bool enabled( node n ) const noexcept` — Whether it can be used (state_bit::disabled, :disabled in .nss, is not set)
+- `void set_enabled( node n, bool on )` — Changes whether it can be used (sets or clears state_bit::disabled)
 - `void skip_transitions( node n )` — The next style computation does not transition and jumps to the target values (also stops running ones). When reusing an element for something else (ui::virtual_grid cells, ...), so it does not start moving from the previous thing's colors
 - `void restart_animations( node n )` — Restarts keyframe animations from the beginning (delays counted again)
 - `bool animation_finished( node n ) const noexcept` — All animations with a fixed iteration count have finished (nothing running; check after update()). Exit animation: add a class, update(), and destroy once this is true
 - `state_flags state( node n ) const noexcept` — States (hover, focus, disabled, ...)
 - `void set_text( node n, std::string_view content )` — Text and image contents. No styles (clears styles for rich text)
 - `void set_rich_text( node n, std::string_view markup )` — Rich text (ne/ui/rich_text.h). Range styles stack the element's style, then <span class> rules (spans are matched as children of the text element; states are the text element's), then tag styles. Unreadable tags are logged and left as text
+- `void set_markup_text( node n, std::string_view raw, bool rich )` — Text as written between tags in .nui (with its spaces, newlines and &lt; etc.). white-space decides how spaces and newlines are handled (used by markup)
 - `const std::string& text( node n ) const noexcept` — Text of the element (with tags removed)
-- `void set_inline_image( std::string_view name, u32 texture, glm::vec2 size = glm::vec2( 0.0f ) )` — Images in text (<img=name>). size is in logical pixels (0 means a square of the font size). Unregistered names leave only the space
+- `void set_inline_image( std::string_view name, u32 texture, glm::vec2 size = glm::vec2( 0.0f ) )` — Registers an image used by name: images in text (<img=name>), .nui <image>, and .nss url( name ) (background and border images). size is in logical pixels (in text, 0 means a square of the font size). Unregistered names leave only the space in text and are not drawn in backgrounds and borders
 
 #### `inline_image`(struct)
 
@@ -566,12 +571,13 @@ A tree of UI elements (retained). Computes layout, draws into a draw_list, and h
 struct inline_image
 ```
 
-One image in rich text
+One image registered by name
 
-- `std::string name` — Name
+- `image_name name` — Name
 - `u32 texture = shader::invalid_index` — Texture bindless index
 - `glm::vec2 size = glm::vec2( 0.0f )` — Size (logical pixels)
 
+- `const inline_image* find_inline_image( image_name name ) const noexcept` — The image with the name (nullptr if not registered)
 - `const inline_image* find_inline_image( std::string_view name ) const noexcept` — The image with the name (nullptr if not registered)
 - `void set_text_content( node n, const text_content& content )` — Changes the contents of a text element
 - `const text_content* text_settings( node n ) const noexcept` — Style of a text element (after style sheets; result of the last update()). nullptr if not a text element
@@ -580,6 +586,8 @@ One image in rich text
 - `void set_language( node n, std::string_view tag )` — Element language (BCP 47; HTML lang, the .nui lang attribute). Descendant text elements choose fonts by the language of the nearest ancestor (including self) (font_library::fonts( family, language ); chooses CJK glyph forms by language). Empty means the ancestor's; if none, font_library's current language. Changing it re-lays out descendant text elements
 - `const std::string& language( node n ) const noexcept` — Language set on the element (not including its ancestors')
 - `std::string_view effective_language( node n ) const noexcept` — What is used for text layout (including what is inherited from ancestors)
+- `void set_tooltip( node n, std::string_view text )` — Description of an element (the tooltip attribute in .nui). ui::tooltip (ne/ui/tooltip.h) shows it; the document only holds the text. Empty means none. Not shown for elements that are not hit-tested (set visual_style::hit_testable to true for text elements)
+- `const std::string& tooltip( node n ) const noexcept` — What was set on the element (not that of ancestors)
 - `void set_scroll( node n, glm::vec2 offset )` — Content offset of an overflow::scroll element (logical pixels; clamped to 0..content size − inner size)
 - `glm::vec2 scroll( node n ) const noexcept` — Scroll amount
 - `glm::vec2 scroll_range( node n ) const noexcept` — Maximum scroll amount (after update())
@@ -627,7 +635,7 @@ If the same field of the same element is written with different values by a C++ 
 
 ## `ne/ui/draw_list.h`
 
-ui::draw_list: list of UI draw commands (one frame's worth). ne.ui (ne/ui/render_feature.h) draws it with one instanced draw.
+ui::draw_list: list of UI draw commands (one frame's worth). ne.ui (ne/ui/render_feature.h) draws it with one instanced draw (split before shapes that blur what is behind).
 
 - Built on the game thread and passed to the render thread in the frame packet (not modified while drawing). clear() keeps allocated storage, so hold one per packet and reuse it every frame.
 - Coordinates are pixels (origin top-left, right and down positive). Later additions are drawn in front.
@@ -724,17 +732,68 @@ Border (width and color per side; like CSS border-top etc.). Drawn inside the re
 - `constexpr border_style scaled( float k ) const noexcept` — Multiplies by k
 - `constexpr border_style with_alpha( float alpha ) const noexcept` — Multiplies the four sides' colors by opacity (color::with_alpha())
 
-### `ne::ui::linear_gradient`(struct)
+### `ne::ui::offset_length`(struct)
 
 ```cpp
-struct linear_gradient
+struct offset_length
 ```
 
-Two-color linear gradient. angle is as in CSS linear-gradient (degrees; 0 = bottom to top, 90 = left to right, 180 = top to bottom)
+Sum of pixels and a percentage (offsets: left etc. and translate). The percentage reference is decided by the user of the value. Kept as a sum so that values between px and % can also be represented (same as CSS calc() interpolation)
 
-- `color from` — Start color
-- `color to` — End color
-- `float angle = 180.0f` — Angle (degrees)
+- `float pixels = 0.0f` — Pixel part (logical pixels)
+- `float ratio = 0.0f` — Percentage part (0–100)
+- `constexpr offset_length( float px, float percent = 0.0f ) noexcept` — From pixels and a percentage (a plain number is px)
+- `static constexpr offset_length percent( float v ) noexcept` — Percentage only
+- `constexpr float resolve( float reference, float scale ) const noexcept` — Value in physical pixels (reference: physical pixels the percentage refers to; scale: logical pixel scale)
+
+### `ne::ui::offset_2d`(struct)
+
+```cpp
+struct offset_2d
+```
+
+Horizontal and vertical offset_length (translate, object-position, gradient center)
+
+- `offset_length x` — Horizontal
+- `offset_length y` — Vertical
+- `constexpr offset_2d( glm::vec2 px ) noexcept` — From pixels
+- `glm::vec2 resolve( glm::vec2 reference, float scale ) const noexcept` — Value in physical pixels (percentages refer to the width and height of reference)
+
+### `ne::ui::gradient_stop`(struct)
+
+```cpp
+struct gradient_stop
+```
+
+One gradient color. position is where it sits along the gradient (a percentage 0–100 plus pixels). If absent, the first is 0%, the last is 100%, and the ones between divide the gap evenly (as in CSS). A position before the previous color moves to the same place as the previous color
+
+- `color fill` — Color
+- `std::optional<offset_length> position` — Position
+
+### `ne::ui::gradient_style`(struct)
+
+```cpp
+struct gradient_style
+```
+
+Gradient (CSS linear-gradient, radial-gradient, conic-gradient and their repeating- forms)
+
+- `enum class shape : u8 { linear, radial, conic }` — Along a line / outward from the center / once clockwise around the center
+- `enum class extent : u8 { farthest_corner, closest_corner, farthest_side, closest_side, lengths }` — Where radial reaches 100% (farthest corner / closest corner / farthest side / closest side / the lengths in radius)
+- `shape kind = shape::linear` — Shape
+- `std::vector<gradient_stop> stops` — Colors (two or more; one gives a solid color)
+- `float angle = 180.0f` — Degrees. linear: 0 = bottom to top, 90 = left to right, 180 = top to bottom. conic: starting direction (0 = up)
+- `glm::vec2 corner = glm::vec2( 0.0f )` — Points linear at a corner (CSS to top right etc.; right and down are 1). The direction follows from the aspect ratio so that the 50% line passes through the two neighboring corners. 0 uses angle
+- `offset_2d center` — Center of radial and conic (the middle by default)
+- `bool circle = false` — Makes radial a circle (false gives an ellipse with the proportions of the rectangle)
+- `extent size = extent::farthest_corner` — Size of radial
+- `offset_2d radius` — Horizontal and vertical radii when size is lengths (percentages refer to the width and height; circle uses x only)
+- `bool repeating = false` — Repeats from the first color to the last
+- `static gradient_style linear( color from, color to, float angle = 180.0f )` — Two-color linear gradient
+- `static gradient_style radial( color from, color to )` — Two-color radial gradient
+- `bool visible() const noexcept` — Has a visible color
+- `gradient_style scaled( float k ) const` — Multiplies pixel values by k
+- `gradient_style with_alpha( float alpha ) const` — Multiplies the colors by opacity
 
 ### `ne::ui::box_style`(struct)
 
@@ -745,9 +804,10 @@ struct box_style
 Rounded rectangle. Borders are drawn inside (CSS box-sizing: border-box). gradient is used instead of fill if present
 
 - `color fill = color::transparent()` — Fill color
-- `std::optional<linear_gradient> gradient` — Gradient (instead of fill if present)
+- `std::optional<gradient_style> gradient` — Gradient (instead of fill if present)
 - `corner_radii radius` — Corner radii
 - `border_style border` — Border
+- `box_style scaled( float k ) const` — Multiplies pixel values by k
 
 ### `ne::ui::image_style`(struct)
 
@@ -761,6 +821,38 @@ Image (Texture2D by bindless index; assumes an sRGB format). Multiplied by tint
 - `corner_radii radius` — Corner radii
 - `border_style border` — Border
 - `rect uv = { glm::vec2( 0.0f ), glm::vec2( 1.0f ) }` — Texture region used (UV)
+- `bool repeat_x = false` — Repeats the image when uv goes outside 0–1 horizontally (extends the edge color if false)
+- `bool repeat_y = false` — Repeats the image when uv goes outside 0–1 vertically
+- `image_style scaled( float k ) const noexcept` — Multiplies pixel values by k
+
+### `ne::ui::nine_slice_style`(struct)
+
+```cpp
+struct nine_slice_style
+```
+
+Image frame (CSS border-image). Splits the image into 3 × 3: corners as is, edges and middle stretched or tiled (one shape)
+
+- `color tint = color::white()` — Multiplied color
+- `glm::vec4 widths = glm::vec4( 0.0f )` — Frame thickness (left, top, right, bottom; pixels; shrunk by one factor if it does not fit)
+- `glm::vec4 source = glm::vec4( 0.0f )` — Matching width in the image (left, top, right, bottom; the image size is 1)
+- `glm::vec2 tiles = glm::vec2( 0.0f )` — Number of tiles in between (horizontal, vertical; 0 stretches one; tiled from the center if not an integer)
+- `bool fill = false` — Also draws the middle
+- `nine_slice_style scaled( const glm::vec2& k ) const noexcept` — Multiplies by the horizontal and vertical factors
+
+### `ne::ui::backdrop_style`(struct)
+
+```cpp
+struct backdrop_style
+```
+
+Changes what is seen behind (blur(), brightness() and saturate() of CSS backdrop-filter), e.g. to blur what is behind a translucent window
+
+- `float blur = 0.0f` — σ of the blur (pixels; same as CSS blur(); corresponds to half the blur of box-shadow)
+- `float brightness = 1.0f` — Brightness multiplier
+- `float saturation = 1.0f` — Saturation multiplier (0 is grayscale)
+- `constexpr bool visible() const noexcept` — Changes anything
+- `constexpr backdrop_style scaled( float k ) const noexcept` — Multiplies only the blur by k
 
 ### `ne::ui::shadow_style`(struct)
 
@@ -768,13 +860,15 @@ Image (Texture2D by bindless index; assumes an sRGB format). Multiplied by tint
 struct shadow_style
 ```
 
-Shadow. Same meaning as CSS box-shadow (outer): offset by offset, expanded by spread, blurred over blur (σ = blur / 2)
+Shadow. Same meaning as CSS box-shadow: offset by offset, expanded by spread, blurred over blur (σ = blur / 2)
 
 - `color shadow = color::rgba( 0x00000066 )` — Shadow color
 - `glm::vec2 offset = glm::vec2( 0.0f )` — Offset
 - `float blur = 0.0f` — Blur amount
 - `float spread = 0.0f` — Spread amount
 - `corner_radii radius` — Corner radii of the shadow-casting rectangle
+- `bool inset = false` — Makes it a shadow inside the rectangle (from the edge inward; spread grows it inward)
+- `shadow_style scaled( float k ) const noexcept` — Multiplies pixel values by k
 
 ### `ne::ui::line_cap`(enum)
 
@@ -802,6 +896,7 @@ Line. If thinner than 1 pixel, drawn 1 pixel wide with opacity reduced by the wi
 - `float dash = 0.0f` — Dash length (0 is solid)
 - `float gap = 0.0f` — Gap length
 - `float dash_offset = 0.0f` — Dash start offset
+- `line_style scaled( float k ) const noexcept` — Multiplies pixel values by k
 
 ### `ne::ui::bezier_style`(struct)
 
@@ -819,6 +914,7 @@ Bezier curve (ne/ui/bezier.h). Width, caps and dashes as in line_style. With str
 - `float gap = 0.0f` — Gap length
 - `float dash_offset = 0.0f` — Dash start offset
 - `float tolerance = 0.1f` — Maximum error when splitting curves (pixels)
+- `bezier_style scaled( float k ) const noexcept` — Multiplies pixel values by k
 
 ### `ne::ui::plot_mode`(enum)
 
@@ -849,6 +945,7 @@ Graph (polyline, waveform). Sample i's position: x from first at the left edge t
 - `double first = 0.0` — Index of the sample placed at the left edge (fractional values start partway)
 - `double count = 0.0` — Number of samples from left to right edge (0 means all)
 - `plot_mode mode = plot_mode::automatic` — Drawing mode
+- `plot_style scaled( float k ) const noexcept` — Multiplies only the line width by k
 
 ### `ne::ui::transform_2d`(struct)
 
@@ -874,6 +971,21 @@ Transform (affine): p' = x_axis × p.x + y_axis × p.y + offset. Axis-aligned tr
 - `transform_2d then( const transform_2d& inner ) const noexcept` — Applies inner after this (inner is applied first)
 - `transform_2d inverse() const noexcept` — Inverse
 
+### `ne::ui::draw_table`(enum)
+
+```cpp
+enum class draw_table : u8
+```
+
+Tables of a draw_list. draw_table_count is their number
+
+- `primitives` — Primitives
+- `clips` — Clips (number 0 means "no clip")
+- `transforms` — Rotated transforms (number 0 means "no transform")
+- `borders` — Borders that differ per side (number 0 is unused)
+- `gradient_stops` — Gradient colors
+- `plot_columns` — Graph columns
+
 ### `ne::ui::draw_list`(class)
 
 ```cpp
@@ -887,7 +999,9 @@ List of UI draw commands (one frame's worth)
 - `void reserve( std::size_t primitive_count )` — Reserves capacity for commands
 - `void add_box( const rect& bounds, const box_style& style )` — Adds a rectangle
 - `void add_image( const rect& bounds, u32 texture, const image_style& style = {} )` — Adds an image
-- `void add_shadow( const rect& box, const shadow_style& style )` — box: the shadow-casting rectangle (shadows are drawn under box, so add them first)
+- `void add_nine_slice( const rect& bounds, u32 texture, const nine_slice_style& style )` — Adds an image frame
+- `void add_backdrop( const rect& bounds, const backdrop_style& style, const corner_radii& radius = {}, float opacity = 1.0f )` — Replaces what was drawn before (the game and the UI so far) inside bounds with a blurred version etc. Put a translucent background on top. Colors outside bounds do not mix in (mirrored at the edges, as in CSS). Screen UI only; draws nothing on panels in 3D space
+- `void add_shadow( const rect& box, const shadow_style& style )` — box: the shadow-casting rectangle. Outer shadows are drawn only outside the box (they do not show through a translucent box); they go under it, so add them first; add inset ones after the background (box is then the inside of the border)
 - `void add_text( const glm::vec2& position, const text_layout& text, const text_style& style )` — Draws laid-out text (ne/ui/text.h) at position (top-left of the text_layout). One shape per glyph. Text in one draw_list must come from the same glyph_atlas (same text_system)
 - `void add_text( const glm::vec2& position, const text_layout& text, std::span<const text_style> styles )` — Draws with per-range styles (text_span::style). A glyph's style is styles[ text_glyph::style ] (styles[ 0 ] if out of range). Underlines and strikethroughs are drawn from text_layout::runs()
 - `void add_line( const glm::vec2& from, const glm::vec2& to, const line_style& style )` — Line segment (one shape; the pixel shader computes the shape from the distance to the segment)
@@ -906,6 +1020,9 @@ List of UI draw commands (one frame's worth)
 - `std::span<const shader::ui_transform> transforms() const noexcept` — Rotated transforms (number 0 means "no transform")
 - `std::span<const glm::vec4> plot_columns() const noexcept` — Graph columns (y of top, bottom, left edge, right edge)
 - `std::span<const shader::ui_border> borders() const noexcept` — Borders that differ per side (number 0 is unused)
+- `rect bounds_of( const shader::ui_primitive& primitive ) const noexcept` — Area a primitive draws (after transform and clip; without the 1-pixel antialiasing margin)
+- `std::span<const shader::ui_gradient_stop> gradient_stops() const noexcept` — Gradient colors
+- `std::array<std::span<const std::byte>, draw_table_count> tables() const noexcept` — Bytes of every table (in draw_table order; written to the GPU)
 - `bool empty() const noexcept` — No commands
 - `u64 content_hash() const noexcept` — Hash of what is drawn (commands, clips, transforms, graph columns). If the same as the previous frame, the screen need not be redrawn (editor, launcher)
 - `u32 culled_count() const noexcept` — Number of commands dropped for being outside the clip
@@ -920,13 +1037,10 @@ struct marker
 
 Command copying (ui::document reuses the previous frame's commands for unchanged subtrees). mark() records the start and end of a range, and replay() appends the commands added in that range to another draw_list. Copying is allowed only when the clip state (replay_state) matches the one when the range was added, and neither is inside a transform
 
-- `u32 primitives = 0` — Command position
-- `u32 clips = 0` — Number of clips
-- `u32 borders = 0` — Number of borders
-- `u32 transforms = 0` — Number of transforms
-- `u32 plot_columns = 0` — Number of graph columns
+- `std::array<u32, draw_table_count> sizes` — Size of each table (primitives, clips and so on)
 - `u32 culled = 0` — Number of dropped commands
 - `u32 entry_clip = 0` — Clip index when recorded (0 if not inside a clip)
+- `u32 operator[]( draw_table t ) const noexcept` — Size of table t
 
 #### `replay_state`(struct)
 
@@ -1410,6 +1524,7 @@ Event kind
 - `focus` — Focus arrived
 - `blur` — Focus left
 - `cancel` — A back action (Esc, B button; target is the element with focus, empty if none)
+- `adjust` — Change a value (left/right directions while a visual_style::adjustable element has focus; repeats while held; delta.x is 1 for right, -1 for left)
 - `context_menu` — Show a right-click menu (the element where the right button was pressed and released with little movement, or the common ancestor of the pressed and released elements; for Shift+F10 / the Application key, the focused element, with source keyboard and position its bottom-left)
 
 ### `ne::ui::event`(struct)
@@ -1470,7 +1585,7 @@ The class that handles input. The work is split into implementations by role (po
 - `bool dragging( node n ) const noexcept` — n (or a descendant) is pressed and being dragged (draggable elements only)
 - `std::optional<event> context_requested( node n ) const noexcept` — A right-click menu was requested on n (or a descendant) this frame (the event; show the menu at position)
 - `glm::vec2 drag_delta() const noexcept` — Drag movement this frame (physical pixels)
-- `bool cancelled() const noexcept` — The press was canceled (Esc, ...)
+- `bool cancelled() const noexcept` — A back operation happened this frame (Esc, B button; false once event_type::cancel is passed to handle())
 - `node hover_target() const noexcept` — Element under the pointer
 - `node press_target() const noexcept` — Pressed element
 - `bool capturing() const noexcept` — The pointer is held and grabbing an element or a scrollbar thumb/track (capture). Until released, this interaction keeps receiving the pointer even if the cursor moves over other UIs (they do not receive it)
@@ -1479,6 +1594,8 @@ The class that handles input. The work is split into implementations by role (po
 - `bool focus_within( node n ) const noexcept` — n or a descendant has focus
 - `bool focus_visible() const noexcept` — Focus was moved with the keyboard or a gamepad (show the outline)
 - `void set_focus( node n, input_source source = input_source::pointer )` — Moves focus
+- `void set_focus_scope( node n ) noexcept` — Moves focus only within n and its descendants (for windows that block everything else until closed; used by ui::confirm_dialog). Empty removes the limit. While limited, keyboard and gamepad operation is on regardless of the settings (interaction_settings, set_navigation()), and pressing outside n or on nothing does not clear focus. The limit goes away when n is destroyed. The pointer is not blocked (stretch n over the screen to catch it)
+- `node focus_scope() const noexcept` — The range focus moves in (empty if none)
 - `void blur() noexcept` — Drops focus in the next process() (emits a blur event). ui_root calls it when another UI or empty space is clicked
 - `bool blur_pending() const noexcept` — Dropping focus is pending
 - `bool animating() const noexcept` — Smooth scrolling is in progress (tools that wait for messages keep drawing while true)
@@ -1490,11 +1607,11 @@ The class that handles input. The work is split into implementations by role (po
 
   ```cpp
   wants_pointer(): the pointer is over a non-root element or a scrollbar, or held (capturing). The root (whole screen) is "empty space"
-  wants_keyboard(): focus is on an element that accepts text input (visual_style::text_input; text_field)
+  wants_keyboard(): focus is on an element that accepts text input (visual_style::text_input; text_field), or a focus scope is set (set_focus_scope)
   text_input_area() / committed_composition(): answered by widgets registered with the document (text_field)
   ```
 
-- `bool wants_keyboard() const noexcept` — Uses the keyboard (a text input field has focus)
+- `bool wants_keyboard() const noexcept` — Uses the keyboard (a text input field has focus, or a focus scope is set)
 - `std::optional<rect> text_input_area() const` — Text input area (IME position; nullopt if none)
 - `bool committed_composition() const` — IME composition was committed this frame
 
@@ -1502,12 +1619,12 @@ The class that handles input. The work is split into implementations by role (po
 
 ## `ne/ui/localization.h`
 
-UI text translation: text elements written as "@key" in .nui become the current language's text from a table (text_lookup).
+UI text translation: text elements and tooltips (the tooltip attribute) written as "@key" in .nui become the current language's text from a table (text_lookup).
 
 ```cpp
 ui::string_table strings;   // or editor::text_catalog (tool text)
 ui::document_localizer localizer( doc, strings );
-localizer.apply( instance.root() );   // remembers and translates created text elements starting with "@"
+localizer.apply( instance.root() );   // remembers and translates text and tooltips starting with "@"
 localizer.refresh();                  // every frame: rewrites when the table's version() changes
 ```
 
@@ -1535,12 +1652,12 @@ class document_localizer final : non_copyable
 Turns "@key" text elements of a document into current-language text
 
 - `document_localizer( document& doc, const text_lookup& texts )` — Creates it with a document and a text table
-- `void apply( node root )` — Remembers and translates text elements under root (including root) that start with "@" (as written in .nui). Forgets destroyed elements
+- `void apply( node root )` — Remembers and translates text elements and tooltips under root (including root) that start with "@" (as written in .nui). Forgets destroyed elements
 - `void refresh()` — If the table changed (text_lookup::version()), rewrites remembered elements. May be called every frame
 - `void clear() noexcept` — Clears remembered elements
 - `std::size_t size() const noexcept` — Number of remembered elements
 - `std::vector<std::pair<node, std::string>> missing() const` — Keys not in the table (element and key; as of apply() / refresh())
-- `std::optional<std::string_view> key_of( node n ) const noexcept` — Key of a remembered element (none if none)
+- `std::optional<std::string_view> key_of( node n ) const noexcept` — Key of a remembered text element (none if none; tooltip keys are not included)
 
 ### Functions, constants, type aliases and macros
 
@@ -1556,7 +1673,7 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
 <!-- comment -->
 <panel id="inventory" class="inventory">          tags with unknown names act as box (the name becomes the first class)
   <box class="header">
-    <text class="title">Inventory</text>              text (spaces and newlines collapse to one space; &lt; &gt; &amp; &quot; &#10; (newline))
+    <text class="title">Inventory</text>              text (spaces and newlines collapse to one space unless white-space is pre-line etc.; &lt; &gt; &amp; &quot; &#10; (newline))
     <box id="close" class="control close">×</box>  text written directly inside a box becomes a classless text element
   </box>
   <slot id="search" class="search-slot"/>          container where the app places C++ widgets (text_field, virtual_grid, canvas)
@@ -1567,6 +1684,8 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
   <box style="padding: 8px; gap: 4px"/>           style for that element only (same notation as .nss declarations; like CSS inline style,
                                                     stronger than rules: document::set_inline_style; transition and animation cannot be written)
   <box lang="zh-Hans"><text>简体中文</text></box>   language (document::set_language; descendant text uses fonts with that language's glyph forms)
+  <box id="new" tooltip="@hud.new_hint"/>          tooltip (document::set_tooltip; shown on hover by ui::tooltip; on a text element it also
+                                                    enables hit testing; "@key" is translated by document_localizer)
 </panel>
 
 <stylesheet src="inventory.nss"/>                  style sheet to use (top level only; path relative to this .nui; markup::stylesheets();
@@ -1576,7 +1695,7 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
 </template>
 ```
 
-Attributes are id, class, style, lang, image and src (image only), name (template and icon only), src (stylesheet too). Values are "…", '…', or text up to whitespace. Errors log "file:line: reason" and skip only that element (or that attribute). ids are looked up within the unit created (one instantiate / instantiate_template); writing the same id twice in one unit is an error.
+Attributes are id, class, style, lang, tooltip, image and src (image only), name (template and icon only), src (stylesheet too). Values are "…", '…', or text up to whitespace. Errors log "file:line: reason" and skip only that element (or that attribute). ids are looked up within the unit created (one instantiate / instantiate_template); writing the same id twice in one unit is an error.
 
 ### `ne::ui::markup_kind`(enum)
 
@@ -1606,12 +1725,14 @@ One .nui element
 - `std::string id` — id
 - `std::string classes` — Space-separated classes (for unknown tag names, the name comes first)
 - `style_patch style` — style attribute (applied with document::set_inline_style)
-- `std::string text` — Contents for text / rich
+- `std::string text` — Contents for text / rich (runs of spaces and newlines collapsed to one space)
+- `std::string raw_text` — Contents for text / rich as written (used when white-space keeps spaces or newlines)
 - `std::string image` — image name (a name registered with document::set_inline_image)
 - `std::string source` — image src (path from assets/; the loader set_inline_image()s it under the same name)
 - `const std::string& image_name() const noexcept` — Image name
 - `std::string icon` — Icon name (icon attribute)
 - `std::string language` — Language (lang attribute; BCP 47)
+- `std::string tooltip` — Tooltip text (tooltip attribute)
 - `u32 line = 0` — Line in the file
 - `std::vector<u32> children` — Child elements (indices into markup::elements())
 
@@ -1896,6 +2017,7 @@ Rich text: splits a string with embedded tags into text and per-range styles (us
 
 ```cpp
 <b>bold</b>           weight 700 (<w=600> sets a value; 1–1000)
+<i>italic</i>         italic (glyphs are slanted if the font has no italic)
 <color=#f80>color</color> text color (same notation as .nss)
 <size=1.5>large</size>    multiplies the font size (multiplied together when nested)
 <font=title>…</font>   font family (a font_library name; the element's family if unknown)
@@ -1916,6 +2038,7 @@ Range style (only written fields have values)
 
 - `float scale = 1.0f` — Text size scale set by <size> (nested values multiply)
 - `std::optional<float> weight` — Weight set by <b> / <w>
+- `std::optional<bool> italic` — Italic set by <i>
 - `std::optional<color> fill` — Color set by <color>
 - `std::optional<bool> underline` — Underline set by <u>
 - `std::optional<bool> strikeout` — Strikeout set by <s>
@@ -2129,7 +2252,7 @@ Lengths are in logical pixels, laid out and drawn multiplied by document::update
 struct length
 ```
 
-Length: auto / pixels / fraction of the parent's inner (content box) size
+Length: auto / pixels / fraction of the parent's inner (content box) size / content size (width and height only). A percentage can carry pixels to add and lower and upper limits in pixels (CSS calc( 100% - 20px ), min( 100%, 320px ), clamp( … ))
 
 #### `unit`(enum)
 
@@ -2142,13 +2265,37 @@ Length unit
 - `automatic` — Auto
 - `pixels` — Pixels
 - `percent` — Percent
+- `fit_content` — Content size (up to the available size). Unlike auto, not stretched
+- `min_content` — Smallest content size (for text, the width when wrapped at every possible point)
+- `max_content` — Content size without wrapping
 
+- `static constexpr float no_limit` — Value meaning no limit (infinity)
 - `float value = 0.0f` — Values
 - `unit kind = unit::automatic` — Unit
+- `float offset = 0.0f` — For percent: pixels added to the percentage
+- `float low = -no_limit` — For percent: lower limit (pixels; wins if larger than the upper limit)
+- `float high = no_limit` — For percent: upper limit (pixels)
 - `static constexpr length automatic() noexcept` — Auto
 - `static constexpr length px( float v ) noexcept` — Length in pixels
-- `static constexpr length percent( float v ) noexcept` — A percentage length (0–100)
+- `static constexpr length percent( float v, float px = 0.0f ) noexcept` — A percentage length (0–100) plus pixels
+- `static constexpr length fit_content() noexcept` / `min_content()` / `max_content()` — Content sizes
+- `constexpr length limited( float lo, float hi ) const noexcept` — The percentage length limited to lo..hi (pixels)
 - `constexpr bool is_auto() const noexcept` — Auto
+- `constexpr bool sized_by_content() const noexcept` — One of fit_content, min_content, max_content
+- `constexpr float resolve( float reference, float scale ) const noexcept` — Value of pixels / percent in physical pixels (reference: physical pixels the percentage refers to; scale: logical pixel scale)
+
+### `ne::ui::offset_edges`(struct)
+
+```cpp
+struct offset_edges
+```
+
+offset_length for the four sides (CSS left / top / right / bottom)
+
+- `offset_length left` — Distance from the left side
+- `offset_length top` — Distance from the top side
+- `offset_length right` — Distance from the right side
+- `offset_length bottom` — Distance from the bottom side
 
 ### `ne::ui::edges`(struct)
 
@@ -2376,6 +2523,22 @@ Handling of content overflowing the inner area
 - `hidden` — Clips overflowing content to the element's rounded rectangle
 - `scroll` — Clipped, with contents offset by document::set_scroll()
 
+### `ne::ui::overflow_axes`(struct)
+
+```cpp
+struct overflow_axes
+```
+
+Horizontal and vertical overflow (CSS overflow-x and overflow-y). If only one is visible, that direction is treated as scroll, as in CSS (clipping applies to both directions, so it cannot stay visible)
+
+- `overflow x = overflow::visible` — Horizontal
+- `overflow y = overflow::visible` — Vertical
+- `constexpr overflow_axes( overflow both ) noexcept` — Same for both (overflow::hidden etc. can be assigned directly)
+- `constexpr overflow_axes( overflow horizontal, overflow vertical ) noexcept` — Horizontal and vertical
+- `constexpr bool clips() const noexcept` — Clips overflowing content
+- `constexpr bool scrolls( int axis ) const noexcept` — Whether contents can be offset along axis (0: horizontal, 1: vertical)
+- `constexpr bool scrolls() const noexcept` — Whether contents can be offset in either direction
+
 ### `ne::ui::layout_style`(struct)
 
 ```cpp
@@ -2394,7 +2557,7 @@ Layout style (a subset of CSS Flexbox and Grid)
 - `align align_self = align::automatic` — Own cross axis alignment
 - `align justify_items = align::stretch` — Horizontal alignment within Grid cells
 - `align justify_self = align::automatic` — Own alignment within a grid row
-- `ui::overflow overflow = ui::overflow::visible` — Overflow handling
+- `overflow_axes overflow` — Overflow handling (horizontal and vertical; assigning overflow::hidden etc. sets both)
 - `bool scrollbar_gutter = false` — With overflow::scroll, reserves space to the right of the contents for a vertical scrollbar (visual_style::scrollbar hover_width + margin × 2) (CSS scrollbar-gutter: stable; reserved even when not scrollable). Selected row backgrounds do not overlap the scrollbar
 - `float flex_grow = 0.0f` — Share of free space received
 - `float flex_shrink = 1.0f` — Share of shrinking when space is short
@@ -2405,11 +2568,12 @@ Layout style (a subset of CSS Flexbox and Grid)
 - `length min_height` — Minimum height
 - `length max_width` — Maximum width (auto means no limit)
 - `length max_height` — Maximum height
+- `float aspect_ratio = 0.0f` — Width ÷ height (CSS aspect-ratio; 0 is auto). When one of width and height is determined and the other is auto, the other comes from the ratio (of sizes including border and padding). Images keep their own ratio even when this is 0. If the content does not fit, an element that does not clip grows to its content. As in CSS, the ratio is not used when Flexbox stretch determines both sizes (use align-self: start etc. to keep it). In Grid the width fills the cell and the height comes from the ratio
 - `edges padding` — Inner padding
 - `edges margin` — Outer margin
 - `edge_flags margin_auto` — Sides that are auto (CSS margin: auto; splits free space to push or center)
 - `glm::vec2 gap = glm::vec2( 0.0f )` — Gap between children (x: between columns, y: between rows)
-- `edges inset`
+- `offset_edges inset` — CSS left / top / right / bottom (inset_specified marks the sides that are not auto). Percentages refer to the inside of the parent's border for absolute, and to the parent's content size (the cell in Grid) for relative
 
   CSS left / top / right / bottom. inset_specified marks non-auto sides. absolute: distance from the parent's inside. If only one of left/right (top/bottom) is given, it is placed relative to that side; if both and width (height) is auto,
 
@@ -2454,11 +2618,112 @@ struct transform_style
 
 Appearance. Border width is added to the inner padding of layout even if the color is transparent (as in CSS border). Transform (CSS transform translate and scale): used only for drawing and hit testing, not re-layout. Also applies to descendants. Scales by scale around origin (transform_origin; fraction 0–1) of the element's rectangle and moves by translate (logical pixels)
 
-- `glm::vec2 translate = glm::vec2( 0.0f )` — Offset
+- `offset_2d translate` — Offset (logical pixels plus a percentage of the element's own size)
 - `glm::vec2 scale = glm::vec2( 1.0f )` — Scale
 - `float rotate = 0.0f` — Degrees (clockwise; transitions and keyframes interpolate the angle as is, so 0 → 360 is one full turn)
 - `bool identity() const noexcept` — No transform
 - `transform_style combined( const transform_style& other ) const noexcept` — Combines two (translations add, scales multiply, angles add; same as combining a transform list)
+
+### `ne::ui::image_name`(struct)
+
+```cpp
+struct image_name
+```
+
+An image name (registered with document::set_inline_image; for .nss url( … ), a path from assets/) turned into a number so styles hold no strings (process-wide; the same name has the same number; callable from any thread)
+
+- `u32 id = 0` — Number (0 is none)
+- `explicit image_name( std::string_view name )` — From a name (none if empty)
+- `std::string text() const` — The name
+- `explicit operator bool() const noexcept` — Has an image
+
+### `ne::ui::background_size`(struct)
+
+```cpp
+struct background_size
+```
+
+Size of the background image (CSS background-size)
+
+- `mode kind = mode::lengths` — How it is decided: lengths (width and height), contain (keeps the ratio; largest size showing the whole image), cover (keeps the ratio; smallest size covering the element)
+- `length width` — Width (percentages refer to the inside of the border; original size if both are auto, original ratio if one is)
+- `length height` — Height
+
+### `ne::ui::background_repeat`(struct)
+
+```cpp
+struct background_repeat
+```
+
+Directions in which the background image repeats (CSS background-repeat)
+
+- `bool x = true` — Repeats horizontally
+- `bool y = true` — Repeats vertically
+
+### `ne::ui::background_image_style`(struct)
+
+```cpp
+struct background_image_style
+```
+
+Background image (CSS background-image etc.). Drawn over the background color and under the border. Placed relative to the inside of the border; repetition continues under the border
+
+- `image_name image` — Image
+- `background_size size` — Size
+- `offset_2d position` — Position (percentages refer to the free space: inside of the border minus the image; top left by default)
+- `background_repeat repeat` — Repetition
+
+### `ne::ui::slice_repeat`(enum)
+
+```cpp
+enum class slice_repeat : u8
+```
+
+How the edges and middle of a border image are filled (CSS border-image-repeat)
+
+- `stretch` — Stretches
+- `repeat` — Tiles from the center (cut at both ends)
+- `round` — Tiles, scaled slightly so that a whole number fits
+
+### `ne::ui::border_image_repeat`(struct)
+
+```cpp
+struct border_image_repeat
+```
+
+Horizontal and vertical filling of a border image
+
+- `slice_repeat x = slice_repeat::stretch` — Horizontal
+- `slice_repeat y = slice_repeat::stretch` — Vertical
+
+### `ne::ui::border_image_style`(struct)
+
+```cpp
+struct border_image_style
+```
+
+Border image (nine-slice; CSS border-image). Drawn instead of the border color when the image is registered. Does not change layout (reserve space with border-width)
+
+- `static constexpr offset_edges whole() noexcept` — 100% on all four sides (default of slice and width)
+- `image_name image` — Image
+- `offset_edges slice = whole()` — Where to cut the image (image pixels from each side, or a percentage of the image size)
+- `bool fill = false` — Also draws the middle
+- `offset_edges width = whole()` — Drawn thickness (percentages refer to border-width; 100% is the border width)
+- `border_image_repeat repeat` — How the edges and middle are filled
+
+### `ne::ui::object_fit`(enum)
+
+```cpp
+enum class object_fit : u8
+```
+
+How an image fits its box (CSS object-fit) when their aspect ratios differ
+
+- `fill` — Stretches to the box (changes the ratio)
+- `contain` — Keeps the ratio; the largest size showing the whole image (leaves empty space)
+- `cover` — Keeps the ratio; the smallest size covering the box (the overflow is not drawn)
+- `none` — Original size
+- `scale_down` — The smaller of none and contain
 
 ### `ne::ui::visual_style`(struct)
 
@@ -2469,12 +2734,17 @@ struct visual_style
 Visual style (background, shadow, transform, opacity, cursor, ...)
 
 - `box_style background` — Background and border
-- `std::optional<shadow_style> shadow` — Shadow
-- `float opacity = 1.0f` — Also applies to children (multiplied into color opacity per element; overlaps are not composited as a group)
+- `background_image_style background_image` — Background image
+- `border_image_style border_image` — Border image (nine-slice)
+- `std::vector<shadow_style> shadows` — Shadows (earlier ones in front). Outer shadows are drawn under the background, inset ones over the background and its image
+- `backdrop_style backdrop` — Blurs what is seen behind or changes its brightness or saturation (CSS backdrop-filter; use with a translucent background)
+- `int z_index = 0` — Draw order (CSS z-index; larger is in front; element order if equal). Compared only among children of the same parent, and hit testing uses the same order. Unlike CSS, every element is a stacking context and position is not required: children never go past their parent's siblings
+- `float opacity = 1.0f` — Also applies to children (multiplied into color opacity per element; overlaps are not composited as a group). An element at 0 is still hit-tested, as in CSS (use visible or hit_testable to exclude it)
 - `std::optional<color> text_color` — Text color. Inherited by descendant text elements (from the nearest ancestor; the text_content color if none)
 - `bool hit_testable = true` — Can be picked by hit testing (children are still picked even if false)
 - `bool focusable = false` — Selectable with keyboard and gamepad (ui::interaction; pressing moves focus)
 - `bool text_input = false` — Text input field (while focused, arrow keys, Enter and Space are not used for focus movement or confirmation)
+- `bool adjustable = false` — Left/right directions change a value (sliders; while focused, left/right become event_type::adjust instead of moving focus)
 - `bool draggable = false` — Pressing and moving starts a drag (ui::interaction; if false, small movements still count as a click)
 - `std::optional<platform::cursor_shape> cursor` — Cursor shape when hovered (the ancestor's if none; an arrow if none anywhere)
 - `scrollbar_style scrollbar` — Appearance of the scroll bar (used for overflow::scroll)
@@ -2482,7 +2752,21 @@ Visual style (background, shadow, transform, opacity, cursor, ...)
 - `transform_style individual_transform` — CSS individual translate / scale / rotate (drawn combined with transform: shown_transform())
 - `glm::vec2 transform_origin = glm::vec2( 0.5f )` — Origin of the transform (as a fraction of the element's rectangle; 0,0 is the top left)
 - `std::optional<bool> visible` — Visible or not (CSS visibility; the ancestor's if none; visible if none anywhere). Invisible elements take space but are not drawn and are not picked by hit testing or focus. Children are visible by their own visibility (as in CSS)
+- `ui::object_fit object_fit = ui::object_fit::fill` — Size of an image element inside its box
+- `offset_2d object_position` — Position of an image element inside its box (centered by default). Percentages refer to the free space (box - image); 100% aligns to the right / bottom
 - `transform_style shown_transform() const noexcept` — Transform used for drawing (transform combined with individual translate / scale / rotate)
+
+### `ne::ui::white_space_collapse`(enum)
+
+```cpp
+enum class white_space_collapse : u8
+```
+
+How spaces and newlines of text written in .nui are handled (the part of CSS white-space other than wrapping). Text passed from C++ with set_text() etc. is always shown as is
+
+- `collapse` — Runs of spaces and newlines become one space (normal, nowrap)
+- `preserve_breaks` — Keeps newlines; runs of spaces within a line become one (pre-line)
+- `preserve` — Keeps both (pre, pre-wrap). Tabs advance to every 8th character
 
 ### `ne::ui::text_content`(struct)
 
@@ -2490,12 +2774,17 @@ Visual style (background, shadow, transform, opacity, cursor, ...)
 struct text_content
 ```
 
-Text style (contents of text elements). Non-text elements also hold computed styles and pass inherited fields (font size, line height, alignment, wrapping, weight, family, outline, glow) to descendants (as in CSS; is_inherited in ui/style_sheet.h)
+Text style (contents of text elements). Non-text elements also hold computed styles and pass inherited fields (font size, line height, alignment, wrapping, white space handling, weight, italic, letter spacing, family, outline, glow) to descendants (as in CSS; is_inherited in ui/style_sheet.h)
 
 - `float size = 16.0f` — Font size (logical pixels)
 - `float line_height = 1.3f` — Line height (multiple of font size)
 - `text_align align = text_align::start` — Alignment
 - `bool wrap = true` — Wraps at the parent's width
+- `bool ellipsis = false` — Ends an unwrapped line that does not fit with "…" (CSS text-overflow: ellipsis). Written on the text element; as in CSS it works only when overflow is not visible and the text does not wrap. Not inherited
+- `u32 line_clamp = 0` — If not 0, shows up to this many lines and ends the last one with "…" if there is more (CSS line-clamp). Not inherited
+- `white_space_collapse collapse = white_space_collapse::collapse` — How spaces and newlines of text written in .nui are handled
+- `bool italic = false` — Italic (text_options::italic)
+- `float letter_spacing = 0.0f` — Width added between glyphs (logical pixels; text_options::letter_spacing)
 - `float weight = 0.0f` — Weight (100–900; 0 means the font's weight; text_options::weight)
 - `std::string family` — Font family (font_library; default family if empty or unknown)
 - `text_style style` — Color and decoration
@@ -2521,7 +2810,7 @@ ui::style_sheet: named style rules (a subset of CSS classes and states).
 - Elements get class names (document::add_class(), ...) and states (hovered, pressed, focused, selected, ...). hover / pressed / focus / focus-visible are set by ui::interaction; selected / disabled / checked etc. are set by the game.
 - A rule is a "selector" plus a "style patch" (style_patch; overrides only written fields). Selectors: `.card`, `.card.big:hover`, `.panel:focus-visible`, `:disabled`, `.button:hover .label` (ancestor condition; space-separated), `.list > .row` (direct parent condition; separated by >), `.row:not( .selected )` / `:not( :hover, .a )` (one .class or :state each), `:enabled` (= :not( :disabled )). Types, #id, attributes, siblings (+ ~), pseudo-elements, :first-child etc. are not supported (reported).
 - Element style (same cascade order as CSS): starts from the style written in C++ (document::create / edit_layout / edit_visual / set_text_content; like browser defaults), with inherited text fields taken from the parent (except fields set in C++ to non-default values). Matching rules stack by "layer (style_layer; widget < application) → specificity (count of classes and states) → sheet order → rule order" (later wins), then inline style (markup style="" = document::set_inline_style), then !important declarations with layers reversed (inline !important last).
-- Inherited are the text fields (font-size, line-height, text-align, white-space, font-weight, font-family, text-outline, text-glow), text color, cursor and visibility. Text fields can be written on non-text elements and are inherited by descendant text elements. text-decoration is not inherited.
+- Inherited are the text fields (font-size, line-height, text-align, white-space, font-weight, font-style, letter-spacing, font-family, text-outline, text-glow), text color, cursor and visibility. Text fields can be written on non-text elements and are inherited by descendant text elements. text-decoration is not inherited.
 
 Files (.nss; parse_style_sheet()). Notation CSS allows is read with CSS meaning wherever possible. Things CSS allows but nss does not support are reported separately from errors as "valid CSS but not supported by nss: …" (unsupported_prefix).
 
@@ -2531,35 +2820,51 @@ Files (.nss; parse_style_sheet()). Notation CSS allows is read with CSS meaning 
 If any selector in a list cannot be read, the whole rule is dropped (as in CSS). Property names and keywords are case-insensitive.
 Every property accepts initial (default value), inherit (parent's value), and unset (inherit for inherited properties, initial otherwise). A trailing !important is also allowed.
 Lengths: px (unitless numbers are px too; nss only), em (for font-size, multiples of the parent's font size; for other properties, of the element's own font size),
-rem (multiples of the root element's font size; rem_pixels if none), percentages (size properties, font-size, line-height).
+rem (multiples of the root element's font size; rem_pixels if none), vw / vh / vmin / vmax (1/100 of the screen size; logical pixels),
+percentages (size properties, font-size, line-height). Wherever a number or length is accepted, the expressions calc() / min() / max() / clamp()
+are too (put spaces around + and -). Percentages can be used in them for width and height with their minimums and maximums, flex-basis, left etc.
+and translate. min / max between two values with percentages, and min / max with percentages in left etc. or translate, cannot be read.
 Properties:
 Layout: display (flex / grid / none), position (static / relative / absolute), flex-direction, flex-wrap, flex-flow, flex
 (none / auto / grow [shrink] [basis]; with one number, basis is 0), flex-grow, flex-shrink, flex-basis, justify-content, align-items,
-align-self, align-content, justify-items, justify-self, place-items / place-content / place-self (vertical [horizontal]), overflow
-(visible / hidden / scroll / auto; auto is the same as scroll: scrollbars are drawn only when overflowing), scrollbar-gutter (auto / stable),
-width, height, min-width, min-height (auto / 12px / 50%), max-width, max-height (none / auto / length),
+align-self, align-content, justify-items, justify-self, place-items / place-content / place-self (vertical [horizontal]), overflow, overflow-x, overflow-y
+(visible / hidden / scroll / auto; auto is the same as scroll: scrollbars are drawn only when overflowing; overflow takes 1–2 values: horizontal vertical), scrollbar-gutter (auto / stable),
+width, height (auto / 12px / 50% / fit-content / min-content / max-content), min-width, min-height (auto / 12px / 50%), max-width, max-height (none / auto / length),
+aspect-ratio (auto / 16 / 9 / 1.5; width ÷ height; see layout_style::aspect_ratio in style.h),
 box-sizing (border-box only; sizes always include border and padding), padding, margin, inset (1–4 values in CSS order; margin and inset also accept auto),
-padding-left etc. and margin-left etc. (1 value), left / top / right / bottom (auto too; for absolute, distance from the parent's inside, stretching
+padding-left etc. and margin-left etc. (1 value), left / top / right / bottom (auto and percentages too, also in inset; for absolute, distance from the parent's inside, stretching
 if both sides are given and size is auto; for relative, offset from the laid-out position; unused for static; layout_style::inset in style.h),
 gap (1–2 values: row column), row-gap, column-gap, grid-* (grid-template-columns, ...).
-Appearance: background (none / color / linear-gradient( [angle or to side [side],] color, color )), background-color, border-radius (1–4 values),
+Appearance: background (none / color / gradient / [url( path )] [position [/ size]] [repeat] [color]),
+background-color, background-image (none / url( path ) / gradient), background-size (auto / cover / contain / 1–2 lengths or percentages),
+gradients are linear-gradient( [angle or to side [side],] color [position [position]], color, … ), radial-gradient( [circle / ellipse] [1–2 radii / closest-side etc.] [at position], … ),
+conic-gradient( [from angle] [at position], … ), and the repeating- forms that repeat from the first color to the last (positions are lengths or percentages; angles or percentages for conic),
+background-position (same syntax as object-position; top left by default), background-repeat (repeat / repeat-x / repeat-y / no-repeat; 1–2 values),
+border-image (url( path ) slice [fill] [/ width] [repeat]), border-image-source, border-image-slice (1–4 image pixel counts or percentages, and fill),
+border-image-width (1–4 lengths or multiples of border-width), border-image-repeat (stretch / repeat / round; 1–2 values),
+url( path ) is a path from assets/ (loaded by the caller: app::ui_images; names registered in C++ also work), border-radius (1–4 values),
 border, border-top etc. (width, style and color in any order; any may be omitted; width is a length or thin / medium / thick; style solid,
 none / hidden give width 0, dashed etc. draw as solid; writing a width without a style gives solid (nss only; CSS draws nothing),
 omitting color leaves the color unchanged), border-width, border-color, border-style (1–4 values), border-top-width etc. (per side),
-box-shadow (none / [inset] x y [blur [spread]] color; color may come first or last; only the first non-inset shadow is drawn),
-opacity (number or percentage), visibility (visible / hidden / collapse), color, cursor (default / auto / pointer / text / move / *-resize /
+box-shadow (none / [inset] x y [blur [spread]] color; color may come first or last; list several with commas, earlier ones in front; inset draws inside the border),
+backdrop-filter (none / blur( length ) brightness( factor ) saturate( factor ) grayscale( 0–1 ) separated by spaces; changes what is seen behind; screen UI only; see visual_style::backdrop in style.h),
+opacity (number or percentage), z-index (auto / integer; draw order among siblings; see visual_style::z_index in style.h), visibility (visible / hidden / collapse), color, cursor (default / auto / pointer / text / move / *-resize /
 not-allowed / none), pointer-events (auto / none), focusable, draggable (true / false; nss only),
-transform (none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( angle ), space-separated;
-order does not matter: translations add, scales multiply, angles add), translate / scale / rotate (CSS individual properties; combined the same way as transform),
+object-fit (fill / contain / cover / none / scale-down), object-position (length, percentage or left / center / right and top / center / bottom;
+1–2 values), transform (none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( angle ), space-separated;
+order does not matter: translations add, scales multiply, angles add; translation percentages refer to the element's own size), translate / scale / rotate (CSS individual properties; combined the same way as transform),
 transform-origin (percentages or left / center / right and top / center / bottom; 1–2 values).
-Text (inherited by descendant text elements): font ([weight] size[/line-height] family), font-size, font-weight (1–1000 / normal / bold),
+Text (inherited by descendant text elements): font ([italic] [weight] size[/line-height] family), font-size, font-weight (1–1000 / normal / bold),
+font-style (normal / italic / oblique), letter-spacing (normal / length; not added at line ends),
 font-family (a font_library family name; only the first in a list), line-height (multiplier / normal / percentage / em / length; all inherited as a multiplier),
 text-align(start / center / end / left / right)、
-white-space (normal / nowrap), text-outline / text-glow (none / width or radius plus color; outline and glow; nss only),
+white-space (normal / nowrap / pre / pre-wrap / pre-line; space and newline handling applies only to text written in .nui, text passed from C++ is shown as is), line-clamp (none / number of lines; not inherited; ends the last line with "…" if there is more, and the height is that many lines),
+text-overflow (clip / ellipsis; not inherited; write it on the text element together with white-space: nowrap; overflow: hidden), text-outline / text-glow (none / width or radius plus color; outline and glow; nss only),
 text-decoration (none / underline / line-through / both), text-decoration-color.
 transition (none / [property] [duration] [curve] [delay], …; order does not matter; the first time is the duration and the second the delay; omitting the property means all.
-Properties are all, background, border-color, border-width, color, opacity, border-radius, box-shadow, transform, translate, scale, rotate, and
-per-side borders. Groups with non-animatable or unknown properties are dropped individually. Curves are linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier()),
+Properties are all, background, border-color, border-width, color, opacity, border-radius, box-shadow, backdrop-filter, transform, translate, scale, rotate, and
+per-side borders, width and height (also to and from auto and content sizes), min-width etc., padding, margin, inset, left etc., gap, flex, flex-grow, flex-basis
+(between numbers only). Groups with non-animatable or unknown properties are dropped individually. Curves are linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier()),
 animation (none / name duration [curve] [delay] [count / infinite] [normal / alternate] [none / forwards / backwards / both], …).
 @keyframes name { from { … } 50% { … } to { … } } (0%–100%; lists like "0%, 100% { … }" are allowed; writing the same name
 again replaces the earlier one; only animatable properties; !important declarations are not used).
@@ -2568,8 +2873,8 @@ the caller loads it: app::ui_font_faces; style_sheet::font_faces()).
 Colors: #rgb, #rgba, #rrggbb, #rrggbbaa, rgb() / rgba() (comma or space separated, / opacity, percentages too), hsl() / hsla(), transparent, named colors (148).
 ```
 
-- Transitions: writing transition( property, seconds, curve ) in a rule animates that property over time when it changes (advanced by document::update()'s delta_time). Animatable: colors (background, border, text), opacity, corner radius, border width, shadow, transform. The transition of the most specific rule is used (as in CSS, overridden as a whole). Reversing midway goes back from the current value. Not animated for an element's first style after creation.
-- Keyframe animations: writing animation in a rule starts it when that name applies (including when the element is created), and when the name no longer applies it stops and returns to the base style. Animatable properties are the same as transitions (except border width). Animated values stack on top of styles and transitions and are used for drawing and hit testing (document::visual() is the style before stacking; no re-layout).
+- Transitions: writing transition( property, seconds, curve ) in a rule animates that property over time when it changes (advanced by document::update()'s delta_time). Animatable: colors (background, border, text), opacity, corner radius, border width, shadow, backdrop blur, transform, sizes, padding, margins and positions (re-laid out every frame while moving). The transition of the most specific rule is used (as in CSS, overridden as a whole). Reversing midway goes back from the current value. Not animated for an element's first style after creation.
+- Keyframe animations: writing animation in a rule starts it when that name applies (including when the element is created), and when the name no longer applies it stops and returns to the base style. Animatable properties are the same as transitions (except border width, sizes, padding, margins and positions). Animated values stack on top of styles and transitions and are used for drawing and hit testing (document::visual() is the style before stacking; no re-layout).
 
 ### `ne::ui::easing`(struct)
 
@@ -2606,7 +2911,8 @@ Style property (properties rules can write)
 - `justify_content` — justify-content
 - `align_items` — align-items
 - `align_self` — align-self
-- `overflow` — overflow
+- `overflow_x` — overflow-x
+- `overflow_y` — overflow-y
 - `scrollbar_gutter` — scrollbar-gutter
 - `flex_grow` — flex-grow
 - `flex_shrink` — flex-shrink
@@ -2617,29 +2923,25 @@ Style property (properties rules can write)
 - `min_height` — min-height
 - `max_width` — max-width
 - `max_height` — max-height
-- `padding` — padding
+- `aspect_ratio` — aspect-ratio
 - `padding_left` — padding-left
 - `padding_top` — padding-top
 - `padding_right` — padding-right
 - `padding_bottom` — padding-bottom
-- `margin` — margin
 - `margin_left` — margin-left
 - `margin_top` — margin-top
 - `margin_right` — margin-right
 - `margin_bottom` — margin-bottom
-- `margin_auto` — margin: auto
 - `margin_left_auto` — margin-left: auto
 - `margin_top_auto` — margin-top: auto
 - `margin_right_auto` — margin-right: auto
 - `margin_bottom_auto` — margin-bottom: auto
 - `column_gap` — column-gap
 - `row_gap` — row-gap
-- `inset` — inset
 - `left` — left
 - `top` — top
 - `right` — right
 - `bottom` — bottom
-- `inset_specified` — inset was written (a mark for sides with a position; used when merging styles)
 - `left_specified` — left was written (a mark for sides with a position; used when merging styles)
 - `top_specified` — top was written (a mark for sides with a position; used when merging styles)
 - `right_specified` — right was written (a mark for sides with a position; used when merging styles)
@@ -2655,8 +2957,17 @@ Style property (properties rules can write)
 - `grid_column` — grid-column
 - `grid_row` — grid-row
 - `background` — background
-- `gradient` — Gradient (linear-gradient() in background)
+- `gradient` — Gradient (linear-gradient() and the like in background)
 - `radius` — border-radius
+- `background_image` — background-image
+- `background_size` — background-size
+- `background_position` — background-position
+- `background_repeat` — background-repeat
+- `border_image_source` — border-image-source
+- `border_image_slice` — border-image-slice
+- `border_image_fill` — fill of border-image-slice
+- `border_image_width` — border-image-width
+- `border_image_repeat` — border-image-repeat
 - `border_top_width` — border-top-width
 - `border_right_width` — border-right-width
 - `border_bottom_width` — border-bottom-width
@@ -2666,7 +2977,9 @@ Style property (properties rules can write)
 - `border_bottom_color` — border-bottom-color
 - `border_left_color` — border-left-color
 - `shadow` — box-shadow
+- `backdrop_filter` — backdrop-filter
 - `opacity` — opacity
+- `z_index` — z-index
 - `text_color` — color
 - `hit_testable` — Hit testing (hit-testable)
 - `focusable` — Focusable (focusable)
@@ -2679,10 +2992,17 @@ Style property (properties rules can write)
 - `rotate` — rotate
 - `transform_origin` — transform-origin
 - `visible` — visibility
+- `object_fit` — object-fit
+- `object_position` — object-position
 - `font_size` — font-size
 - `line_height` — line-height
 - `text_align` — text-align
 - `text_wrap` — text-wrap
+- `text_overflow` — text-overflow
+- `white_space_collapse` — space and newline handling of white-space
+- `line_clamp` — line-clamp
+- `font_style` — font-style
+- `letter_spacing` — letter-spacing
 - `font_weight` — font-weight
 - `font_family` — font-family
 - `text_outline` — text-outline color
@@ -2766,6 +3086,7 @@ Parent style and font sizes when stacking rules (bases for inherit and em/rem; p
 - `float parent_font_size = rem_pixels` — Base for em and % in font-size (parent's font size)
 - `float font_size = rem_pixels` — Base for em (the element's own text size; pixels)
 - `float root_font_size = rem_pixels` — Base for rem (the root element's text size; pixels)
+- `glm::vec2 viewport` — Base for vw and vh (screen size; logical pixels)
 
 ### `ne::ui::style_patch`(class)
 
@@ -2778,7 +3099,13 @@ Style patch (overrides only written fields). Written as a chain like sheet.rule(
 - `NE_UI_LAYOUT_PROPERTIES( NE_UI_LAYOUT_SETTER )` — Functions that write layout properties (generated per property by macro)
 - `NE_UI_VISUAL_PROPERTIES( NE_UI_VISUAL_SETTER )` — Functions that write visual properties (generated per property by macro)
 - `NE_UI_TEXT_PROPERTIES( NE_UI_TEXT_SETTER )` — Functions that write text properties (generated per property by macro)
+- `style_patch& padding( const edges& e )` — All four paddings (CSS padding)
+- `style_patch& margin( const edges& e )` — All four margins (CSS margin)
+- `style_patch& margin_auto( const edge_flags& e )` — Marks sides with margin: auto
+- `style_patch& inset( const offset_edges& e )` — All four offsets (CSS inset)
+- `style_patch& inset_specified( const edge_flags& e )` — Marks sides whose offset is specified
 - `style_patch& border_width( float w )` — All four border sides together (CSS border-width / border-color / border)
+- `style_patch& overflow( overflow_axes o )` — Horizontal and vertical together (CSS overflow)
 - `style_patch& gap( glm::vec2 g )` — Gap between children (x: between columns, y: between rows; CSS column-gap and row-gap)
 - `style_patch& border_color( const color& c )` — Writes the border color on all sides
 - `style_patch& border( float w, const color& c )` — Writes border width and color on all sides
@@ -2798,14 +3125,16 @@ Style patch (overrides only written fields). Written as a chain like sheet.rule(
 - `style_patch& inherit( const style_property_set& which )` — Sets which properties to the parent's computed value (CSS inherit; copied from style_context's parent when stacking; the default if there is no parent). Text color, cursor and visibility become "none" (use the ancestor's)
 - `const style_property_set& inherited_properties() const noexcept` — Properties written as inherit
 - `bool inherits_from_parent() const noexcept` — A non-inherited property was written as inherit (recomputed when the parent's style changes)
-- `void add_font_relative( std::string_view name, std::string_view value )` — Declarations depending on font size (em, rem, % in font-size, length line-height; added by widgets reading .nss). Values are read and written with rem_pixels as the base, then re-read with the font size and overwritten when stacking (when there is a style_context)
-- `bool has_font_relative() const noexcept` — Has em/rem values
+- `void append_images( std::vector<image_name>& out ) const` — Appends the image names written (background-image and border-image-source) to out
+- `void add_context_relative( std::string_view name, std::string_view value, bool viewport )` — Declarations depending on font size or screen size (em, rem, % in font-size, length line-height, vw, vh; added when reading .nss). Re-read with the current sizes and overwritten when stacking (when there is a style_context). viewport: whether vw or vh was used
+- `bool has_context_relative() const noexcept` — Has em, rem, vw, vh, ... values
+- `bool uses_viewport() const noexcept` — Has declarations using vw or vh (recomputed when the screen size changes)
 - `style_patch& make_important()` — !important (CSS): moves the currently written properties, transitions and animations to the later (important) stage of stacking. merge() does not overwrite important properties with non-important ones (they win even within the same rule, as in CSS)
 - `const style_property_set& important_properties() const noexcept` — !important properties
 - `bool has_important() const noexcept` — Has !important properties
 - `bool transitions_important() const noexcept` — Transitions are !important
 - `bool animations_important() const noexcept` — Animations are !important
-- `void apply( layout_style& layout, visual_style& visual, text_content* text, const style_context* context = nullptr ) const` — Overwrites the style with the written properties (text properties are not written to a null text). Without context, inherit gives defaults and font-size-dependent values use rem_pixels as the base
+- `void apply( layout_style& layout, visual_style& visual, text_content* text, const style_context* context = nullptr ) const` — Overwrites the style with the written properties (text properties are not written to a null text). Without context, inherit gives defaults and font-size-dependent values use rem_pixels as the base, and vw and vh are 0
 - `void apply( layout_style& layout, visual_style& visual, text_content* text, bool important, const style_context* context = nullptr ) const` — Overwrites only one stage of stacking (only !important properties if important, otherwise only the others)
 - `void merge( const style_patch& other )` — Overwrites with other's written properties
 
@@ -2971,6 +3300,7 @@ One rule
 - `std::span<const u32> rules_with_class( u32 class_id ) const noexcept` — Used by document: rules keyed by the first class in the target element's conditions, and classless rules
 - `std::span<const u32> rules_without_class() const noexcept` — Rules without class conditions
 - `const rule_entry& at( u32 index ) const noexcept` — Rules
+- `u32 size() const noexcept` — Number of rules
 - `const style_dependencies& dependencies() const noexcept` — States and classes the rules depend on
 
 ### `ne::ui::builtin_style_sheet`(struct)
@@ -3001,13 +3331,12 @@ Style sheet parsed from a string (widgets keep their built-in appearance in a fu
 - `std::string class_name( u32 id )` — Looks up a class name from its index
 - `inline constexpr std::size_t style_property_count = static_cast<std::size_t>( style_property::count )` — Number of properties
 - `std::string_view style_property_name( style_property p ) noexcept` — C++ property name (flex_shrink, ...; used in messages)
-- `inline constexpr std::array<style_property, 4> border_width_properties = { style_property::border_top_width, style_property::border_right_width, style_property::border_bottom_width, style_property::border_left_width }` — Per-side border width properties (top, right, bottom, left)
-- `inline constexpr std::array<style_property, 4> border_color_properties = { style_property::border_top_color, style_property::border_right_color, style_property::border_bottom_color, style_property::border_left_color }` — Per-side border color properties (top, right, bottom, left)
 - `constexpr bool is_border_width( style_property p ) noexcept` — Border width properties
 - `constexpr bool is_border_color( style_property p ) noexcept` — Border color properties
 - `constexpr bool is_transform( style_property p ) noexcept` — Transform properties (transform and individual translate / scale / rotate)
-- `constexpr bool is_animatable( style_property p ) noexcept` — Whether the property can be animated by transitions
-- `constexpr bool is_keyframe_animatable( style_property p ) noexcept` — Properties keyframe animations can animate (same as transitions, except border width, which affects layout)
+- `constexpr bool is_animatable_layout( style_property p ) noexcept` — Layout properties transitions can animate (re-laid out every frame while moving)
+- `constexpr bool is_animatable( style_property p ) noexcept` — Whether the property can be animated by transitions. width and height also move to and from auto, content sizes and percentages: the target layout is computed once at the start, the size moves to the size measured there (px), and on arrival becomes the written value (changes to the contents or screen size on the way are caught up on arrival). Other sizes, padding, margins and positions move only between numbers (px and percentages); to and from auto, none, min() etc. they change at once
+- `constexpr bool is_keyframe_animatable( style_property p ) noexcept` — Properties keyframe animations can animate (same as transitions, except those that affect layout, such as border width and sizes)
 - `constexpr bool is_inherited( style_property p ) noexcept` — Properties inherited in CSS (the parent's value if not written). Text properties are copied from the parent's text_content during style computation. For text color, cursor and visibility, "none" (std::nullopt) uses the ancestor's (ancestors are walked when drawing and hit testing)
 - `inline constexpr float rem_pixels = 16.0f` — Default size of one rem (logical pixels). The CSS root font size when the root element has no font-size (default of text_content::size)
 - `void inherit_text( const text_content& parent, text_content& text ) noexcept` — Copies inherited text properties (is_inherited) from parent to text (the start of an element's style computation)
@@ -3089,6 +3418,8 @@ Per-range style (text_options::spans). Ranges are byte positions in the original
 - `u32 end = 0` — End of range (bytes)
 - `float scale = 1.0f` — Multiplies the font size (text_options::size × scale)
 - `float weight = 0.0f` — Weight (same as text_options::weight). 0 means text_options::weight
+- `std::optional<bool> italic` — Italic (text_options::italic if absent)
+- `std::optional<float> letter_spacing` — Width added between glyphs (pixels; text_options::letter_spacing if absent)
 - `u32 style = 0` — Draw style index (styles of draw_list::add_text; 0 is the overall style). Does not affect layout
 - `std::span<const font* const> fonts` — If not empty, glyphs for the range are looked up in this font list (a different family; read only during layout()). Line height and baseline stay those of the fonts passed to layout()
 - `glm::vec2 object = glm::vec2( 0.0f )` — If not 0, the range's text is not drawn and space of this size (pixels) is reserved (inline images, ...; text_layout::objects()). Vertically centered on the glyphs; breaks are allowed on both sides
@@ -3105,8 +3436,12 @@ Layout settings (width, wrapping, alignment, per-range styles)
 - `float line_height = 1.3f` — Line height (a factor multiplied with size)
 - `float max_width = 0.0f` — Wrap width (pixels). 0 means no wrapping (only newlines break lines)
 - `text_align align = text_align::start` — Alignment within max_width
-- `bool wrap = true` — If false, max_width is used only for alignment, not wrapping
+- `bool wrap = true` — If false, max_width is used only for alignment (and ellipsis), not wrapping
+- `bool ellipsis = false` — When wrap is false, ends a line that does not fit in max_width with "…"
 - `float weight = 0.0f` — Weight (wght; 100–900). 0 means the font's weight (font_weight_range::base). Variable fonts are clamped to the axis range; fonts without the axis use synthetic bold only when bolder. Glyph data is built per weight (rounded to an integer), so avoid animating it in small steps
+- `bool italic = false` — Italic. Uses the font's italic axis (ital, slnt) if present; otherwise slants the outlines by 14 degrees (advances do not change)
+- `float letter_spacing = 0.0f` — Width added between glyph clusters (pixels; negative tightens). Not added at line ends. If not 0, ligatures (fi etc.) are not used
+- `u32 max_lines = 0` — If not 0, lays out up to this many lines and ends the last one with "…" if there is more
 - `bool distance_field = false` — Builds a distance-from-outline table per glyph (for drawing outlines and glows; built only for new glyphs)
 - `std::span<const text_span> spans` — Per-range styles (read only during layout())
 
@@ -3432,6 +3767,103 @@ UI of a custom-drawn title bar
 - `bool capturing() const noexcept` — Holding the pointer (dragging, ...)
 - `platform::cursor_shape cursor() const noexcept` — Cursor shape suited to the hovered place
 - `bool animating() const noexcept` — Animating
+
+<a id="ne-ui-confirm_dialog-h"></a>
+
+## `ne/ui/confirm_dialog.h`
+
+Confirmation dialog: shows a title, a message and buttons in the middle of the screen and blocks the rest of the UI until one is pressed (modal).
+
+```cpp
+ui::confirm_dialog confirm( doc, input );   // with app::ui_screen: screen->doc(), screen->input()
+confirm.open( { .title = "Rebuild the terrain?", .message = "The current city will be lost.", .buttons = { "Rebuild", "Cancel" }, .accept = 0, .cancel = 1 } );
+confirm.process();                          // every frame, after interaction::process() and before document::update()
+if( confirm.chosen() == 0u ) { … }          // index of the pressed button (only in that frame; pressing closes it)
+```
+
+- Opening selects the accept button (change it with focus; for operations that cannot be undone, selecting the cancel side is safer). Move with ← →, Tab and the d-pad; press with Enter, Space or A. Esc and B count as pressing the cancel button
+- While open, a dark sheet covers what is behind and catches the pointer, and focus moves only inside the window (interaction::set_focus_scope()). Closing returns to the element selected before opening
+- Stacking: in front of all other children of the root except tooltips (z-index). Another confirm_dialog can be opened on top of an open one
+- Appearance comes from the built-in style sheet (.ne-dialog-back.open > .ne-dialog > .ne-dialog-title, .ne-dialog-message, .ne-dialog-error.shown, .ne-dialog-buttons > .ne-dialog-button (accept is .primary) > .ne-dialog-button-label). Application style sheets can override it
+- document and interaction must outlive this
+
+### `ne::ui::confirm_dialog_desc`(struct)
+
+```cpp
+struct confirm_dialog_desc
+```
+
+Contents of the window
+
+- `std::string title` — Title (not shown if empty)
+- `std::string message` — Message (may contain newlines; not shown if empty)
+- `std::vector<std::string> buttons` — Buttons (left to right in the written order)
+- `u32 accept = 0` — Highlighted button
+- `u32 cancel = 0` — Button pressed by Esc and B
+- `std::optional<u32> focus` — Button selected when opening (accept if absent)
+
+### `ne::ui::confirm_dialog`(class)
+
+```cpp
+class confirm_dialog final : non_copyable
+```
+
+One confirmation dialog
+
+- `confirm_dialog( document& doc, interaction& input )` — Creates it with a document and input (closed)
+- `void open( const confirm_dialog_desc& desc )` — Opens it (replaces the contents if already open)
+- `void close()` — Closes without choosing
+- `bool is_open() const noexcept` — Open
+- `void set_error( std::string_view message )` — Shows red text under the message (empty hides it), e.g. to reopen with the reason something failed
+- `void process()` — Reads input (every frame)
+- `std::optional<u32> chosen() const noexcept` — Index of the pressed button (only in that frame)
+- `node box() const noexcept` — The sheet covering what is behind (the window is its child)
+- `node button( u32 index ) const noexcept` — Element of a button
+
+<a id="ne-ui-tooltip-h"></a>
+
+## `ne/ui/tooltip.h`
+
+Tooltips: shows an element's description near it after the pointer rests on it for a moment.
+
+```cpp
+doc.set_tooltip( button, "Create new terrain" );   // in .nui: <box id="new" tooltip="@hud.new_terrain_hint"/>
+ui::tooltip tip( doc, input );                      // one per document (app::ui_screen has its own)
+tip.process();                                      // every frame, after interaction::process() and before document::update()
+```
+
+- Shows the tooltip of the nearest ancestor (including itself) of the hovered element. The element selected with keyboard or gamepad also shows its own (whichever moved last). Disabled elements (:disabled) show theirs too (so you can write why it cannot be pressed)
+- Moving to a neighboring element while one is shown switches without waiting. Pressing a button or confirming hides it until another element is reached
+- Placement: below the pointer (below the element when selected). Shown above when it does not fit at the bottom, and kept inside the screen horizontally
+- Stacking: in front of all other children of the root (z-index)
+- Appearance comes from the built-in style sheet (.ne-tooltip > .ne-tooltip-text; wraps at max-width). Application style sheets can override it
+- document and interaction must outlive this
+
+### `ne::ui::tooltip_options`(struct)
+
+```cpp
+struct tooltip_options
+```
+
+Settings of tooltips
+
+- `float delay = 0.5f` — From hovering to showing (seconds)
+- `float linger = 0.2f` — Reaching the next element within this time after hiding shows it without waiting (seconds; for crossing gaps between buttons)
+
+### `ne::ui::tooltip`(class)
+
+```cpp
+class tooltip final : public document_component, non_copyable
+```
+
+Shows the tooltips of a document's elements
+
+- `tooltip( document& doc, interaction& input, const tooltip_options& options = {} )` — Creates it with a document and input
+- `void process()` — Decides what to show or hide (every frame)
+- `bool shown() const noexcept` — Shown
+- `node box() const noexcept` — Element of the shown tooltip (empty if not shown)
+- `node target() const noexcept` — Element being described (or waited on)
+- `bool after_layout() override` — Places it from its laid-out size (called by the document)
 
 <a id="ne-ui-ui_root-h"></a>
 
@@ -3812,15 +4244,23 @@ Small input widgets (document UI; the editor's inspector, game settings screens)
 ui::checkbox flag( doc, input, parent, "Cast shadows" );
 ui::number_field speed( doc, input, parent, { .min = 0, .max = 100, .step = 0.1, .decimals = 2, .board = &clipboard } );
 ui::dropdown mode( doc, input, root, parent, { "Off", "On" } );
+ui::radio_group quality( doc, input, parent, { "Low", "Medium", "High" } );
+ui::tabs pages( doc, input, parent, { "Screen", "Sound" } );   // create the contents under pages.page( 0 )
+ui::slider volume( doc, input, parent, { .min = 0, .max = 100, .step = 5 } );
+ui::progress_bar loading( doc, parent );   // display only (no process()): loading.set_value( 0.4f );
 // every frame, after interaction::process() and before document::update() (input is read from the interaction passed at creation)
 flag.process();    if( flag.changed() ) …flag.checked()…
 speed.process();   if( speed.changed() ) …speed.value()…
 mode.process();    if( mode.changed() ) …mode.selected()…
+quality.process(); if( quality.changed() ) …quality.selected()…
+pages.process();   if( pages.changed() ) …pages.selected()…   // tabs shows and hides the pages
+volume.process();  if( volume.changed() ) …volume.value()…
 ```
 
 - Appearance comes from the built-in style sheet (widget layer). Application style sheets can override it (classes are described per widget)
 - changed() is true only in frames a person changed it. Writing with set_…() does not trigger changed() (used to copy values back)
 - set_enabled( false ) disables it (:disabled; drawn dimmed, cursor unchanged, no input; process() can still be called)
+- Confirmation dialogs are in ne/ui/confirm_dialog.h, element descriptions in ne/ui/tooltip.h
 - document and interaction must outlive this (destroying the widget destroys its elements). dropdown menus appear in ui_root's popup layer
 
 ### `ne::ui::checkbox`(class)
@@ -3837,6 +4277,50 @@ Checkbox (.ne-checkbox > .ne-checkbox-box > .ne-checkbox-mark, .ne-checkbox-labe
 - `void set_checked( bool on )` — Writes the check state (does not trigger changed())
 - `bool enabled() const noexcept` — Not disabled
 - `void set_enabled( bool on )` — Disables / re-enables
+- `void process()` — Reads input (every frame)
+- `bool changed() const noexcept` — A person changed it this frame
+
+### `ne::ui::radio_group`(class)
+
+```cpp
+class radio_group final : non_copyable
+```
+
+Group of radio buttons: picks exactly one of the listed choices (.ne-radio-group > .ne-radio > .ne-radio-circle > .ne-radio-dot, .ne-radio-label; the chosen one is .checked). Chosen by clicking, or by the confirm button with focus. To lay them out horizontally, write flex-direction: row on .ne-radio-group
+
+- `radio_group( document& doc, interaction& input, node parent, std::span<const std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — Creates it with a document, input and parent element
+- `radio_group( document& doc, interaction& input, node parent, std::initializer_list<std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — Same (allows { "a", "b" })
+- `node box() const noexcept` — Whole element
+- `node item( u32 index ) const noexcept` — Element of a choice
+- `u32 item_count() const noexcept` — Number of choices
+- `u32 selected() const noexcept` — Chosen index
+- `void set_selected( u32 index )` — Chooses (does not trigger changed()). Out of range shows none as chosen
+- `bool enabled() const noexcept` — The whole is not disabled
+- `void set_enabled( bool on )` — Disables / re-enables the whole
+- `void set_item_enabled( u32 index, bool on )` — Disables / re-enables one choice (the chosen one stays chosen)
+- `void process()` — Reads input (every frame)
+- `bool changed() const noexcept` — A person changed it this frame
+
+### `ne::ui::tabs`(class)
+
+```cpp
+class tabs final : non_copyable
+```
+
+Tabs: pressing a heading shows only its page (.ne-tabs > .ne-tab-bar > .ne-tab > .ne-tab-label, and .ne-tab-page; the chosen heading and page are .selected). Create the contents under page( index ) (elements remain while hidden). Headings can also be chosen with the confirm button. Call step() to switch in order, e.g. with LB and RB on a gamepad
+
+- `tabs( document& doc, interaction& input, node parent, std::span<const std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — Creates it with a document, input and parent element
+- `tabs( document& doc, interaction& input, node parent, std::initializer_list<std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — Same (allows { "a", "b" })
+- `node box() const noexcept` — Whole element
+- `node tab( u32 index ) const noexcept` — Element of a heading
+- `node page( u32 index ) const noexcept` — Element of a page (parent of its contents)
+- `u32 page_count() const noexcept` — Number of pages
+- `u32 selected() const noexcept` — Index of the shown page
+- `void set_selected( u32 index )` — Switches the shown page (does not trigger changed(); ignored if out of range)
+- `void set_label( u32 index, std::string_view label )` — Changes the text of a heading
+- `bool tab_enabled( u32 index ) const noexcept` — The heading is not disabled
+- `void set_tab_enabled( u32 index, bool on )` — Disables / re-enables a heading (disabled ones cannot be pressed and are skipped by step())
+- `void step( int direction )` — Next page if positive, previous if negative (wraps around). Call after process(). Counts as a person's action and triggers changed()
 - `void process()` — Reads input (every frame)
 - `bool changed() const noexcept` — A person changed it this frame
 
@@ -3894,6 +4378,51 @@ Dropdown (.ne-dropdown > .ne-dropdown-label, .ne-dropdown-arrow). Clicking shows
 - `void set_enabled( bool on )` — Changes whether it is enabled (disabling also closes an open menu)
 - `void process()` — Reads input (every frame)
 - `bool changed() const noexcept` — A person changed it this frame
+
+### `ne::ui::slider_options`(struct)
+
+```cpp
+struct slider_options
+```
+
+Settings of a slider
+
+- `double min = 0.0` — Minimum
+- `double max = 1.0` — Maximum
+- `double step = 0.0` — Value step (counted from min; continuous if 0)
+- `double key_step = 0.0` — Amount moved per left/right press on keyboard or gamepad (step if 0; 1/20 of the range if that is 0 too)
+
+### `ne::ui::slider`(class)
+
+```cpp
+class slider final : non_copyable
+```
+
+Slider (.ne-slider > .ne-slider-track > .ne-slider-fill, .ne-slider-thumb; .dragging while held). Pressing sets the value at that position, and moving while held keeps changing it. With focus, the left/right keys, D-pad and stick change it. Values are clamped to min..max
+
+- `slider( document& doc, interaction& input, node parent, const slider_options& options = {}, const layout_style& layout = {} )` — Creates it with a document, input and parent element
+- `node box() const noexcept` — Whole element
+- `double value() const noexcept` — Value
+- `void set_value( double number )` — Sets the value (ignored while held; the person's value wins)
+- `bool enabled() const noexcept` — Not disabled
+- `void set_enabled( bool on )` — Changes whether it is enabled (disabling also lets go of it)
+- `void process()` — Reads input (every frame)
+- `bool changed() const noexcept` — A person changed it this frame
+- `bool dragging() const noexcept` — Held and changing the value
+
+### `ne::ui::progress_bar`(class)
+
+```cpp
+class progress_bar final : non_copyable
+```
+
+Progress bar (.ne-progress > .ne-progress-fill)
+
+- `progress_bar( document& doc, node parent, const layout_style& layout = {} )` — Creates it with a document and parent element (display only, so no input)
+- `node box() const noexcept` — Whole element
+- `node fill() const noexcept` — The filled part (width in %)
+- `float value() const noexcept` — Progress (0–1)
+- `void set_value( float fraction )` — 0–1 (clamped)
 
 ### Functions, constants, type aliases and macros
 

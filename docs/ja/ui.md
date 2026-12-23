@@ -5,7 +5,7 @@
 - **document**: 要素の木。レイアウト(CSS の Flexbox と Grid の一部)を求め、`draw_list` に描き、当たり判定をする(`document.h`)。変わった部分木だけを並べ直し、描き直す。
 - **スタイル**: 見た目は `.nss`(CSS の一部。クラスと状態)に書き、構造は `.nui`(`markup.h`)に書く。CSS で書けても nss で対応していないものは、読むときに知らせる(`style_sheet.h`)。
 - **入力**: `interaction` が document への入力(ポインタ・キーボード・ゲームパッド)をイベントにする。ウィンドウに UI がいくつもあるときは、`ui_root` がポインタとキーボードをどの UI に渡すかを決め、ポップアップのレイヤーを持つ。
-- **ウィジェット**: 入力フィールド(`text_field.h`)、チェックボックス・数のフィールド・ドロップダウン(`widgets.h`)、メニュー(`context_menu.h`・`menu_bar.h`)、ドッキング(`dock.h`)、長い一覧の仮想化(`virtual_list.h`・`virtual_grid.h`)。ウィジェットは作るときに document と interaction を受け取り、毎フレーム `process()` を呼ぶ。
+- **ウィジェット**: 入力フィールド(`text_field.h`)、チェックボックス・数のフィールド・ドロップダウン・スライダー・進み具合の棒(`widgets.h`)、ツールチップ(`tooltip.h`)、メニュー(`context_menu.h`・`menu_bar.h`)、ドッキング(`dock.h`)、長い一覧の仮想化(`virtual_list.h`・`virtual_grid.h`)。ウィジェットは作るときに document と interaction を受け取り、毎フレーム `process()` を呼ぶ。
 - **文字**: シェーピング・フォールバック・折り返しは `text.h`。フォントの系統と言語は `font_library.h`、翻訳は `string_table.h` と `localization.h`(`.nui` に `@キー`)。
 - **3D の中の UI**: `world_panel.h` と `world_ui.h`。
 - **デバッグ用**: 即時型の UI(`immediate.h`)。
@@ -38,6 +38,8 @@
 - [`ne/ui/text.h`](#ne-ui-text-h) — 文字列を並べる(シェーピング・折り返し)
 - [`ne/ui/text_field.h`](#ne-ui-text_field-h) — 文字の入力フィールド
 - [`ne/ui/title_bar.h`](#ne-ui-title_bar-h) — 自分で描くタイトルバーの UI
+- [`ne/ui/confirm_dialog.h`](#ne-ui-confirm_dialog-h) — 答えるまでほかを操作させない、確かめる窓
+- [`ne/ui/tooltip.h`](#ne-ui-tooltip-h) — 要素の説明を近くに出すツールチップ
 - [`ne/ui/ui_root.h`](#ne-ui-ui_root-h) — 1 つのウィンドウの UI をまとめる調停役
 - [`ne/ui/virtual_grid.h`](#ne-ui-virtual_grid-h) — 同じ大きさのセルの長い一覧の仮想化
 - [`ne/ui/virtual_list.h`](#ne-ui-virtual_list-h) — 高さの違う項目の長い一覧の仮想化
@@ -407,9 +409,9 @@ ui::document: UI の要素の木(保持型)。レイアウト(CSS の Flexbox �
 - update() はマークの付いた部分木だけを並べ直す。マークが無く、親から渡された大きさの条件も前回と同じ要素は、前の結果をそのまま使う。
 - 文字の要素は ui::text_system で並べ、幅が変わったときだけ並べ直す(中身の大きさを求めるときと、最後の幅の2つを覚える)。シェーピングは要素ごとに覚え(ui::shaped_text)、幅だけ変わったときは折り返しだけやり直す。
 - 状態・クラスが変わると、スタイルシートの規則がそれに依る範囲(自分・子・子孫。style_dependencies)だけスタイルを計算し直す。
-- paint() は木を順にたどって draw_list に図形を足す(要素の順 = 描く順。overflow が hidden / scroll なら切り抜く)。前の paint() の命令を覚えておき、描く中身も置かれ方も変わらない部分木はその命令をコピーする(何も変わらなければすべてコピーする)。切り抜き・変形の中の draw_list へは使い回さずに描く。
+- paint() は木を順にたどって draw_list に図形を足す(要素の順 = 描く順。z-index で兄弟の中の順を変えられる。overflow が hidden / scroll なら切り抜く)。前の paint() の命令を覚えておき、描く中身も置かれ方も変わらない部分木はその命令をコピーする(何も変わらなければすべてコピーする)。切り抜き・変形の中の draw_list へは使い回さずに描く。
 
-スレッド: ゲームスレッドで使う。描画スレッドへは paint() した draw_list を渡す。レイアウトは CSS の Flexbox(逆向き・折り返し・align-content を含む)と Grid(grid_template_columns / rows のトラック)。対象外: order、aspect-ratio、文字の向き。
+スレッド: ゲームスレッドで使う。描画スレッドへは paint() した draw_list を渡す。レイアウトは CSS の Flexbox(逆向き・折り返し・align-content を含む)と Grid(grid_template_columns / rows のトラック)。対象外: order、文字の向き。
 
 ### `ne::ui::node`(構造体)
 
@@ -497,7 +499,7 @@ class document_component
 - 作る: ( document&, interaction& input, [ui_root&,] node parent, const <ウィジェット>_options& = {}, const layout_style& = {} )。要素は parent の最後の子に作り、ルートの要素は box() で返す。document と interaction は参照で持つのでウィジェットより長く生かす(ui_root も。作り直すときはウィジェットを先に消す)。コピー・貼り付けをするウィジェット(text_field、number_field)は options の board でクリップボードを受け取る。
 - 消す: デストラクタで作った要素を消し、document_component なら remove_component() で外す(呼ぶ側は要素を消さなくてよい)。
 - 毎フレーム: interaction::process() の後、document::update() の前に process()(引数なし)。入力は持っている interaction から読む(イベント・問い合わせと、直前の入力のコピー frame_input()・経過時間 frame_delta())。戻り値は void で、結果は changed() などで読む。
-- 例外(理由): menu_bar・context_menu: ui_root のレイヤーに自分で載るので、interaction でなく ui_root(とレイヤー)を受け取り、そのレイヤーの interaction から読む(どの interaction かは ui_root が決める。process() に引数が無いのは同じ)。title_bar: 自分の document と interaction を持つコンテナなので、入力そのものを begin_frame() に渡す(中のウィジェットは input() で作る)。virtual_list・virtual_grid: 入力を読まず並べるだけなので interaction を持たない。update( focus ) にフォーカスの要素だけを渡す。
+- 例外(理由): menu_bar・context_menu: ui_root のレイヤーに自分で載るので、interaction でなく ui_root(とレイヤー)を受け取り、そのレイヤーの interaction から読む(どの interaction かは ui_root が決める。process() に引数が無いのは同じ)。title_bar: 自分の document と interaction を持つコンテナなので、入力そのものを begin_frame() に渡す(中のウィジェットは input() で作る)。tooltip: document に 1 つで、ルートに出すので parent を受け取らない。progress_bar: 見せるだけなので interaction も process() も無い。virtual_list・virtual_grid: 入力を読まず並べるだけなので interaction を持たない。update( focus ) にフォーカスの要素だけを渡す。
 
 document の更新に加わるウィジェット(text_field、virtual_list、context_menu など)。document::add_component() で登録し、ウィジェットを消す前に remove_component() で外す(document はウィジェットより長く生かす)
 
@@ -551,14 +553,17 @@ UI の要素の木(保持型)。レイアウトを求め、draw_list に描き�
 - `void toggle_class( node n, std::string_view name, bool on )` — クラスを足すか外す
 - `bool has_class( node n, std::string_view name ) const` — クラスがある
 - `void set_state( node n, state_flags flags, bool on )` — 状態(ui::state_bit)。hover / pressed / focus / focus_visible は ui::interaction が付ける
+- `bool enabled( node n ) const noexcept` — 使えるか(state_bit::disabled = .nss の :disabled が付いていない)
+- `void set_enabled( node n, bool on )` — 使えるかを変える(state_bit::disabled を付ける・外す)
 - `void skip_transitions( node n )` — 次のスタイルの計算ではトランジションせず、すぐに行き先の値にする(途中のものも止める)。要素を別の物として使い回すとき(ui::virtual_grid のセルなど)、前の物の色から動き出さないように
 - `void restart_animations( node n )` — キーフレームのアニメーションを最初からやり直す(遅れも数え直す)
 - `bool animation_finished( node n ) const noexcept` — 回数の決まったアニメーションがすべて終わった(動いているものが無い。update() の後に見る)。消えるときの演出: クラスを付けて update() し、これが true になったら destroy する
 - `state_flags state( node n ) const noexcept` — 状態(hover・focus・disabled など)
 - `void set_text( node n, std::string_view content )` — 文字・画像の中身 スタイルなし(リッチテキストならスタイルを消す)
 - `void set_rich_text( node n, std::string_view markup )` — リッチテキスト(ne/ui/rich_text.h)。範囲のスタイルは、要素のスタイルに、<span class> の規則(span を文字の要素の子とみなして合わせる。状態は文字の要素のもの)、タグのスタイルの順に重ねる。読めないタグはログに出してそのまま文字にする
+- `void set_markup_text( node n, std::string_view raw, bool rich )` — .nui のタグの間に書いたままの文字(空白・改行と &lt; などを含む)にする。空白と改行の扱いは white-space が決める(markup が使う)
 - `const std::string& text( node n ) const noexcept` — 要素の文字列(タグを除いたもの)
-- `void set_inline_image( std::string_view name, u32 texture, glm::vec2 size = glm::vec2( 0.0f ) )` — 文の中の画像(<img=名前>)。size は論理ピクセル(0 なら字の大きさの正方形)。登録の無い名前は場所だけ空ける
+- `void set_inline_image( std::string_view name, u32 texture, glm::vec2 size = glm::vec2( 0.0f ) )` — 名前で使う画像を登録する: 文の中の画像(<img=名前>)、.nui の <image>、.nss の url( 名前 )(背景の画像・枠の画像)。size は論理ピクセル(文の中では、0 なら字の大きさの正方形)。登録の無い名前は、文の中では場所だけ空け、背景・枠では描かない
 
 #### `inline_image`(構造体)
 
@@ -566,12 +571,13 @@ UI の要素の木(保持型)。レイアウトを求め、draw_list に描き�
 struct inline_image
 ```
 
-リッチテキストの中の画像 1 つ
+名前で登録した画像 1 つ
 
-- `std::string name` — 名前
+- `image_name name` — 名前
 - `u32 texture = shader::invalid_index` — テクスチャのバインドレス番号
 - `glm::vec2 size = glm::vec2( 0.0f )` — 大きさ(論理ピクセル)
 
+- `const inline_image* find_inline_image( image_name name ) const noexcept` — 名前の画像(登録が無ければ nullptr)
 - `const inline_image* find_inline_image( std::string_view name ) const noexcept` — 名前の画像(登録が無ければ nullptr)
 - `void set_text_content( node n, const text_content& content )` — 文字の要素の中身を変える
 - `const text_content* text_settings( node n ) const noexcept` — 文字の要素のスタイル(スタイルシートを重ねた後。直前の update() の結果)。文字の要素でなければ nullptr
@@ -580,6 +586,8 @@ struct inline_image
 - `void set_language( node n, std::string_view tag )` — 要素の言語(BCP 47。HTML の lang、.nui の lang 属性)。子孫の文字の要素は一番近い先祖(自分を含む)の言語でフォントを選ぶ(font_library::fonts( family, language )。漢字の字形を言語で選び分ける)。空なら先祖のもの、どれにも無ければ font_library の今の言語。変えると子孫の文字の要素を並べ直す
 - `const std::string& language( node n ) const noexcept` — 要素に付けた言語(先祖のものは含まない)
 - `std::string_view effective_language( node n ) const noexcept` — 文字を並べるときに使うもの(先祖から受け継いだものを含む)
+- `void set_tooltip( node n, std::string_view text )` — 要素の説明(.nui の tooltip 属性)。出すのは ui::tooltip(ne/ui/tooltip.h)で、document は文字を持つだけ。空なら無し。当たり判定の無い要素には出ない(文字の要素は visual_style::hit_testable を true にする)
+- `const std::string& tooltip( node n ) const noexcept` — 要素に付けたもの(先祖のものは含まない)
 - `void set_scroll( node n, glm::vec2 offset )` — overflow::scroll の要素の中身をずらす量(論理ピクセル。0 〜 中身の大きさ - 内側の大きさ に収める)
 - `glm::vec2 scroll( node n ) const noexcept` — スクロールの量
 - `glm::vec2 scroll_range( node n ) const noexcept` — ずらせる最大の量(update() の後)
@@ -627,7 +635,7 @@ struct style_conflict
 
 ## `ne/ui/draw_list.h`
 
-ui::draw_list: UI の描画命令の一覧(1 フレーム分)。ne.ui(ne/ui/render_feature.h)がインスタンス描画1回で描く。
+ui::draw_list: UI の描画命令の一覧(1 フレーム分)。ne.ui(ne/ui/render_feature.h)がインスタンス描画1回で描く(後ろをぼかす図形があれば、その前で区切る)。
 
 - ゲームスレッドで作り、フレームパケットに入れて描画スレッドへ渡す(描画中は書き換えない)。clear() は確保した領域を残すので、パケットごとに1つ持って毎フレーム使い回す。
 - 座標はピクセル(左上が原点、右・下が正)。後に追加したものほど手前に描く。
@@ -724,17 +732,68 @@ struct border_style
 - `constexpr border_style scaled( float k ) const noexcept` — k 倍にする
 - `constexpr border_style with_alpha( float alpha ) const noexcept` — 4 辺の色に不透明度を掛ける(color::with_alpha())
 
-### `ne::ui::linear_gradient`(構造体)
+### `ne::ui::offset_length`(構造体)
 
 ```cpp
-struct linear_gradient
+struct offset_length
 ```
 
-2色の線形グラデーション。angle は CSS の linear-gradient と同じ(度。0 = 下から上、90 = 左から右、180 = 上から下)
+ピクセルと割合の和(位置のずらし・グラデーションの色の位置など)。割合の基準は使う所が決める。和で持つので、px から割合へ動かす途中の値も表せる(CSS の calc() の補間と同じ)
 
-- `color from` — 始まりの色
-- `color to` — 終わりの色
-- `float angle = 180.0f` — 角度(度)
+- `float pixels = 0.0f` — ピクセルの分(論理ピクセル)
+- `float ratio = 0.0f` — 割合の分(0〜100)
+- `constexpr offset_length( float px, float percent = 0.0f ) noexcept` — ピクセルと割合から作る(数だけなら px)
+- `static constexpr offset_length percent( float v ) noexcept` — 割合だけの長さ
+- `constexpr float resolve( float reference, float scale ) const noexcept` — 物理ピクセルの値(reference は割合の基準の物理ピクセル、scale は論理ピクセルの倍率)
+
+### `ne::ui::offset_2d`(構造体)
+
+```cpp
+struct offset_2d
+```
+
+横と縦の offset_length(translate・object-position・グラデーションの中心)
+
+- `offset_length x` — 横
+- `offset_length y` — 縦
+- `constexpr offset_2d( glm::vec2 px ) noexcept` — ピクセルから作る
+- `glm::vec2 resolve( glm::vec2 reference, float scale ) const noexcept` — 物理ピクセルの値(割合の基準は reference の横と縦)
+
+### `ne::ui::gradient_stop`(構造体)
+
+```cpp
+struct gradient_stop
+```
+
+グラデーションの色 1 つ。position は並びの中の位置(割合 0〜100 とピクセルの和)。無ければ、最初は 0%、最後は 100%、間は前後の位置の間を等しく分ける(CSS と同じ)。前の色より手前の位置を書いたら、前の色と同じ位置になる
+
+- `color fill` — 色
+- `std::optional<offset_length> position` — 位置
+
+### `ne::ui::gradient_style`(構造体)
+
+```cpp
+struct gradient_style
+```
+
+グラデーション(CSS の linear-gradient・radial-gradient・conic-gradient と、repeating- の付いたもの)
+
+- `enum class shape : u8 { linear, radial, conic }` — 直線に沿って / 中心から外へ / 中心の周りを時計回りに 1 周
+- `enum class extent : u8 { farthest_corner, closest_corner, farthest_side, closest_side, lengths }` — radial の 100% になる所(遠い角 / 近い角 / 遠い辺 / 近い辺 / radius の長さ)
+- `shape kind = shape::linear` — 形
+- `std::vector<gradient_stop> stops` — 色(2 つ以上。1 つなら単色)
+- `float angle = 180.0f` — 度。linear: 0 = 下から上、90 = 左から右、180 = 上から下。conic: 始まりの向き(0 = 上)
+- `glm::vec2 corner = glm::vec2( 0.0f )` — linear を角へ向ける(CSS の to top right など。右・下が 1)。真ん中を通る線が隣の 2 つの角を通るように、四角の縦横の比から向きを決める。0 なら angle を使う
+- `offset_2d center` — radial・conic の中心(既定は真ん中)
+- `bool circle = false` — radial を円にする(false なら四角の比の楕円)
+- `extent size = extent::farthest_corner` — radial の大きさ
+- `offset_2d radius` — size が lengths のときの横と縦の半径(割合は四角の幅と高さに対するもの。circle は x だけ)
+- `bool repeating = false` — 最初の色から最後の色までを繰り返す
+- `static gradient_style linear( color from, color to, float angle = 180.0f )` — 2 色の直線のグラデーション
+- `static gradient_style radial( color from, color to )` — 2 色の円形のグラデーション
+- `bool visible() const noexcept` — 見える色がある
+- `gradient_style scaled( float k ) const` — ピクセルの値を k 倍する
+- `gradient_style with_alpha( float alpha ) const` — 色に不透明度を掛ける
 
 ### `ne::ui::box_style`(構造体)
 
@@ -745,9 +804,10 @@ struct box_style
 角丸の四角。枠線は内側に描く(CSS の box-sizing: border-box)。gradient があれば fill の代わりに使う
 
 - `color fill = color::transparent()` — 塗りの色
-- `std::optional<linear_gradient> gradient` — グラデーション(あれば fill の代わり)
+- `std::optional<gradient_style> gradient` — グラデーション(あれば fill の代わり)
 - `corner_radii radius` — 角の半径
 - `border_style border` — 枠線
+- `box_style scaled( float k ) const` — ピクセルの値を k 倍する
 
 ### `ne::ui::image_style`(構造体)
 
@@ -761,6 +821,38 @@ struct image_style
 - `corner_radii radius` — 角の半径
 - `border_style border` — 枠線
 - `rect uv = { glm::vec2( 0.0f ), glm::vec2( 1.0f ) }` — 使うテクスチャの範囲(UV)
+- `bool repeat_x = false` — uv が横に 0〜1 の外へ出たら画像を繰り返す(false なら端の色を伸ばす)
+- `bool repeat_y = false` — uv が縦に 0〜1 の外へ出たら画像を繰り返す
+- `image_style scaled( float k ) const noexcept` — ピクセルの値を k 倍する
+
+### `ne::ui::nine_slice_style`(構造体)
+
+```cpp
+struct nine_slice_style
+```
+
+画像の枠(CSS の border-image)。画像を縦横 3 つずつに分け、角はそのまま、辺と真ん中は伸ばすか並べて描く(図形 1 つ)
+
+- `color tint = color::white()` — 掛ける色
+- `glm::vec4 widths = glm::vec4( 0.0f )` — 枠の太さ(左・上・右・下。ピクセル。収まらなければ同じ割合で縮める)
+- `glm::vec4 source = glm::vec4( 0.0f )` — それに当たる画像の幅(左・上・右・下。画像の大きさを 1 とする)
+- `glm::vec2 tiles = glm::vec2( 0.0f )` — 間に並べる枚数(横・縦。0 なら 1 枚を伸ばす。整数でなければ真ん中を中心に並べる)
+- `bool fill = false` — 真ん中も描く
+- `nine_slice_style scaled( const glm::vec2& k ) const noexcept` — 横と縦の倍率を掛ける
+
+### `ne::ui::backdrop_style`(構造体)
+
+```cpp
+struct backdrop_style
+```
+
+後ろに見えるものを変える(CSS の backdrop-filter の blur()・brightness()・saturate())。半透明の窓の後ろをぼかす、など
+
+- `float blur = 0.0f` — ぼかしの σ(ピクセル。CSS の blur() と同じ。box-shadow のぼかしの幅の半分に当たる)
+- `float brightness = 1.0f` — 明るさの倍率
+- `float saturation = 1.0f` — 彩度の倍率(0 で白黒)
+- `constexpr bool visible() const noexcept` — 何か変える
+- `constexpr backdrop_style scaled( float k ) const noexcept` — ぼかしの幅だけ k 倍する
 
 ### `ne::ui::shadow_style`(構造体)
 
@@ -768,13 +860,15 @@ struct image_style
 struct shadow_style
 ```
 
-影。CSS の box-shadow(外側)と同じ意味: offset だけずらし、spread だけ広げ、blur の幅でぼかす(σ = blur / 2)
+影。CSS の box-shadow と同じ意味: offset だけずらし、spread だけ広げ、blur の幅でぼかす(σ = blur / 2)
 
 - `color shadow = color::rgba( 0x00000066 )` — 影の色
 - `glm::vec2 offset = glm::vec2( 0.0f )` — ずらす量
 - `float blur = 0.0f` — ぼかしの量
 - `float spread = 0.0f` — 広げる量
 - `corner_radii radius` — 影を落とす四角の角の半径
+- `bool inset = false` — 四角の内側の影にする(縁から内へ。spread は影を内へ広げる)
+- `shadow_style scaled( float k ) const noexcept` — ピクセルの値を k 倍する
 
 ### `ne::ui::line_cap`(列挙)
 
@@ -802,6 +896,7 @@ struct line_style
 - `float dash = 0.0f` — 点線の線の長さ(0 なら実線)
 - `float gap = 0.0f` — 点線の間の長さ
 - `float dash_offset = 0.0f` — 点線の始まりのずれ
+- `line_style scaled( float k ) const noexcept` — ピクセルの値を k 倍する
 
 ### `ne::ui::bezier_style`(構造体)
 
@@ -819,6 +914,7 @@ struct bezier_style
 - `float gap = 0.0f` — 点線の間の長さ
 - `float dash_offset = 0.0f` — 点線の始まりのずれ
 - `float tolerance = 0.1f` — 曲線を分けるときの誤差の上限(ピクセル)
+- `bezier_style scaled( float k ) const noexcept` — ピクセルの値を k 倍する
 
 ### `ne::ui::plot_mode`(列挙)
 
@@ -849,6 +945,7 @@ struct plot_style
 - `double first = 0.0` — 左端に置くサンプルの番号(小数なら途中から)
 - `double count = 0.0` — 左端から右端までに並べるサンプルの数(0 ならすべて)
 - `plot_mode mode = plot_mode::automatic` — 描き方
+- `plot_style scaled( float k ) const noexcept` — 線の太さだけ k 倍する
 
 ### `ne::ui::transform_2d`(構造体)
 
@@ -874,6 +971,21 @@ struct transform_2d
 - `transform_2d then( const transform_2d& inner ) const noexcept` — this の後に inner を掛ける(inner を先に当てる)
 - `transform_2d inverse() const noexcept` — 逆変換
 
+### `ne::ui::draw_table`(列挙)
+
+```cpp
+enum class draw_table : u8
+```
+
+draw_list の表。数は draw_table_count
+
+- `primitives` — 図形
+- `clips` — 切り抜き(0 番は「切り抜きなし」)
+- `transforms` — 回った変形(0 番は「変形なし」)
+- `borders` — 辺ごとに違う枠線(0 番は使わない)
+- `gradient_stops` — グラデーションの色
+- `plot_columns` — グラフの列
+
 ### `ne::ui::draw_list`(クラス)
 
 ```cpp
@@ -887,7 +999,9 @@ UI の描画命令の一覧(1 フレーム分)
 - `void reserve( std::size_t primitive_count )` — 命令の数を予約する
 - `void add_box( const rect& bounds, const box_style& style )` — 四角を足す
 - `void add_image( const rect& bounds, u32 texture, const image_style& style = {} )` — 画像を足す
-- `void add_shadow( const rect& box, const shadow_style& style )` — box: 影を落とす四角(影は box の下に描くので先に追加する)
+- `void add_nine_slice( const rect& bounds, u32 texture, const nine_slice_style& style )` — 画像の枠を足す
+- `void add_backdrop( const rect& bounds, const backdrop_style& style, const corner_radii& radius = {}, float opacity = 1.0f )` — これより前に描いたもの(ゲームの画面と、それまでの UI)のうち bounds の中を、ぼかした色などに替える。上に半透明の背景を重ねて使う。bounds の外の色は混ざらない(端で折り返す。CSS と同じ)。画面の UI だけで、3D 空間の板では何も描かない
+- `void add_shadow( const rect& box, const shadow_style& style )` — box: 影を落とす四角。外側の影は box の外だけに描く(box が半透明でも透けて見えない)。box の下になるので先に、内側の影(inset)は背景の後に追加する(box は枠線の内側)
 - `void add_text( const glm::vec2& position, const text_layout& text, const text_style& style )` — 並べた文字(ne/ui/text.h)を position(text_layout の左上)に描く。字1つが図形1つ。1 つの draw_list に入れる文字は、同じ glyph_atlas(同じ text_system)のものにする
 - `void add_text( const glm::vec2& position, const text_layout& text, std::span<const text_style> styles )` — 範囲ごとのスタイル(text_span::style)で描く。字のスタイルは styles[ text_glyph::style ](範囲の外なら styles[ 0 ])。下線・取り消し線は text_layout::runs() から描く
 - `void add_line( const glm::vec2& from, const glm::vec2& to, const line_style& style )` — 線分(図形1つ。形はピクセルシェーダーで線分までの距離から求める)
@@ -906,6 +1020,9 @@ UI の描画命令の一覧(1 フレーム分)
 - `std::span<const shader::ui_transform> transforms() const noexcept` — 回った変形(0 番は「変形なし」)
 - `std::span<const glm::vec4> plot_columns() const noexcept` — グラフの列(上端・下端・左端・右端の y)
 - `std::span<const shader::ui_border> borders() const noexcept` — 辺ごとに違う枠線(0 番は使わない)
+- `rect bounds_of( const shader::ui_primitive& primitive ) const noexcept` — 図形が描く範囲(変形と切り抜きの後。境界を滑らかにする 1 ピクセルは除く)
+- `std::span<const shader::ui_gradient_stop> gradient_stops() const noexcept` — グラデーションの色
+- `std::array<std::span<const std::byte>, draw_table_count> tables() const noexcept` — すべての表のバイト(draw_table の順。GPU へ書く)
 - `bool empty() const noexcept` — 命令が無い
 - `u64 content_hash() const noexcept` — 描く中身(命令・切り抜き・変形・グラフの列)のハッシュ。前のフレームと同じなら画面を描き直さなくてよい(エディタ・ランチャー)
 - `u32 culled_count() const noexcept` — 切り抜きの外だったので省いた命令の数
@@ -920,13 +1037,10 @@ struct marker
 
 命令のコピー(ui::document が、変わらない部分木の前のフレームの命令を使い回す)。mark() で区間の初めと終わりを覚え、replay() でその区間に足した命令を別の draw_list の後に足す。コピーできるのは、区間を足したときと切り抜きの状態(replay_state)が同じで、どちらも変形の中でないときだけ
 
-- `u32 primitives = 0` — 命令の位置
-- `u32 clips = 0` — 切り抜きの数
-- `u32 borders = 0` — 枠線の数
-- `u32 transforms = 0` — 変形の数
-- `u32 plot_columns = 0` — グラフの列の数
+- `std::array<u32, draw_table_count> sizes` — 表ごとの大きさ(図形・切り抜きなど)
 - `u32 culled = 0` — 省いた命令の数
 - `u32 entry_clip = 0` — 覚えたときの切り抜きの番号(切り抜きの中でなければ 0)
+- `u32 operator[]( draw_table t ) const noexcept` — 表 t の大きさ
 
 #### `replay_state`(構造体)
 
@@ -1410,6 +1524,7 @@ enum class event_type : u8
 - `focus` — フォーカスが来た
 - `blur` — フォーカスが外れた
 - `cancel` — 戻る操作(Esc・B ボタン。target はフォーカスのある要素。無ければ空)
+- `adjust` — 値を変える操作(visual_style::adjustable の要素にフォーカスがあるときの左右の方向。押し続けると繰り返す。delta.x が右なら 1、左なら -1)
 - `context_menu` — 右クリックのメニューを出す(右ボタンで押して、ほとんど動かさずに離した要素、または押した要素と離した要素の共通の先祖。Shift+F10・アプリケーションキーならフォーカスのある要素で、source が keyboard、position はその左下)
 
 ### `ne::ui::event`(構造体)
@@ -1470,7 +1585,7 @@ class interaction final : non_copyable
 - `bool dragging( node n ) const noexcept` — n(か子孫)を押してドラッグしている(draggable の要素だけ)
 - `std::optional<event> context_requested( node n ) const noexcept` — このフレームに n(か子孫)で右クリックのメニューを求められた(そのイベント。position にメニューを出す)
 - `glm::vec2 drag_delta() const noexcept` — このフレームのドラッグの移動量(物理ピクセル)
-- `bool cancelled() const noexcept` — 押した操作を取り消した(Esc など)
+- `bool cancelled() const noexcept` — このフレームに戻る操作をした(Esc・B ボタン。event_type::cancel を handle() したら false)
 - `node hover_target() const noexcept` — ポインタの下の要素
 - `node press_target() const noexcept` — 押している要素
 - `bool capturing() const noexcept` — ポインタを押したまま、要素かスクロールバーのつまみ・溝をつかんでいる(キャプチャ)。離すまでは、カーソルがほかの UI の上へ行ってもこの interaction にポインタを渡し続ける(ほかの UI には渡さない)
@@ -1479,6 +1594,8 @@ class interaction final : non_copyable
 - `bool focus_within( node n ) const noexcept` — n か子孫にフォーカスがある
 - `bool focus_visible() const noexcept` — フォーカスをキーボード・ゲームパッドで移した(枠を見せる)
 - `void set_focus( node n, input_source source = input_source::pointer )` — フォーカスを移す
+- `void set_focus_scope( node n ) noexcept` — フォーカスを n とその子孫の中だけで動かす(閉じるまでほかを操作させない窓。ui::confirm_dialog が使う)。空なら制限を外す。制限している間は、キーボードとゲームパッドの操作を設定(interaction_settings・set_navigation())に依らず有効にし、n の外や何も無い所を押してもフォーカスを外さない。n が消えたら制限も消える。ポインタは止めない(n を画面全体に広げて受け止める)
+- `node focus_scope() const noexcept` — フォーカスを動かす範囲(無ければ空)
 - `void blur() noexcept` — 次の process() でフォーカスを外す(blur のイベントを出す)。ほかの UI か何も無い所を押したときに ui_root が呼ぶ
 - `bool blur_pending() const noexcept` — フォーカスを外す途中
 - `bool animating() const noexcept` — 滑らかなスクロールの途中か(メッセージを待つツールは、true の間は描き続ける)
@@ -1490,11 +1607,11 @@ class interaction final : non_copyable
 
   ```cpp
   wants_pointer(): ポインタがルートでない要素かスクロールバーの上にあるか、押したまま(capturing)。ルート(画面全体)は「何も無い所」
-  wants_keyboard(): フォーカスが文字の入力を受ける要素(visual_style::text_input。text_field)にある
+  wants_keyboard(): フォーカスが文字の入力を受ける要素(visual_style::text_input。text_field)にあるか、フォーカスの範囲を決めている(set_focus_scope)
   text_input_area() / committed_composition(): document に登録したウィジェット(text_field)が答える
   ```
 
-- `bool wants_keyboard() const noexcept` — キーボードを使う(文字の入力フィールドにフォーカスがある)
+- `bool wants_keyboard() const noexcept` — キーボードを使う(文字の入力フィールドにフォーカスがあるか、フォーカスの範囲を決めている)
 - `std::optional<rect> text_input_area() const` — 文字の入力の範囲(IME の位置。無ければ nullopt)
 - `bool committed_composition() const` — このフレームに IME の変換が確定した
 
@@ -1502,12 +1619,12 @@ class interaction final : non_copyable
 
 ## `ne/ui/localization.h`
 
-UI の文字の翻訳: .nui に "@キー" と書いた文字の要素を、表(text_lookup)の今の言語の文字にする。
+UI の文字の翻訳: .nui に "@キー" と書いた文字の要素とツールチップ(tooltip 属性)を、表(text_lookup)の今の言語の文字にする。
 
 ```cpp
 ui::string_table strings;   // または editor::text_catalog(ツールのテキスト)
 ui::document_localizer localizer( doc, strings );
-localizer.apply( instance.root() );   // 作った要素のうち "@" で始まる文字の要素を覚えて訳す
+localizer.apply( instance.root() );   // 作った要素のうち "@" で始まる文字とツールチップを覚えて訳す
 localizer.refresh();                  // 毎フレーム: 表の version() が変わったら書き直す
 ```
 
@@ -1535,12 +1652,12 @@ class document_localizer final : non_copyable
 document の "@キー" の文字の要素を、今の言語の文字にする
 
 - `document_localizer( document& doc, const text_lookup& texts )` — document とテキストの表を受け取って作る
-- `void apply( node root )` — root と子孫の文字の要素のうち、"@" で始まるもの(.nui に書いたまま)を覚え、訳す。消えた要素は忘れる
+- `void apply( node root )` — root と子孫の文字の要素とツールチップのうち、"@" で始まるもの(.nui に書いたまま)を覚え、訳す。消えた要素は忘れる
 - `void refresh()` — 表が変わっていれば(text_lookup::version())、覚えた要素を書き直す。毎フレーム呼んでよい
 - `void clear() noexcept` — 覚えている要素を空にする
 - `std::size_t size() const noexcept` — 覚えている要素の数
 - `std::vector<std::pair<node, std::string>> missing() const` — 表に無いキー(要素とキー。apply() / refresh() の時点)
-- `std::optional<std::string_view> key_of( node n ) const noexcept` — 覚えた要素のキー(無ければ無し)
+- `std::optional<std::string_view> key_of( node n ) const noexcept` — 覚えた文字の要素のキー(無ければ無し。ツールチップのキーは含まない)
 
 ### 関数・定数・型の別名・マクロ
 
@@ -1556,7 +1673,7 @@ ui::markup: 要素の木を書いたファイル(.nui)を読み、document に�
 <!-- コメント -->
 <panel id="inventory" class="inventory">          知らない名前のタグは box と同じ(名前を先頭のクラスにする)
   <box class="header">
-    <text class="title">インベントリ</text>         文字(空白と改行は1つの空白にまとめる。&lt; &gt; &amp; &quot; &#10;(改行))
+    <text class="title">インベントリ</text>         文字(空白と改行は1つの空白にまとめる。white-space: pre-line などなら残す。&lt; &gt; &amp; &quot; &#10;(改行))
     <box id="close" class="control close">×</box>  box の中に直接書いた文字は、クラスの無い text の要素になる
   </box>
   <slot id="search" class="search-slot"/>          アプリが C++ のウィジェット(text_field、virtual_grid、canvas)を置くコンテナ
@@ -1567,6 +1684,8 @@ ui::markup: 要素の木を書いたファイル(.nui)を読み、document に�
   <box style="padding: 8px; gap: 4px"/>           その要素だけのスタイル(.nss の宣言と同じ書き方。CSS のインラインの style と同じく
                                                     規則より強い: document::set_inline_style。transition・animation は書けない)
   <box lang="zh-Hans"><text>简体中文</text></box>   言語(document::set_language。子孫の文字はその言語の字形のフォントで)
+  <box id="new" tooltip="@hud.new_hint"/>          ツールチップ(document::set_tooltip。乗ると出す: ui::tooltip。文字の要素に書くと
+                                                    当たり判定も付く。"@キー" は document_localizer が訳す)
 </panel>
 
 <stylesheet src="inventory.nss"/>                  使うスタイルシート(一番外にだけ。この .nui からの相対パス。markup::stylesheets()。
@@ -1576,7 +1695,7 @@ ui::markup: 要素の木を書いたファイル(.nui)を読み、document に�
 </template>
 ```
 
-属性は id、class、style、lang、image・src(image だけ)、name(template と icon だけ)、src(stylesheet も)。値は "…"、'…'、または空白までの文字。書き間違いは「ファイル名:行: 理由」をログに出し、その要素(属性ならその属性)だけを飛ばす。id は作った単位(instantiate / instantiate_template の1回)の中で引く(同じ単位で同じ id を2回書くと書き間違い)。
+属性は id、class、style、lang、tooltip、image・src(image だけ)、name(template と icon だけ)、src(stylesheet も)。値は "…"、'…'、または空白までの文字。書き間違いは「ファイル名:行: 理由」をログに出し、その要素(属性ならその属性)だけを飛ばす。id は作った単位(instantiate / instantiate_template の1回)の中で引く(同じ単位で同じ id を2回書くと書き間違い)。
 
 ### `ne::ui::markup_kind`(列挙)
 
@@ -1606,12 +1725,14 @@ struct markup_element
 - `std::string id` — id
 - `std::string classes` — 空白で区切ったクラス(知らない名前のタグなら、その名前が先頭)
 - `style_patch style` — style 属性(document::set_inline_style で付ける)
-- `std::string text` — text / rich のときの中身
+- `std::string text` — text / rich のときの中身(空白と改行の続きは 1 つの空白にしたもの)
+- `std::string raw_text` — text / rich のときの、書いたままの中身(white-space が空白や改行を残すときに使う)
 - `std::string image` — image の名前(document::set_inline_image で登録した名前)
 - `std::string source` — image の src(assets/ からのパス。読み込んだ側が同じ名前で set_inline_image する)
 - `const std::string& image_name() const noexcept` — 画像の名前
 - `std::string icon` — アイコンの名前(icon 属性)
 - `std::string language` — 言語(lang 属性。BCP 47)
+- `std::string tooltip` — ツールチップの文字(tooltip 属性)
 - `u32 line = 0` — ファイルの中の行
 - `std::vector<u32> children` — 子の要素(markup::elements() の番号)
 
@@ -1896,6 +2017,7 @@ class repeat_timer
 
 ```cpp
 <b>太字</b>           太さ 700(<w=600> で値を指定。1〜1000)
+<i>斜体</i>           斜体(フォントに斜体が無ければ字を傾ける)
 <color=#f80>色</color> 字の色(.nss と同じ書き方)
 <size=1.5>大</size>    字の大きさに掛ける(入れ子なら掛け合わせる)
 <font=title>…</font>   フォントの系統(font_library の名前。知らない系統なら要素の系統)
@@ -1916,6 +2038,7 @@ struct rich_text_format
 
 - `float scale = 1.0f` — <size> で決めた字の大きさの倍率(入れ子は掛け合わせる)
 - `std::optional<float> weight` — <b> / <w> で決めた太さ
+- `std::optional<bool> italic` — <i> で決めた斜体
 - `std::optional<color> fill` — <color> で決めた色
 - `std::optional<bool> underline` — <u> で決めた下線
 - `std::optional<bool> strikeout` — <s> で決めた取り消し線
@@ -2129,7 +2252,7 @@ UI の要素(ui::document の節)のスタイル: レイアウト(CSS の Flexbo
 struct length
 ```
 
-長さ: auto / ピクセル / 親の内側(content box)の大きさに対する割合
+長さ: auto / ピクセル / 親の内側(content box)の大きさに対する割合 / 中身の大きさ(width・height だけ)。割合には、足すピクセルと、下限・上限のピクセルを付けられる(CSS の calc( 100% - 20px )、min( 100%, 320px )、clamp( … ))
 
 #### `unit`(列挙)
 
@@ -2142,13 +2265,37 @@ enum class unit : u8
 - `automatic` — 自動
 - `pixels` — ピクセル
 - `percent` — 割合
+- `fit_content` — 中身の大きさ(使える大きさまで)。auto と違い、引き伸ばさない
+- `min_content` — 中身の一番小さい大きさ(文字なら折り返せる所ですべて折り返した幅)
+- `max_content` — 中身を折り返さないときの大きさ
 
+- `static constexpr float no_limit` — 下限・上限が無いことを表す値(無限大)
 - `float value = 0.0f` — 値
 - `unit kind = unit::automatic` — 単位
+- `float offset = 0.0f` — percent のとき、割合に足すピクセル
+- `float low = -no_limit` — percent のときの下限(ピクセル。上限より大きければ下限を使う)
+- `float high = no_limit` — percent のときの上限(ピクセル)
 - `static constexpr length automatic() noexcept` — 自動
 - `static constexpr length px( float v ) noexcept` — ピクセルの長さ
-- `static constexpr length percent( float v ) noexcept` — 割合の長さ(0〜100)
+- `static constexpr length percent( float v, float px = 0.0f ) noexcept` — 割合の長さ(0〜100)と、足すピクセル
+- `static constexpr length fit_content() noexcept` / `min_content()` / `max_content()` — 中身の大きさ
+- `constexpr length limited( float lo, float hi ) const noexcept` — 割合の長さを lo〜hi(ピクセル)に収めたもの
 - `constexpr bool is_auto() const noexcept` — 自動
+- `constexpr bool sized_by_content() const noexcept` — fit_content・min_content・max_content のどれか
+- `constexpr float resolve( float reference, float scale ) const noexcept` — pixels・percent の物理ピクセルの値(reference は割合の基準の物理ピクセル、scale は論理ピクセルの倍率)
+
+### `ne::ui::offset_edges`(構造体)
+
+```cpp
+struct offset_edges
+```
+
+上下左右の offset_length(CSS の left / top / right / bottom)
+
+- `offset_length left` — 左の辺からの距離
+- `offset_length top` — 上の辺からの距離
+- `offset_length right` — 右の辺からの距離
+- `offset_length bottom` — 下の辺からの距離
 
 ### `ne::ui::edges`(構造体)
 
@@ -2376,6 +2523,22 @@ enum class overflow : u8
 - `hidden` — はみ出したものを、要素の角丸の四角で切り抜く
 - `scroll` — 切り抜き、document::set_scroll() の分だけ中身をずらす
 
+### `ne::ui::overflow_axes`(構造体)
+
+```cpp
+struct overflow_axes
+```
+
+横と縦の overflow(CSS の overflow-x・overflow-y)。片方だけが visible なら、CSS と同じくその向きは scroll とみなす(切り抜きは両方の向きに掛かるので、見せたままにはできない)
+
+- `overflow x = overflow::visible` — 横
+- `overflow y = overflow::visible` — 縦
+- `constexpr overflow_axes( overflow both ) noexcept` — 両方を同じにする(overflow::hidden などをそのまま代入できる)
+- `constexpr overflow_axes( overflow horizontal, overflow vertical ) noexcept` — 横と縦
+- `constexpr bool clips() const noexcept` — はみ出したものを切り抜く
+- `constexpr bool scrolls( int axis ) const noexcept` — axis(0: 横、1: 縦)の向きにずらせるか
+- `constexpr bool scrolls() const noexcept` — どちらかの向きにずらせるか
+
 ### `ne::ui::layout_style`(構造体)
 
 ```cpp
@@ -2394,7 +2557,7 @@ struct layout_style
 - `align align_self = align::automatic` — 交差軸の自分の寄せ方
 - `align justify_items = align::stretch` — Grid のセルの中の横の揃え
 - `align justify_self = align::automatic` — グリッドの行の中の自分の寄せ方
-- `ui::overflow overflow = ui::overflow::visible` — はみ出したものの扱い
+- `overflow_axes overflow` — はみ出した中身の扱い(横と縦。overflow::hidden などを代入すると両方)
 - `bool scrollbar_gutter = false` — overflow::scroll のとき、縦のスクロールバーの分(visual_style::scrollbar の hover_width + margin × 2)を中身の右に空けておく(CSS の scrollbar-gutter: stable。ずらせないときも空ける)。選んだ行の背景がスクロールバーと重ならない
 - `float flex_grow = 0.0f` — 余りを分けてもらう割合
 - `float flex_shrink = 1.0f` — 足りないときに縮む割合
@@ -2405,11 +2568,12 @@ struct layout_style
 - `length min_height` — 高さの最小
 - `length max_width` — 幅の最大(auto なら上限なし)
 - `length max_height` — 高さの最大
+- `float aspect_ratio = 0.0f` — 幅 ÷ 高さ(CSS の aspect-ratio。0 なら auto)。幅か高さの片方が決まり、もう片方が auto のとき、比からもう片方を決める(枠線と余白を含む大きさの比)。画像はこれが 0 でも元の比を保つ。中身が入りきらなければ、切り抜かない要素は中身まで広がる。CSS と同じく、Flexbox の stretch で両方の大きさが決まると比は使わない(保つには align-self を start などにする)。Grid では、幅はセルいっぱいに、高さは比で決める
 - `edges padding` — 内側の余白
 - `edges margin` — 外側の余白
 - `edge_flags margin_auto` — auto の辺(CSS の margin: auto。余りを分けて、寄せたり真ん中に置いたりする)
 - `glm::vec2 gap = glm::vec2( 0.0f )` — 子の間隔(x: 列の間、y: 行の間)
-- `edges inset`
+- `offset_edges inset` — CSS の left / top / right / bottom(inset_specified は auto でない辺)。割合の基準は、absolute なら親の枠線の内側、relative なら親の中身の大きさ(Grid ではセル)
 
   CSS の left / top / right / bottom。inset_specified は auto でない辺。absolute: 親の内側からの距離。左右(上下)の片方だけならその辺を基準に置き、両方で width(height)が auto なら
 
@@ -2454,11 +2618,112 @@ struct transform_style
 
 見た目。背景の枠線の太さは、色が透明でもレイアウトの内側の余白に足す(CSS の border と同じ)変形(CSS の transform の translate と scale)。描くときと当たり判定だけに使い、並べ直さない。子孫にも掛かる。要素の四角の origin(transform_origin。0〜1 の割合)を中心に scale 倍し、translate(論理ピクセル)だけ動かす
 
-- `glm::vec2 translate = glm::vec2( 0.0f )` — ずらす量
+- `offset_2d translate` — ずらす量(論理ピクセルと、要素自身の大きさに対する割合)
 - `glm::vec2 scale = glm::vec2( 1.0f )` — 拡大
 - `float rotate = 0.0f` — 度(時計回り。トランジション・キーフレームは角度のまま補間するので 0 → 360 で1周する)
 - `bool identity() const noexcept` — 変形しない
 - `transform_style combined( const transform_style& other ) const noexcept` — 2 つを合わせる(移動は足し、倍率は掛け、角度は足す。transform の並びの合わせ方と同じ)
+
+### `ne::ui::image_name`(構造体)
+
+```cpp
+struct image_name
+```
+
+画像の名前(document::set_inline_image で登録する名前。.nss の url( … ) なら assets/ からのパス)を番号にしたもの。スタイルが文字列を持たないようにする(プロセスで共通。同じ名前は同じ番号。どのスレッドからでもよい)
+
+- `u32 id = 0` — 番号(0 は無し)
+- `explicit image_name( std::string_view name )` — 名前から作る(空なら無し)
+- `std::string text() const` — 名前の文字列
+- `explicit operator bool() const noexcept` — 画像がある
+
+### `ne::ui::background_size`(構造体)
+
+```cpp
+struct background_size
+```
+
+背景の画像の大きさ(CSS の background-size)
+
+- `mode kind = mode::lengths` — 決め方: lengths(width と height)、contain(比を保ち、全体が見える一番大きい大きさ)、cover(比を保ち、要素を埋める一番小さい大きさ)
+- `length width` — 幅(割合は枠線の内側の大きさに対するもの。どちらも auto なら元の大きさ、片方だけ auto なら元の比)
+- `length height` — 高さ
+
+### `ne::ui::background_repeat`(構造体)
+
+```cpp
+struct background_repeat
+```
+
+背景の画像を繰り返す向き(CSS の background-repeat)
+
+- `bool x = true` — 横に繰り返す
+- `bool y = true` — 縦に繰り返す
+
+### `ne::ui::background_image_style`(構造体)
+
+```cpp
+struct background_image_style
+```
+
+背景の画像(CSS の background-image など)。background の色の上、枠線の下に描く。枠線の内側を基準に置き、繰り返しは枠線の下まで続く
+
+- `image_name image` — 画像
+- `background_size size` — 大きさ
+- `offset_2d position` — 位置(割合は余り(枠線の内側 - 画像)に対するもの。既定は左上)
+- `background_repeat repeat` — 繰り返し
+
+### `ne::ui::slice_repeat`(列挙)
+
+```cpp
+enum class slice_repeat : u8
+```
+
+枠の画像の、辺と真ん中の埋め方(CSS の border-image-repeat)
+
+- `stretch` — 伸ばす
+- `repeat` — 真ん中を中心に並べる(両端は途中で切れる)
+- `round` — ちょうど収まる枚数になるように、少し伸び縮みさせて並べる
+
+### `ne::ui::border_image_repeat`(構造体)
+
+```cpp
+struct border_image_repeat
+```
+
+枠の画像の、横と縦の埋め方
+
+- `slice_repeat x = slice_repeat::stretch` — 横
+- `slice_repeat y = slice_repeat::stretch` — 縦
+
+### `ne::ui::border_image_style`(構造体)
+
+```cpp
+struct border_image_style
+```
+
+枠の画像(9 分割。CSS の border-image)。画像が登録されていれば、枠線の色の代わりに描く。大きさは変えない(場所は border-width で空ける)
+
+- `static constexpr offset_edges whole() noexcept` — 4 辺とも 100%(slice と width の既定)
+- `image_name image` — 画像
+- `offset_edges slice = whole()` — 画像を切る位置(端からの画像のピクセルと、画像の大きさに対する割合)
+- `bool fill = false` — 真ん中も描く
+- `offset_edges width = whole()` — 描く太さ(割合は border-width に対するもの。100% なら枠線の太さ)
+- `border_image_repeat repeat` — 辺と真ん中の埋め方
+
+### `ne::ui::object_fit`(列挙)
+
+```cpp
+enum class object_fit : u8
+```
+
+画像を枠に収める方法(CSS の object-fit)。枠と画像の縦横の比が違うときの扱い
+
+- `fill` — 枠いっぱいに引き伸ばす(比は変わる)
+- `contain` — 比を保ち、全体が見える一番大きい大きさ(余りは空く)
+- `cover` — 比を保ち、枠を埋める一番小さい大きさ(はみ出す分は描かない)
+- `none` — 元の大きさのまま
+- `scale_down` — none と contain の小さい方
 
 ### `ne::ui::visual_style`(構造体)
 
@@ -2469,12 +2734,17 @@ struct visual_style
 見た目のスタイル(背景・影・変形・不透明度・カーソルなど)
 
 - `box_style background` — 背景と枠線
-- `std::optional<shadow_style> shadow` — 影
-- `float opacity = 1.0f` — 子にも掛かる(要素ごとに色の不透明度に掛ける。重なりはまとめて合成しない)
+- `background_image_style background_image` — 背景の画像
+- `border_image_style border_image` — 枠の画像(9 分割)
+- `std::vector<shadow_style> shadows` — 影(前のものほど手前)。外側の影は背景の下、内側の影(inset)は背景と背景の画像の上に描く
+- `backdrop_style backdrop` — 後ろに見えるものをぼかす・明るさや彩度を変える(CSS の backdrop-filter。背景を半透明にして使う)
+- `int z_index = 0` — 描く順(CSS の z-index。大きいほど手前。同じなら要素の順)。比べるのは同じ親の子どうしだけで、当たり判定も同じ順になる。CSS と違い、どの要素も重ね合わせの単位(stacking context)で、position を書かなくても効く: 子は親の兄弟を越えない
+- `float opacity = 1.0f` — 子にも掛かる(要素ごとに色の不透明度に掛ける。重なりはまとめて合成しない)。0 でも当たり判定には入る(CSS と同じ。外すなら visible か hit_testable)
 - `std::optional<color> text_color` — 文字の色。子孫の文字の要素に受け継ぐ(一番近い先祖のもの。無ければ text_content の色)
 - `bool hit_testable = true` — 当たり判定で選ばれる(false でも子は選ばれる)
 - `bool focusable = false` — キーボード・ゲームパッドで選べる(ui::interaction。押すとフォーカスが移る)
 - `bool text_input = false` — 文字の入力フィールド(フォーカスがあるとき、矢印キー・Enter・Space をフォーカスの移動や決定に使わない)
+- `bool adjustable = false` — 左右の方向で値を変える(スライダー。フォーカスがあるとき、左右はフォーカスを動かさず event_type::adjust になる)
 - `bool draggable = false` — 押して動かすとドラッグになる(ui::interaction。false なら少し動いてもクリックになる)
 - `std::optional<platform::cursor_shape> cursor` — 乗ったときのカーソルの形(無ければ先祖のもの、どれにも無ければ矢印)
 - `scrollbar_style scrollbar` — スクロールバーの見た目(overflow::scroll のときに使う)
@@ -2482,7 +2752,21 @@ struct visual_style
 - `transform_style individual_transform` — CSS の個別の translate / scale / rotate(transform と合わせて描く: shown_transform())
 - `glm::vec2 transform_origin = glm::vec2( 0.5f )` — 変形の中心(要素の四角の中の割合。0,0 が左上)
 - `std::optional<bool> visible` — 見えるか(CSS の visibility。無ければ先祖のもの、どれにも無ければ見える)。見えない要素は場所を取るが、描かず、当たり判定・フォーカスで選ばれない。子は自分の visibility で見える(CSS と同じ)
+- `ui::object_fit object_fit = ui::object_fit::fill` — 画像の要素の、枠の中での大きさ
+- `offset_2d object_position` — 画像の要素の、枠の中での位置(既定は真ん中)。割合は余り(枠 - 画像)に対するもの(100% で右・下に揃う)
 - `transform_style shown_transform() const noexcept` — 描くときの変形(transform と個別の translate / scale / rotate を合わせたもの)
+
+### `ne::ui::white_space_collapse`(列挙)
+
+```cpp
+enum class white_space_collapse : u8
+```
+
+.nui に書いた文字の空白と改行の扱い(CSS の white-space のうち、折り返し以外の部分)。C++ の set_text() などで渡した文字は、どれでも書いたとおりに出す
+
+- `collapse` — 空白と改行の続きを 1 つの空白にする(normal・nowrap)
+- `preserve_breaks` — 改行は残し、行の中の空白の続きを 1 つにする(pre-line)
+- `preserve` — どちらも残す(pre・pre-wrap)。タブは 8 字ごとの位置まで空ける
 
 ### `ne::ui::text_content`(構造体)
 
@@ -2490,12 +2774,17 @@ struct visual_style
 struct text_content
 ```
 
-文字のスタイル(文字の要素の中身)。文字でない要素も計算済みのスタイルを持ち、受け継ぐ項目(字の大きさ・行の高さ・揃え・折り返し・太さ・系統・縁取り・光彩)を子孫へ受け継ぐ(CSS と同じ。ui/style_sheet.h の is_inherited)
+文字のスタイル(文字の要素の中身)。文字でない要素も計算済みのスタイルを持ち、受け継ぐ項目(字の大きさ・行の高さ・揃え・折り返し・空白の扱い・太さ・斜体・字の間・系統・縁取り・光彩)を子孫へ受け継ぐ(CSS と同じ。ui/style_sheet.h の is_inherited)
 
 - `float size = 16.0f` — 字の大きさ(論理ピクセル)
 - `float line_height = 1.3f` — 行の高さ(字の大きさの倍率)
 - `text_align align = text_align::start` — 揃え
 - `bool wrap = true` — 親の幅で折り返す
+- `bool ellipsis = false` — 折り返さない行が入りきらなければ、終わりを「…」にする(CSS の text-overflow: ellipsis)。文字の要素に書き、CSS と同じく overflow が visible でなく、折り返さないときだけ効く。受け継がない
+- `u32 line_clamp = 0` — 0 でなければこの行数まで出し、続きがあれば最後の行の終わりを「…」にする(CSS の line-clamp)。受け継がない
+- `white_space_collapse collapse = white_space_collapse::collapse` — .nui に書いた文字の空白と改行の扱い
+- `bool italic = false` — 斜体(text_options::italic)
+- `float letter_spacing = 0.0f` — 字の間に足す幅(論理ピクセル。text_options::letter_spacing)
 - `float weight = 0.0f` — 太さ(100〜900。0 ならフォントの太さ。text_options::weight)
 - `std::string family` — フォントの系統(font_library。空か知らない系統なら既定の系統)
 - `text_style style` — 色と飾り
@@ -2521,7 +2810,7 @@ ui::style_sheet: 名前の付いたスタイルの規則(CSS のクラスと状�
 - 要素にはクラスの名前を付け(document::add_class() など)、状態(乗っている・押している・フォーカス・選んでいる…)を持つ。hover / pressed / focus / focus-visible は ui::interaction が付け、selected / disabled / checked などはゲームが付ける。
 - 規則は「セレクター」と「スタイルの差分」(style_patch。書いた項目だけを上書きする)。セレクターは`.card`、`.card.big:hover`、`.panel:focus-visible`、`:disabled`、`.button:hover .label`(先祖の条件。空白で区切る)、`.list > .row`(直接の親の条件。> で区切る)、`.row:not( .selected )`・`:not( :hover, .a )`(.クラス か :状態 を 1 つずつ)、`:enabled`(= :not( :disabled ))。型・#id・属性・兄弟(+ ~)・擬似要素・:first-child などは対応していない(知らせる)。
 - 要素のスタイル(CSS の重ねる順と同じ): C++ で書いたスタイル(document::create / edit_layout / edit_visual / set_text_content。ブラウザーの既定に当たる)から始め、受け継ぐ文字の項目は親の値(C++ で既定と違う値を書いた項目は除く)。合う規則を「レイヤー(style_layer。ウィジェット < アプリ)→ 詳しさ(クラスと状態の数の合計)→ シートの順 → 規則の順」に重ね(後が勝つ)、インラインの style(markup の style="" = document::set_inline_style)を重ね、!important の宣言をレイヤーを逆にして重ねる(インラインの !important が最後)。
-- 受け継ぐのは文字の項目(font-size・line-height・text-align・white-space・font-weight・font-family・text-outline・text-glow)と文字の色・カーソル・visibility。文字の項目は文字でない要素にも書け、子孫の文字の要素へ受け継ぐ。text-decoration は受け継がない。
+- 受け継ぐのは文字の項目(font-size・line-height・text-align・white-space・font-weight・font-style・letter-spacing・font-family・text-outline・text-glow)と文字の色・カーソル・visibility。文字の項目は文字でない要素にも書け、子孫の文字の要素へ受け継ぐ。text-decoration は受け継がない。
 
 ファイル(.nss。parse_style_sheet())。CSS で書ける書き方は、できるだけ CSS と同じ意味で読む。CSS では書けるが nss では対応していない物は、書き間違いと分けて「CSS では書けるが nss では対応していない: …」と知らせる(unsupported_prefix)。
 
@@ -2531,35 +2820,51 @@ ui::style_sheet: 名前の付いたスタイルの規則(CSS のクラスと状�
 セレクターの並びの 1 つでも読めなければ規則ごと捨てる(CSS と同じ)。項目の名前と言葉は大文字小文字を区別しない。
 値はどの項目も initial(既定の値)・inherit(親の値)・unset(受け継ぐ項目は inherit、ほかは initial)を書ける。最後の !important も書ける。
 長さ: px(単位の無い数も px。nss だけ)、em(font-size では親の字の大きさ、ほかの項目では自分の字の大きさの倍)、
-rem(ルートの要素の字の大きさの倍。無ければ rem_pixels)、割合(大きさの項目と font-size・line-height)。
+rem(ルートの要素の字の大きさの倍。無ければ rem_pixels)、vw / vh / vmin / vmax(画面の大きさの 1/100。論理ピクセル)、
+割合(大きさの項目と font-size・line-height)。数・長さを書く所には式 calc() / min() / max() / clamp() も書ける(+ と - の前後は空ける。
+割合を含められるのは width・height とその最小・最大、flex-basis、left など、translate。割合を含むものどうしの min・max と、
+left など・translate の割合の min・max は読めない)。
 項目:
 レイアウト: display(flex / grid / none)、position(static / relative / absolute)、flex-direction、flex-wrap、flex-flow、flex
 (none / auto / 伸び [縮み] [基準]。数 1 つなら基準は 0)、flex-grow、flex-shrink、flex-basis、justify-content、align-items、
-align-self、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow
-(visible / hidden / scroll / auto。auto は scroll と同じ: スクロールバーは溢れたときだけ描く)、scrollbar-gutter(auto / stable)、
-width、height、min-width、min-height(auto / 12px / 50%)、max-width、max-height(none / auto / 長さ)、
+align-self、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow・overflow-x・overflow-y
+(visible / hidden / scroll / auto。auto は scroll と同じ: スクロールバーは溢れたときだけ描く。overflow は 1〜2 個: 横 縦)、scrollbar-gutter(auto / stable)、
+width、height(auto / 12px / 50% / fit-content / min-content / max-content)、min-width、min-height(auto / 12px / 50%)、max-width、max-height(none / auto / 長さ)、
+aspect-ratio(auto / 16 / 9 / 1.5。幅 ÷ 高さ。使われ方は style.h の layout_style::aspect_ratio)、
 box-sizing(border-box だけ。大きさはいつも枠線と余白を含む)、padding、margin、inset(1〜4 個。CSS と同じ順。margin・inset は auto も)、
-padding-left など・margin-left など(1 個)、left / top / right / bottom(auto も。absolute なら親の内側からの距離で、左右の両方を書き
+padding-left など・margin-left など(1 個)、left / top / right / bottom(auto・割合も。inset も同じ。absolute なら親の内側からの距離で、左右の両方を書き
 大きさが auto なら伸ばす。relative なら並べた位置からずらす。static では使わない。style.h の layout_style::inset)、
 gap(1〜2 個: 行 列)、row-gap、column-gap、grid-*(grid-template-columns など)。
-見た目: background(none / 色 / linear-gradient( [角度 か to 辺 [辺],] 色, 色 ))、background-color、border-radius(1〜4 個)、
+見た目: background(none / 色 / グラデーション / [url( パス )] [位置 [/ 大きさ]] [繰り返し] [色])、
+background-color、background-image(none / url( パス ) / グラデーション)、background-size(auto / cover / contain / 長さか割合 1〜2 個)、
+グラデーションは linear-gradient( [角度 か to 辺 [辺],] 色 [位置 [位置]], 色, … )、radial-gradient( [circle / ellipse] [半径 1〜2 個 / closest-side など] [at 位置], … )、
+conic-gradient( [from 角度] [at 位置], … )と、repeating- を付けて最初から最後の色までを繰り返すもの(位置は長さか割合。conic は角度か割合)、
+background-position(object-position と同じ書き方。既定は左上)、background-repeat(repeat / repeat-x / repeat-y / no-repeat。1〜2 個)、
+border-image(url( パス ) 切る位置 [fill] [/ 太さ] [埋め方])、border-image-source、border-image-slice(画像のピクセルの数か割合 1〜4 個と fill)、
+border-image-width(長さか、border-width の何倍かの数。1〜4 個)、border-image-repeat(stretch / repeat / round。1〜2 個)、
+url( パス ) は assets/ からのパス(読むのは呼ぶ側: app::ui_images。C++ で登録した名前も書ける)、border-radius(1〜4 個)、
 border・border-top など(太さ・線の種類・色を順不同で。どれも省ける。太さは長さか thin / medium / thick。線の種類は solid、
 none / hidden は太さ 0、dashed などは solid で描く。線の種類を省いて太さを書いたら solid(nss だけ。CSS は描かない)、
 色を省いたら色は変えない)、border-width・border-color・border-style(1〜4 個)、border-top-width など(辺ごと)、
-box-shadow(none / [inset] x y [ぼかし [広げる]] 色。色は前でも後でもよい。描くのは inset でない最初の 1 つ)、
-opacity(数か割合)、visibility(visible / hidden / collapse)、color、cursor(default / auto / pointer / text / move / *-resize /
+box-shadow(none / [inset] x y [ぼかし [広げる]] 色。色は前でも後でもよい。, で並べる。前のものほど手前。inset は枠線の内側の影)、
+backdrop-filter(none / blur( 長さ ) brightness( 倍率 ) saturate( 倍率 ) grayscale( 0〜1 ) を空白で並べる。後ろに見えるものを変える。画面の UI だけ。style.h の visual_style::backdrop)、
+opacity(数か割合)、z-index(auto / 整数。兄弟の中の描く順。style.h の visual_style::z_index)、visibility(visible / hidden / collapse)、color、cursor(default / auto / pointer / text / move / *-resize /
 not-allowed / none)、pointer-events(auto / none)、focusable、draggable(true / false。nss だけ)、
-transform(none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( 角度 ) を空白で並べる。
-順は問わず、移動は足し、倍率は掛け、角度は足す)、translate / scale / rotate(CSS の個別の性質。transform と同じ合わせ方で合わせる)、
+object-fit(fill / contain / cover / none / scale-down)、object-position(長さか割合か left / center / right と top / center / bottom。
+1〜2 個)、transform(none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( 角度 ) を空白で並べる。
+順は問わず、移動は足し、倍率は掛け、角度は足す。移動の割合は要素自身の大きさが基準)、translate / scale / rotate(CSS の個別の性質。transform と同じ合わせ方で合わせる)、
 transform-origin(割合 か left / center / right と top / center / bottom。1〜2 個)。
-文字(子孫の文字の要素へ受け継ぐ): font([太さ] 大きさ[/行の高さ] 系統)、font-size、font-weight(1〜1000 / normal / bold)、
+文字(子孫の文字の要素へ受け継ぐ): font([斜体] [太さ] 大きさ[/行の高さ] 系統)、font-size、font-weight(1〜1000 / normal / bold)、
+font-style(normal / italic / oblique)、letter-spacing(normal / 長さ。行の終わりには足さない)、
 font-family(font_library の系統の名前。並びは最初の 1 つ)、line-height(倍率 / normal / 割合 / em / 長さ。どれも倍率にして受け継ぐ)、
 text-align(start / center / end / left / right)、
-white-space(normal / nowrap)、text-outline / text-glow(none / 太さ・半径 色。縁取り・光彩。nss だけ)、
+white-space(normal / nowrap / pre / pre-wrap / pre-line。空白と改行の扱いは .nui に書いた文字だけ: C++ で渡した文字は書いたとおりに出す)、line-clamp(none / 行数。受け継がない。続きがあれば最後の行の終わりを「…」にし、高さもその行数にする)、
+text-overflow(clip / ellipsis。受け継がない。文字の要素に white-space: nowrap; overflow: hidden と一緒に書く)、text-outline / text-glow(none / 太さ・半径 色。縁取り・光彩。nss だけ)、
 text-decoration(none / underline / line-through / 両方)、text-decoration-color。
 transition(none / [項目] [時間] [曲線] [遅れ], …。順は問わず、時間は 1 つ目が長さ・2 つ目が遅れ。項目を省くと all。
-項目は all・background・border-color・border-width・color・opacity・border-radius・box-shadow・transform・translate・scale・rotate と
-辺ごとの枠線。動かせない・知らない項目の組はその組だけ捨てる。曲線は linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier())、
+項目は all・background・border-color・border-width・color・opacity・border-radius・box-shadow・backdrop-filter・transform・translate・scale・rotate と
+辺ごとの枠線、width・height(auto や中身の大きさとの間も)、min-width など・padding・margin・inset・left など・gap・flex・flex-grow・flex-basis
+(数どうしの間だけ)。動かせない・知らない項目の組はその組だけ捨てる。曲線は linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier())、
 animation(none / 名前 時間 [曲線] [遅れ] [回数 / infinite] [normal / alternate] [none / forwards / backwards / both], …)。
 @keyframes 名前 { from { … } 50% { … } to { … } }(0%〜100%。「0%, 100% { … }」のように並べてもよい。同じ名前を
 また書くと前のものを置き換える。項目は動かせるものだけ。!important の宣言は使わない)。
@@ -2568,8 +2873,8 @@ animation(none / 名前 時間 [曲線] [遅れ] [回数 / infinite] [normal / a
 色: #rgb、#rgba、#rrggbb、#rrggbbaa、rgb() / rgba()(カンマか空白区切り、/ 不透明度、割合も)、hsl() / hsla()、transparent、名前の色(148 個)。
 ```
 
-- トランジション: 規則に transition( 項目, 秒, 曲線 ) を書くと、その項目が変わったときに時間をかけて変える(document::update() の delta_time で進む)。変えられるのは色(背景・枠線・文字)、不透明度、角の半径、枠線の太さ、影、変形。いちばん詳しい規則の transition が使われる(CSS と同じく、まとめて上書き)。途中で戻ると今の値から戻る。要素を作って初めてのスタイルでは動かさない。
-- キーフレームのアニメーション: 規則に animation を書くと、その名前が付いたとき(要素を作ったときも)に始まり、名前が外れたら止まって元のスタイルに戻る。動かせるのはトランジションと同じ項目(枠線の太さは除く)。動いている値はスタイルとトランジションの上に重ね、描くとき・当たり判定に使う(document::visual() は重ねる前のスタイル。並べ直さない)。
+- トランジション: 規則に transition( 項目, 秒, 曲線 ) を書くと、その項目が変わったときに時間をかけて変える(document::update() の delta_time で進む)。変えられるのは色(背景・枠線・文字)、不透明度、角の半径、枠線の太さ、影、後ろのぼかし、変形、大きさ・余白・位置(動いている間は毎フレーム並べ直す)。いちばん詳しい規則の transition が使われる(CSS と同じく、まとめて上書き)。途中で戻ると今の値から戻る。要素を作って初めてのスタイルでは動かさない。
+- キーフレームのアニメーション: 規則に animation を書くと、その名前が付いたとき(要素を作ったときも)に始まり、名前が外れたら止まって元のスタイルに戻る。動かせるのはトランジションと同じ項目(枠線の太さ・大きさ・余白・位置は除く)。動いている値はスタイルとトランジションの上に重ね、描くとき・当たり判定に使う(document::visual() は重ねる前のスタイル。並べ直さない)。
 
 ### `ne::ui::easing`(構造体)
 
@@ -2606,7 +2911,8 @@ enum class style_property : u8
 - `justify_content` — justify-content
 - `align_items` — align-items
 - `align_self` — align-self
-- `overflow` — overflow
+- `overflow_x` — overflow-x
+- `overflow_y` — overflow-y
 - `scrollbar_gutter` — scrollbar-gutter
 - `flex_grow` — flex-grow
 - `flex_shrink` — flex-shrink
@@ -2617,29 +2923,25 @@ enum class style_property : u8
 - `min_height` — min-height
 - `max_width` — max-width
 - `max_height` — max-height
-- `padding` — padding
+- `aspect_ratio` — aspect-ratio
 - `padding_left` — padding-left
 - `padding_top` — padding-top
 - `padding_right` — padding-right
 - `padding_bottom` — padding-bottom
-- `margin` — margin
 - `margin_left` — margin-left
 - `margin_top` — margin-top
 - `margin_right` — margin-right
 - `margin_bottom` — margin-bottom
-- `margin_auto` — margin: auto
 - `margin_left_auto` — margin-left: auto
 - `margin_top_auto` — margin-top: auto
 - `margin_right_auto` — margin-right: auto
 - `margin_bottom_auto` — margin-bottom: auto
 - `column_gap` — column-gap
 - `row_gap` — row-gap
-- `inset` — inset
 - `left` — left
 - `top` — top
 - `right` — right
 - `bottom` — bottom
-- `inset_specified` — inset を書いた(位置を書いた辺のマーク。スタイルの合成に使う)
 - `left_specified` — left を書いた(位置を書いた辺のマーク。スタイルの合成に使う)
 - `top_specified` — top を書いた(位置を書いた辺のマーク。スタイルの合成に使う)
 - `right_specified` — right を書いた(位置を書いた辺のマーク。スタイルの合成に使う)
@@ -2655,8 +2957,17 @@ enum class style_property : u8
 - `grid_column` — grid-column
 - `grid_row` — grid-row
 - `background` — background
-- `gradient` — グラデーション(background の linear-gradient())
+- `gradient` — グラデーション(background の linear-gradient() など)
 - `radius` — border-radius
+- `background_image` — background-image
+- `background_size` — background-size
+- `background_position` — background-position
+- `background_repeat` — background-repeat
+- `border_image_source` — border-image-source
+- `border_image_slice` — border-image-slice
+- `border_image_fill` — border-image-slice の fill
+- `border_image_width` — border-image-width
+- `border_image_repeat` — border-image-repeat
 - `border_top_width` — border-top-width
 - `border_right_width` — border-right-width
 - `border_bottom_width` — border-bottom-width
@@ -2666,7 +2977,9 @@ enum class style_property : u8
 - `border_bottom_color` — border-bottom-color
 - `border_left_color` — border-left-color
 - `shadow` — box-shadow
+- `backdrop_filter` — backdrop-filter
 - `opacity` — opacity
+- `z_index` — z-index
 - `text_color` — color
 - `hit_testable` — 当たり判定をする(hit-testable)
 - `focusable` — フォーカスできる(focusable)
@@ -2679,10 +2992,17 @@ enum class style_property : u8
 - `rotate` — rotate
 - `transform_origin` — transform-origin
 - `visible` — visibility
+- `object_fit` — object-fit
+- `object_position` — object-position
 - `font_size` — font-size
 - `line_height` — line-height
 - `text_align` — text-align
 - `text_wrap` — text-wrap
+- `text_overflow` — text-overflow
+- `white_space_collapse` — white-space の空白と改行の扱い
+- `line_clamp` — line-clamp
+- `font_style` — font-style
+- `letter_spacing` — letter-spacing
 - `font_weight` — font-weight
 - `font_family` — font-family
 - `text_outline` — text-outline の色
@@ -2766,6 +3086,7 @@ struct style_context
 - `float parent_font_size = rem_pixels` — font-size の em と % の基準(親の字の大きさ)
 - `float font_size = rem_pixels` — em の基準(自分の字の大きさ。ピクセル)
 - `float root_font_size = rem_pixels` — rem の基準(ルートの要素の字の大きさ。ピクセル)
+- `glm::vec2 viewport` — vw・vh の基準(画面の大きさ。論理ピクセル)
 
 ### `ne::ui::style_patch`(クラス)
 
@@ -2778,7 +3099,13 @@ class style_patch
 - `NE_UI_LAYOUT_PROPERTIES( NE_UI_LAYOUT_SETTER )` — レイアウトの項目を書く関数(項目ごとにマクロで作る)
 - `NE_UI_VISUAL_PROPERTIES( NE_UI_VISUAL_SETTER )` — 見た目の項目を書く関数(項目ごとにマクロで作る)
 - `NE_UI_TEXT_PROPERTIES( NE_UI_TEXT_SETTER )` — 文字の項目を書く関数(項目ごとにマクロで作る)
+- `style_patch& padding( const edges& e )` — 余白・位置の 4 辺まとめて(CSS の padding)
+- `style_patch& margin( const edges& e )` — 4 辺の margin(CSS の margin)
+- `style_patch& margin_auto( const edge_flags& e )` — margin: auto の辺のマーク
+- `style_patch& inset( const offset_edges& e )` — 4 辺の位置(CSS の inset)
+- `style_patch& inset_specified( const edge_flags& e )` — 位置を書いた辺のマーク
 - `style_patch& border_width( float w )` — 枠線の 4 辺まとめて(CSS の border-width / border-color / border)
+- `style_patch& overflow( overflow_axes o )` — 横と縦をまとめて(CSS の overflow)
 - `style_patch& gap( glm::vec2 g )` — 子の間隔(x: 列の間、y: 行の間。CSS の column-gap と row-gap)
 - `style_patch& border_color( const color& c )` — 枠線の色を全部の辺に書く
 - `style_patch& border( float w, const color& c )` — 枠線の太さと色を全部の辺に書く
@@ -2798,14 +3125,16 @@ class style_patch
 - `style_patch& inherit( const style_property_set& which )` — which の項目を親の計算済みの値にする(CSS の inherit。重ねるときに style_context の親からコピーする。親が無ければ既定の値)。文字の色・カーソル・visibility は「無し」にする(先祖のものを使う)
 - `const style_property_set& inherited_properties() const noexcept` — inherit と書いた項目
 - `bool inherits_from_parent() const noexcept` — 受け継がない項目を inherit で書いた(親のスタイルが変わったら計算し直す)
-- `void add_font_relative( std::string_view name, std::string_view value )` — 字の大きさに依る宣言(em・rem・font-size の %・line-height の長さ。.nss を読むウィジェットが足す)。値は rem_pixels を基準に読んで書いておき、重ねるとき(style_context があるとき)に字の大きさで読み直して上書きする
-- `bool has_font_relative() const noexcept` — em・rem の値がある
+- `void append_images( std::vector<image_name>& out ) const` — 書いた画像の名前(background-image と border-image-source)を out の後ろに足す
+- `void add_context_relative( std::string_view name, std::string_view value, bool viewport )` — 字の大きさか画面の大きさに依る宣言(em・rem・font-size の %・line-height の長さ・vw・vh。.nss を読むときに足される)。重ねるとき(style_context があるとき)に、そのときの大きさで読み直して上書きする。viewport は vw・vh を使ったか
+- `bool has_context_relative() const noexcept` — em・rem・vw・vh などの値がある
+- `bool uses_viewport() const noexcept` — vw・vh を使った宣言がある(画面の大きさが変わったら計算し直す)
 - `style_patch& make_important()` — !important(CSS): 今書いてある項目・トランジション・アニメーションを、重ねるときの後の段(important)に回す。merge() では important の項目を important でない項目で上書きしない(同じ規則の中でも CSS と同じく勝つ)
 - `const style_property_set& important_properties() const noexcept` — !important の項目
 - `bool has_important() const noexcept` — !important の項目がある
 - `bool transitions_important() const noexcept` — トランジションが !important
 - `bool animations_important() const noexcept` — アニメーションが !important
-- `void apply( layout_style& layout, visual_style& visual, text_content* text, const style_context* context = nullptr ) const` — 書いた項目をスタイルに上書きする(nullptr の text には文字の項目を書かない)。context が無ければ inherit は既定の値、字の大きさに依る値は rem_pixels を基準にしたもの
+- `void apply( layout_style& layout, visual_style& visual, text_content* text, const style_context* context = nullptr ) const` — 書いた項目をスタイルに上書きする(nullptr の text には文字の項目を書かない)。context が無ければ inherit は既定の値、字の大きさに依る値は rem_pixels を基準にしたもの、vw・vh は 0
 - `void apply( layout_style& layout, visual_style& visual, text_content* text, bool important, const style_context* context = nullptr ) const` — 重ねる段の片方だけを上書きする(important なら !important の項目だけ、そうでなければほかの項目だけ)
 - `void merge( const style_patch& other )` — other の書いた項目で上書きする
 
@@ -2971,6 +3300,7 @@ struct rule_entry
 - `std::span<const u32> rules_with_class( u32 class_id ) const noexcept` — document が使う: 対象の要素の条件の最初のクラスごとの規則、クラスの無い規則
 - `std::span<const u32> rules_without_class() const noexcept` — クラスの条件の無い規則
 - `const rule_entry& at( u32 index ) const noexcept` — 規則
+- `u32 size() const noexcept` — 規則の数
 - `const style_dependencies& dependencies() const noexcept` — 規則が依る状態とクラス
 
 ### `ne::ui::builtin_style_sheet`(構造体)
@@ -3001,13 +3331,12 @@ struct builtin_style_sheet
 - `std::string class_name( u32 id )` — クラスの番号から名前を引く
 - `inline constexpr std::size_t style_property_count = static_cast<std::size_t>( style_property::count )` — 項目の数
 - `std::string_view style_property_name( style_property p ) noexcept` — C++ の項目の名前(flex_shrink など。知らせに使う)
-- `inline constexpr std::array<style_property, 4> border_width_properties = { style_property::border_top_width, style_property::border_right_width, style_property::border_bottom_width, style_property::border_left_width }` — 枠線の辺ごとの太さの項目(上・右・下・左)
-- `inline constexpr std::array<style_property, 4> border_color_properties = { style_property::border_top_color, style_property::border_right_color, style_property::border_bottom_color, style_property::border_left_color }` — 枠線の辺ごとの色の項目(上・右・下・左)
 - `constexpr bool is_border_width( style_property p ) noexcept` — 枠線の太さの項目
 - `constexpr bool is_border_color( style_property p ) noexcept` — 枠線の色の項目
 - `constexpr bool is_transform( style_property p ) noexcept` — 変形の項目(transform と個別の translate / scale / rotate)
-- `constexpr bool is_animatable( style_property p ) noexcept` — トランジションで時間をかけて変えられる項目か
-- `constexpr bool is_keyframe_animatable( style_property p ) noexcept` — キーフレームのアニメーションで動かせる項目(トランジションと同じ。枠線の太さはレイアウトに効くので除く)
+- `constexpr bool is_animatable_layout( style_property p ) noexcept` — トランジションで動かせる、レイアウトの項目(動いている間は毎フレーム並べ直す)
+- `constexpr bool is_animatable( style_property p ) noexcept` — トランジションで時間をかけて変えられる項目か。width・height は auto や中身の大きさ・割合との間も動く: 始めるときに行き先の並びを 1 度求め、そのときの大きさ(px)まで動かし、着いたら書いた値にする(途中で中身や画面の大きさが変わった分は、着いたときに合う)。ほかの大きさ・余白・位置は、数どうし(px と割合)だけ動く(auto・none・min() などとの間はすぐに変わる)
+- `constexpr bool is_keyframe_animatable( style_property p ) noexcept` — キーフレームのアニメーションで動かせる項目(トランジションと同じ。枠線の太さや大きさなど、レイアウトに効くものは除く)
 - `constexpr bool is_inherited( style_property p ) noexcept` — CSS で受け継ぐ項目(書かなければ親の値)。文字の項目はスタイルの計算で親の text_content からコピーする。文字の色・カーソル・visibility は「無し」(std::nullopt)が先祖のものを使う(描くとき・当たり判定で先祖をたどる)
 - `inline constexpr float rem_pixels = 16.0f` — 長さの rem の 1 つ分の既定(論理ピクセル)。ルートの要素に font-size が無いときの CSS のルートの字の大きさ(text_content::size の既定)
 - `void inherit_text( const text_content& parent, text_content& text ) noexcept` — 受け継ぐ文字の項目(is_inherited)を parent から text へコピーする(要素のスタイルの計算の始まり)
@@ -3089,6 +3418,8 @@ struct text_span
 - `u32 end = 0` — 範囲の終わり(バイト)
 - `float scale = 1.0f` — 字の大きさに掛ける(text_options::size × scale)
 - `float weight = 0.0f` — 太さ(text_options::weight と同じ)。0 なら text_options::weight
+- `std::optional<bool> italic` — 斜体(無ければ text_options::italic)
+- `std::optional<float> letter_spacing` — 字の間に足す幅(ピクセル。無ければ text_options::letter_spacing)
 - `u32 style = 0` — 描くときのスタイルの番号(draw_list::add_text の styles。0 は全体のスタイル)。並べ方には効かない
 - `std::span<const font* const> fonts` — 空でなければ、範囲の文字はこのフォントの並びから字を探す(別の系統。layout() の間だけ読む)。行の高さとベースラインは layout() に渡したフォントのまま
 - `glm::vec2 object = glm::vec2( 0.0f )` — 0 でなければ、範囲の文字を描かず、この大きさ(ピクセル)の場所を空ける(文の中の画像など。text_layout::objects())。縦は字の真ん中に合わせ、両側で折り返せる
@@ -3105,8 +3436,12 @@ struct text_options
 - `float line_height = 1.3f` — 行の高さ(size に掛ける倍率)
 - `float max_width = 0.0f` — 折り返す幅(ピクセル)。0 なら折り返さない(改行だけで行を変える)
 - `text_align align = text_align::start` — max_width の中での揃え
-- `bool wrap = true` — false なら max_width を揃えにだけ使い、折り返さない
+- `bool wrap = true` — false なら max_width を揃え(と ellipsis)にだけ使い、折り返さない
+- `bool ellipsis = false` — wrap が false のとき、max_width に入りきらない行の終わりを「…」にする
 - `float weight = 0.0f` — 太さ(wght。100〜900)。0 ならフォントの太さ(font_weight_range::base)。可変フォントは軸の範囲に収め、軸の無いフォントは太くするときだけ合成の太字にする。太さ(整数に丸めた値)ごとに字のデータを作るので、少しずつ動かす使い方は避ける
+- `bool italic = false` — 斜体。フォントに斜体の軸(ital・slnt)があればそれを使い、無ければ輪郭を 14 度傾ける(字の送りは変わらない)
+- `float letter_spacing = 0.0f` — 字の塊の間に足す幅(ピクセル。負なら詰める)。行の終わりには足さない。0 でなければ合字(fi など)を使わない
+- `u32 max_lines = 0` — 0 でなければこの行数まで並べ、続きがあれば最後の行の終わりを「…」にする
 - `bool distance_field = false` — 字ごとに輪郭からの距離の表を作る(縁取り・光彩を描くとき。初めての字だけ作る)
 - `std::span<const text_span> spans` — 範囲ごとのスタイル(layout() の間だけ読む)
 
@@ -3432,6 +3767,103 @@ class title_bar final : non_copyable
 - `bool capturing() const noexcept` — ドラッグなどでポインタを取っている
 - `platform::cursor_shape cursor() const noexcept` — 乗っている所に合うカーソルの形
 - `bool animating() const noexcept` — アニメーション中
+
+<a id="ne-ui-confirm_dialog-h"></a>
+
+## `ne/ui/confirm_dialog.h`
+
+確かめる窓: 題・文・ボタンを画面の真ん中に出し、どれかを押すまでほかの UI を操作させない(モーダル)。
+
+```cpp
+ui::confirm_dialog confirm( doc, input );   // app::ui_screen なら screen->doc()、screen->input()
+confirm.open( { .title = "地形を作り直しますか?", .message = "今の街は消えます。", .buttons = { "作り直す", "やめる" }, .accept = 0, .cancel = 1 } );
+confirm.process();                          // 毎フレーム、interaction::process() の後、document::update() の前に
+if( confirm.chosen() == 0u ) { … }          // 押したボタンの番号(押したフレームだけ。押すと閉じる)
+```
+
+- 開くと accept のボタンを選んだ状態にする(focus で変えられる。取り返しのつかない操作なら、やめる側を選んでおくとよい)。← → と Tab・十字キーで移り、Enter・Space・A で押す。Esc・B は cancel のボタンを押したことになる
+- 開いている間は、後ろを暗い幕が覆ってポインタを受け止め、フォーカスは窓の中だけを動く(interaction::set_focus_scope())。閉じると、開く前に選んでいた要素に戻る
+- 重なり: ルートの子の中でツールチップの次に手前(z-index)。開いている窓の上に、別の confirm_dialog を開ける
+- 見た目は組み込みのスタイルシート(.ne-dialog-back.open > .ne-dialog > .ne-dialog-title、.ne-dialog-message、.ne-dialog-error.shown、.ne-dialog-buttons > .ne-dialog-button(accept は .primary)> .ne-dialog-button-label)。アプリのスタイルシートで上書きできる
+- document と interaction はこれより長く生きること
+
+### `ne::ui::confirm_dialog_desc`(構造体)
+
+```cpp
+struct confirm_dialog_desc
+```
+
+窓の中身
+
+- `std::string title` — 題(空なら出さない)
+- `std::string message` — 文(改行できる。空なら出さない)
+- `std::vector<std::string> buttons` — ボタン(書いた順に左から並べる)
+- `u32 accept = 0` — 目立たせるボタン
+- `u32 cancel = 0` — Esc・B で押すボタン
+- `std::optional<u32> focus` — 開いたときに選んでおくボタン(無ければ accept)
+
+### `ne::ui::confirm_dialog`(クラス)
+
+```cpp
+class confirm_dialog final : non_copyable
+```
+
+確かめる窓 1 つ
+
+- `confirm_dialog( document& doc, interaction& input )` — document・入力を受け取って作る(閉じている)
+- `void open( const confirm_dialog_desc& desc )` — 開く(開いていれば中身を替える)
+- `void close()` — 何も選ばずに閉じる
+- `bool is_open() const noexcept` — 開いている
+- `void set_error( std::string_view message )` — 文の下に赤く出す(空なら消す)。押された後に開き直して、できなかった理由を出すときなど
+- `void process()` — 入力を読む(毎フレーム)
+- `std::optional<u32> chosen() const noexcept` — 押したボタンの番号(そのフレームだけ)
+- `node box() const noexcept` — 後ろを覆う幕(窓はその子)
+- `node button( u32 index ) const noexcept` — ボタンの要素
+
+<a id="ne-ui-tooltip-h"></a>
+
+## `ne/ui/tooltip.h`
+
+ツールチップ: 要素の説明の文字を、ポインタを乗せてしばらくすると近くに出す。
+
+```cpp
+doc.set_tooltip( button, "新しい地形を作る" );   // .nui なら <box id="new" tooltip="@hud.new_terrain_hint"/>
+ui::tooltip tip( doc, input );                    // document に 1 つ(app::ui_screen は自分で持つ)
+tip.process();                                    // 毎フレーム、interaction::process() の後、document::update() の前に
+```
+
+- 出すのは、乗っている要素から見て一番近い先祖(自分を含む)のもの。キーボード・ゲームパッドで選んだ要素のものも出す(最後に動かした方)。止めた要素(:disabled)のものも出す(押せない理由を書ける)
+- 出している間に隣の要素へ移ったら待たずに替える。ボタンを押すか決定したら隠し、ほかの要素へ移るまで出さない
+- 場所: ポインタの下(選んだ要素ならその下)。画面の下に入らなければ上に出し、左右は画面の中に収める
+- 重なり: ルートの子の中で一番手前(z-index)
+- 見た目は組み込みのスタイルシート(.ne-tooltip > .ne-tooltip-text。幅は max-width で折り返す)。アプリのスタイルシートで上書きできる
+- document と interaction はこれより長く生きること
+
+### `ne::ui::tooltip_options`(構造体)
+
+```cpp
+struct tooltip_options
+```
+
+ツールチップの設定
+
+- `float delay = 0.5f` — 乗ってから出すまで(秒)
+- `float linger = 0.2f` — 隠れてからこの間に次の要素へ移ったら、待たずに出す(秒。ボタンの間の隙間を通るとき)
+
+### `ne::ui::tooltip`(クラス)
+
+```cpp
+class tooltip final : public document_component, non_copyable
+```
+
+document の要素のツールチップを出す
+
+- `tooltip( document& doc, interaction& input, const tooltip_options& options = {} )` — document・入力を受け取って作る
+- `void process()` — 出す・隠すを決める(毎フレーム)
+- `bool shown() const noexcept` — 出している
+- `node box() const noexcept` — 出しているツールチップの要素(出していなければ空)
+- `node target() const noexcept` — 説明している(待っている)要素
+- `bool after_layout() override` — 並べた大きさから場所を決める(document が呼ぶ)
 
 <a id="ne-ui-ui_root-h"></a>
 
@@ -3812,15 +4244,23 @@ struct bind_counts
 ui::checkbox flag( doc, input, parent, "影を落とす" );
 ui::number_field speed( doc, input, parent, { .min = 0, .max = 100, .step = 0.1, .decimals = 2, .board = &clipboard } );
 ui::dropdown mode( doc, input, root, parent, { "オフ", "オン" } );
+ui::radio_group quality( doc, input, parent, { "低い", "ふつう", "高い" } );
+ui::tabs pages( doc, input, parent, { "画面", "音" } );   // 中身は pages.page( 0 ) の子に作る
+ui::slider volume( doc, input, parent, { .min = 0, .max = 100, .step = 5 } );
+ui::progress_bar loading( doc, parent );   // 見せるだけ(process() は無い): loading.set_value( 0.4f );
 // 毎フレーム、interaction::process() の後、document::update() の前に(入力は作るときに渡した interaction から読む)
 flag.process();    if( flag.changed() ) …flag.checked()…
 speed.process();   if( speed.changed() ) …speed.value()…
 mode.process();    if( mode.changed() ) …mode.selected()…
+quality.process(); if( quality.changed() ) …quality.selected()…
+pages.process();   if( pages.changed() ) …pages.selected()…   // ページの出し入れは tabs がする
+volume.process();  if( volume.changed() ) …volume.value()…
 ```
 
 - 見た目は組み込みのスタイルシート(ウィジェットのレイヤー)。アプリのスタイルシートで上書きできる(クラスは各ウィジェットの説明)
 - changed() は人が変えたフレームだけ。set_…() で書いても changed() にならない(値をコピー直すのに使う)
 - set_enabled( false ) で止める(:disabled。薄く描き、カーソルを変えず、入力を受けない。process() は呼んだままでよい)
+- 確かめる窓は ne/ui/confirm_dialog.h、要素の説明は ne/ui/tooltip.h
 - document と interaction はこれより長く生きること(ウィジェットを消すと作った要素も消える)。dropdown のメニューは ui_root のポップアップのレイヤーに出す
 
 ### `ne::ui::checkbox`(クラス)
@@ -3837,6 +4277,50 @@ class checkbox final : non_copyable
 - `void set_checked( bool on )` — チェックを書く(changed() にはならない)
 - `bool enabled() const noexcept` — 止めていない
 - `void set_enabled( bool on )` — 止める・戻す
+- `void process()` — 入力を読む(毎フレーム)
+- `bool changed() const noexcept` — このフレームに人が変えた
+
+### `ne::ui::radio_group`(クラス)
+
+```cpp
+class radio_group final : non_copyable
+```
+
+ラジオボタンの組: 並んだ選択肢から 1 つだけ選ぶ(.ne-radio-group > .ne-radio > .ne-radio-circle > .ne-radio-dot、.ne-radio-label。選んでいるものは .checked)。押すか、フォーカスで決定のボタンで選ぶ。横に並べるなら .ne-radio-group に flex-direction: row を書く
+
+- `radio_group( document& doc, interaction& input, node parent, std::span<const std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — document・入力・親の要素を受け取って作る
+- `radio_group( document& doc, interaction& input, node parent, std::initializer_list<std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — 同じ({ "a", "b" } と書ける)
+- `node box() const noexcept` — 全体の要素
+- `node item( u32 index ) const noexcept` — 選択肢の要素
+- `u32 item_count() const noexcept` — 選択肢の数
+- `u32 selected() const noexcept` — 選んでいる番号
+- `void set_selected( u32 index )` — 選ぶ(changed() にはならない)。範囲の外なら、どれも選んでいない見た目になる
+- `bool enabled() const noexcept` — 全体を止めていない
+- `void set_enabled( bool on )` — 全体を止める・戻す
+- `void set_item_enabled( u32 index, bool on )` — 選択肢ごとに止める・戻す(選んでいるものを止めても、選んだまま)
+- `void process()` — 入力を読む(毎フレーム)
+- `bool changed() const noexcept` — このフレームに人が変えた
+
+### `ne::ui::tabs`(クラス)
+
+```cpp
+class tabs final : non_copyable
+```
+
+タブ: 見出しを押すと、そのページだけを出す(.ne-tabs > .ne-tab-bar > .ne-tab > .ne-tab-label と、.ne-tab-page。選んでいる見出しとページは .selected)。中身は page( 番号 ) の子に作る(隠している間も要素は残る)。見出しは決定のボタンでも選べる。ゲームパッドの LB・RB などで順に替えるには step() を呼ぶ
+
+- `tabs( document& doc, interaction& input, node parent, std::span<const std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — document・入力・親の要素を受け取って作る
+- `tabs( document& doc, interaction& input, node parent, std::initializer_list<std::string> labels, u32 selected = 0, const layout_style& layout = {} )` — 同じ({ "a", "b" } と書ける)
+- `node box() const noexcept` — 全体の要素
+- `node tab( u32 index ) const noexcept` — 見出しの要素
+- `node page( u32 index ) const noexcept` — ページの要素(中身の親)
+- `u32 page_count() const noexcept` — ページの数
+- `u32 selected() const noexcept` — 出しているページの番号
+- `void set_selected( u32 index )` — 出すページを替える(changed() にはならない。範囲の外なら何もしない)
+- `void set_label( u32 index, std::string_view label )` — 見出しの文字を替える
+- `bool tab_enabled( u32 index ) const noexcept` — 見出しを止めていない
+- `void set_tab_enabled( u32 index, bool on )` — 見出しを止める・戻す(止めた見出しは押せず、step() も飛ばす)
+- `void step( int direction )` — 正なら次、負なら前のページへ(端で反対の端に回る)。process() の後に呼ぶ。人の操作とみなし、changed() になる
 - `void process()` — 入力を読む(毎フレーム)
 - `bool changed() const noexcept` — このフレームに人が変えた
 
@@ -3894,6 +4378,51 @@ class dropdown final : non_copyable
 - `void set_enabled( bool on )` — 使えるかを変える(止めると開いているメニューも閉じる)
 - `void process()` — 入力を読む(毎フレーム)
 - `bool changed() const noexcept` — このフレームに人が変えた
+
+### `ne::ui::slider_options`(構造体)
+
+```cpp
+struct slider_options
+```
+
+スライダーの設定
+
+- `double min = 0.0` — 最小
+- `double max = 1.0` — 最大
+- `double step = 0.0` — 値の刻み(min から数える。0 なら刻まない)
+- `double key_step = 0.0` — キー・ゲームパッドの左右で 1 回に動く量(0 なら step、それも 0 なら範囲の 1/20)
+
+### `ne::ui::slider`(クラス)
+
+```cpp
+class slider final : non_copyable
+```
+
+スライダー(.ne-slider > .ne-slider-track > .ne-slider-fill、.ne-slider-thumb。つかんでいる間は .dragging)。押した所の値になり、押したまま動かして変える。フォーカスがあれば左右のキー・十字キー・スティックで変える。値は min〜max に収める
+
+- `slider( document& doc, interaction& input, node parent, const slider_options& options = {}, const layout_style& layout = {} )` — document・入力・親の要素を受け取って作る
+- `node box() const noexcept` — 全体の要素
+- `double value() const noexcept` — 値
+- `void set_value( double number )` — 値を書く(つかんでいる間は人の値を優先して無視する)
+- `bool enabled() const noexcept` — 止めていない
+- `void set_enabled( bool on )` — 使えるかを変える(止めるとつかむのもやめる)
+- `void process()` — 入力を読む(毎フレーム)
+- `bool changed() const noexcept` — このフレームに人が変えた
+- `bool dragging() const noexcept` — つかんで値を変えている
+
+### `ne::ui::progress_bar`(クラス)
+
+```cpp
+class progress_bar final : non_copyable
+```
+
+進み具合の棒(.ne-progress > .ne-progress-fill)
+
+- `progress_bar( document& doc, node parent, const layout_style& layout = {} )` — document・親の要素を受け取って作る(見せるだけなので入力は要らない)
+- `node box() const noexcept` — 全体の要素
+- `node fill() const noexcept` — 進んだ分(幅が %)
+- `float value() const noexcept` — 進み具合(0〜1)
+- `void set_value( float fraction )` — 0〜1(外なら収める)
 
 ### 関数・定数・型の別名・マクロ
 
@@ -4045,7 +4574,7 @@ view.parameters.set( ui::world_ui_panels{ packet.world_ui.panels() } );   // 描
 - カーソルの光線が一番近くで当たった板(四角の中、max_distance の中、blocking_distance より手前)にポインタを渡す。板の interaction には、当たった点を板の座標(document の物理ピクセル)にしたポインタの入力が届く。ほかの板には「外にいる」入力を渡す(乗っている状態が外れる)。
 - 押したまま(interaction::capturing())の板には、離すまで、光線と板の平面の交わりを渡し続ける(外へ出ても)。
 - キーボード・文字・ゲームパッドの入力は、最後に押した板(focused())だけに渡す。何も無い所を押すとどの板にも渡さない。
-- 文字の入力フィールド(world_panel::text_fields。板の interaction で作る): 板の interaction の後に text_field::process() を呼び、update() で document::update() → document::paint()(入力フィールドのキャレット・選択は document_component として重なる)。IME の候補ウィンドウは text_input_area()(キャレットを画面へコピーした四角)を window::set_text_input() に渡す。変換中のままフォーカスが外れたフィールドはそのフィールドに確定するので、committed_composition() なら window::cancel_composition() を呼ぶ。
+- 文字の入力フィールド(world_panel::text_fields。板の interaction で作る): 板の interaction の後に text_field::process() を呼び、update() で document::update() → document::paint()(入力フィールドのキャレット・選択は document_component として重なる)。IME の候補ウィンドウは text_input_area()(キャレットを画面に投影した四角)を window::set_text_input() に渡す。変換中のままフォーカスが外れたフィールドはそのフィールドに確定するので、committed_composition() なら window::cancel_composition() を呼ぶ。
 - 画面の UI がポインタを使っている間(pointer_available = false)は、どの板にもポインタを渡さない。物に隠れた板に当てないときは、アプリが光線の当たる物までの距離(物理の raycast など)を blocking_distance に渡す。
 
 ### `ne::ui::world_ui_frame`(クラス)
@@ -4085,7 +4614,7 @@ class world_ui final : non_copyable
 - `void process( entt::registry& registry, const world_camera& camera, const world_ui_input& in )` — 板を並べ、入力を渡す(ゲームスレッド。毎フレーム)
 - `void update( entt::registry& registry, const world_camera& camera, float delta_time, world_ui_frame& frame )` — 板を置き、見える板の document を並べ(update)、frame に描く。frame は初めに空にする
 - `bool wants_text_input() const noexcept` — キーボードを渡す板の入力フィールドにフォーカスがある(IME を有効にする)
-- `std::optional<rect> text_input_area() const noexcept` — その入力フィールドのキャレットを画面へコピーして囲んだ四角(物理ピクセル。update() の後)。IME の候補ウィンドウの位置に使う
+- `std::optional<rect> text_input_area() const noexcept` — その入力フィールドのキャレットを画面に投影して囲んだ四角(物理ピクセル。update() の後)。IME の候補ウィンドウの位置に使う
 - `bool committed_composition() const noexcept` — このフレームの process() で、変換中のままフォーカスが外れて確定した入力フィールドがあった
 - `entt::entity hovered() const noexcept` — ポインタを渡している板(押したままの板も)
 - `entt::entity focused() const noexcept` — キーボードの入力を渡す板

@@ -1,4 +1,4 @@
-ne launcher v0.2.0
+ne launcher v0.3.0
 ==================
 
 The ne launcher creates game projects for the ne game engine, builds them,
@@ -103,7 +103,7 @@ and the *.OFL.txt files in editor\fonts.
 
 ======================================================================
 
-ne ランチャー v0.2.0
+ne ランチャー v0.3.0
 ====================
 
 ne ランチャーは、ゲームエンジン ne のゲームのプロジェクトを作り、ビルドし、
@@ -130,7 +130,7 @@ ne ランチャーは、ゲームエンジン ne のゲームのプロジェク�
   ne_launcher.exe   ランチャー
   D3D12\            DirectX 12 Agility SDK のランタイム
   editor\fonts\     UI のフォント(Noto Sans)と、そのライセンス(*.OFL.txt)。
-                    新しいプロジェクトのフォントも、ここから写します。
+                    新しいプロジェクトのフォントも、ここからコピーします。
   shaders\          コンパイル済みのシェーダー
 
 これらは同じフォルダに置いたままにしてください。インストールは要りません。

@@ -507,6 +507,22 @@ HLSL の row_major float3x4 に渡すアフィン変換(4x4 の上3行、行ご�
 
 - `float rows[ 3 ][ 4 ]` — 3 行 × 4 列の値
 
+### `ne::math::box`(構造体)
+
+```cpp
+struct box
+```
+
+軸に沿った箱(最小の角と最大の角)
+
+- `glm::vec3 min = glm::vec3( 0.0f )` — 最小の角
+- `glm::vec3 max = glm::vec3( 0.0f )` — 最大の角
+- `glm::vec3 center() const noexcept` — 中心
+- `float radius() const noexcept` — 外接球の半径
+- `glm::vec3 corner( u32 index ) const noexcept` — 8 つの角の index 番目(index の 1・2・4 のビットが立っていれば、x・y・z は max の側)
+- `bool overlaps( const box& other ) const noexcept` — 内側が重なる(面が接するだけなら重ならない)
+- `box merged( const box& other ) const noexcept` — 両方を囲む箱
+
 ### `ne::math::frustum`(構造体)
 
 ```cpp
@@ -525,8 +541,9 @@ struct frustum
 - `inline float damp_log( float value, float target, float delta_time, float time_constant ) noexcept` — 正の値を対数で近づける(拡大率や距離: 大きくするのも小さくするのも同じ速さに見える)
 - `inline glm::mat4 perspective_reversed_z( float fovy_radians, float aspect, float near_z )` — 右手系・reversed-Z・遠方無限の透視投影。ビュー空間の z = -near_z で深度 1、無限遠で深度 0 になる(深度テストは GREATER_EQUAL)。
 - `inline glm::mat4 perspective_reversed_z( float fovy_radians, float aspect, float near_z, float far_z )` — 右手系・reversed-Z の、遠い面のある透視投影(点光源・スポットライトのシャドウマップ)。ビュー空間の z = -near_z で深度 1、z = -far_z で深度 0
-- `inline glm::mat4 crop_matrix( glm::vec2 origin, glm::vec2 size, glm::vec2 viewport )` — 画面の長方形(ピクセル。左上が原点、y は下向き)だけを [-1, 1] にコピーする行列。射影の前に掛けると、その長方形を描く先いっぱいに描ける(gluPickMatrix の長方形版。1 ピクセルなら picking の行列)
+- `inline glm::mat4 crop_matrix( glm::vec2 origin, glm::vec2 size, glm::vec2 viewport )` — 画面の長方形(ピクセル。左上が原点、y は下向き)だけを [-1, 1] に移す行列。射影の前に掛けると、その長方形を描く先いっぱいに描ける(gluPickMatrix の長方形版。1 ピクセルなら picking の行列)
 - `inline affine_rows to_affine_rows( const glm::mat4& m )` — 4x4 の行列を、上 3 行の affine_rows にする
+- `inline box transform_box( const glm::mat4& m, const box& b ) noexcept` — 箱 b を行列 m で移し、それを囲む軸に沿った箱にする(8 つの角を移して囲む)
 - `inline float halton( u32 index, u32 base )` — Halton 列の index 番目(1 から)。base は素数。0〜1 に一様に散らばる(TAA のジッターなど)
 - `inline frustum extract_frustum( const glm::mat4& view_projection )` — ビュー射影行列(clip = M * world)から視錐台の平面を取り出す(Gribb-Hartmann)。reversed-Z(近くが 1、遠くが 0)の深度範囲を前提にする。遠方無限の射影では遠平面が退化するので、常に内側になる平面 (0, 0, 0, 1) にする
 

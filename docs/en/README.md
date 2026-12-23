@@ -68,9 +68,9 @@ All ne files use lowercase extensions starting with `.n` (`ne/asset/extensions.h
 | `.nss` | UI style sheet | `.nsound` | Sound (converted) |
 | `.ntxt` | UI text table | `.nfont` | Font (converted) |
 | `.ninput` | Input bindings | `.nibl` | Ambient lighting (converted) |
-| `.nrp` | Render pipeline | `.nprobes` / `.nbrick` | Light probe index / brick |
+| `.nrp` | Render pipeline | `.nddgi` / `.nddgibrick` | DDGI index / brick |
 | `.nrs` | Runtime settings | `.nlmap` | Lightmap |
-| | | `.nnav` | NavMesh |
+| `.nirvol` | Irradiance volume | `.nnav` | NavMesh |
 
 ## How this reference is organized
 

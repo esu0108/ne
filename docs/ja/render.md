@@ -28,6 +28,8 @@
 - [`ne/render/atmosphere.h`](#ne-render-atmosphere-h) — 空と大気(ne.atmosphere)の値
 - [`ne/render/blackboard.h`](#ne-render-blackboard-h) — 描画の機能どうしでリソースを受け渡すブラックボード
 - [`ne/render/builtin_features.h`](#ne-render-builtin_features-h) — 組み込みの描画の機能の種類
+- [`ne/render/ddgi.h`](#ne-render-ddgi-h) — DDGI(実行時に更新するプローブの間接光)
+- [`ne/render/ddgi_planner.h`](#ne-render-ddgi_planner-h) — DDGI の置き場とベイクの計画
 - [`ne/render/depth_of_field.h`](#ne-render-depth_of_field-h) — 被写界深度(カメラのレンズとぼけの大きさ)
 - [`ne/render/environment.h`](#ne-render-environment-h) — 環境光(IBL)
 - [`ne/render/environment_bake.h`](#ne-render-environment_bake-h) — CPU で環境光を作る
@@ -36,8 +38,7 @@
 - [`ne/render/gpu_scene.h`](#ne-render-gpu_scene-h) — 常駐描画シーン(差分だけを GPU に書く)
 - [`ne/render/gpu_texture.h`](#ne-render-gpu_texture-h) — GPU に転送したテクスチャと、その読み込み
 - [`ne/render/indirect_renderer.h`](#ne-render-indirect_renderer-h) — GPU 駆動の描画(カリングと ExecuteIndirect)
-- [`ne/render/light_probe_planner.h`](#ne-render-light_probe_planner-h) — ライトプローブの置き場とベイクの計画
-- [`ne/render/light_probes.h`](#ne-render-light_probes-h) — ライトプローブ(DDGI)
+- [`ne/render/irradiance_volume.h`](#ne-render-irradiance_volume-h) — 照度のボリューム(動的な物のベイクした間接光)
 - [`ne/render/lightmap_atlas.h`](#ne-render-lightmap_atlas-h) — ライトマップのアトラス
 - [`ne/render/lightmaps.h`](#ne-render-lightmaps-h) — ライトマップ(静的な物の間接光)
 - [`ne/render/local_lights.h`](#ne-render-local_lights-h) — 点光源とスポットライト
@@ -135,8 +136,6 @@ CPU の透過率・多重散乱の表(GPU の表と同じ大きさ・割り付�
 
 ブラックボード: render_feature どうしがリソースを受け渡すための、名前付きの型付きスロット。
 
-- CPU の値のスロット(`rg_value_slot<T>`): GPU のリソースではなく、後の機能が CPU で使う値(影のカスケードの行列など)を渡す。`set( slot, value )` で書き、`find( slot )` で読む(無いか型が違えば nullptr)。フレームの終わりまで有効
-
 スロットの「名前・形式・意味」は公開の仕様(ne/render/slots.h)。組み込みの機能を置き換えるときは、元と同じスロットに同じ仕様のリソースを書けば、前後の機能はそのまま動く。
 
 - set():  書く。形式が仕様と違えばエラー(どの機能かはグラフのスコープで分かる)
@@ -154,6 +153,8 @@ CPU の透過率・多重散乱の表(GPU の表と同じ大きさ・割り付�
 
 get() は add_pass() の setup の外で呼ぶこと(既定値のパスを追加することがあるため)。
 
+CPU の値のスロット(rg_value_slot<T>): GPU のリソースではなく、後の機能が CPU で使う値(影のカスケードの行列など)を渡す。値は書いた機能が作ってコピーし、フレームの終わり(reset())まで有効。無ければ find() が nullptr を返す。
+
 ### `ne::render::rg_slot`(クラステンプレート)
 
 ```cpp
@@ -167,6 +168,16 @@ template <class Handle> struct rg_slot
 - `bool optional = false` — 無くてもよい(get() が失敗しない)
 - `std::array<float, 4> default_value = { 0.0f, 0.0f, 0.0f, 0.0f }` — 任意のスロットで、テクスチャが書かれていないときに作るテクスチャの値
 - `bool accepts( rhi::format format ) const noexcept` — 形式を受け付ける
+
+### `ne::render::rg_value_slot`(クラステンプレート)
+
+```cpp
+template <class T> struct rg_value_slot
+```
+
+CPU の値のスロット(名前と型。値の意味はスロットを定義するヘッダーが決める)
+
+- `std::string_view name`
 
 ### `ne::render::rg_blackboard`(クラス)
 
@@ -187,6 +198,8 @@ class rg_blackboard final : non_copyable
 - `rg_texture find( const rg_slot<rg_texture>& slot ) const noexcept` — テクスチャを探す(無ければ無効)
 - `rg_buffer find( const rg_slot<rg_buffer>& slot ) const noexcept` — バッファを探す(無ければ無効)
 - `rg_acceleration_structure find( const rg_slot<rg_acceleration_structure>& slot ) const noexcept` — 加速構造を探す(無ければ無効)
+- `template <class T> void set( const rg_value_slot<T>& slot, T value )` — CPU の値を書く・読む(同じ名前の値は置き換える。名前が同じで型が違えば find() は nullptr)
+- `template <class T> const T* find( const rg_value_slot<T>& slot ) const noexcept`
 - `template <class Handle> bool contains( const rg_slot<Handle>& slot ) const noexcept` — スロットに値がある
 
 #### `entry`(構造体)
@@ -227,10 +240,11 @@ registry.add( ne::render::builtin::lighting );   // "ne.lighting"
 - `extern const feature_type gtao` — ne.gtao: 画面空間のアンビエントオクルージョン(GTAO)
 - `extern const feature_type light_clusters` — ne.light_clusters: 点光源・スポットライトを視錐台のクラスタに振り分ける
 - `extern const feature_type local_shadows` — ne.local_shadows: 点光源・スポットライトの影(アトラス)
-- `extern const feature_type light_probes` — ne.light_probes: ライトプローブ(拡散の間接光)のベイクと配置(render/light_probes.h)
+- `extern const feature_type ddgi` — ne.ddgi: DDGI(拡散の間接光)のベイクと配置(render/ddgi.h)
 - `extern const feature_type lightmaps` — ne.lightmaps: ライトマップのベイク(render/lightmaps.h)
+- `extern const feature_type irradiance_volume` — ne.irradiance_volume: 照度のボリュームを GPU に置く(render/irradiance_volume.h)
 - `extern const feature_type reflections` — ne.reflections: レイトレーシングのスペキュラ反射(DXR 1.1)
-- `extern const feature_type lighting` — ne.lighting: GBuffer から光を求める(平行光源・点光源・環境光・ライトプローブ)
+- `extern const feature_type lighting` — ne.lighting: GBuffer から光を求める(平行光源・点光源・環境光・DDGI)
 - `extern const feature_type forward` — ne.forward: 1 パスで描いて光を求める(GBuffer なし。平行光源と環境光だけ)
 - `extern const feature_type environment_background` — after_lighting / post_process ne.environment_background: 何も描かれていない所に環境のキューブマップ
 - `extern const feature_type atmosphere` — ne.atmosphere: 空と大気(Hillaire 2020。render/atmosphere.h)
@@ -252,11 +266,535 @@ registry.add( ne::render::builtin::lighting );   // "ne.lighting"
 - `extern const feature_type debug_ambient_occlusion` — デバッグ表示 ne.debug.ambient_occlusion: アンビエントオクルージョンを灰色で見せる
 - `extern const feature_type debug_motion_vectors` — ne.debug.motion_vectors: 画面空間の動き(モーションベクトル)の大きさを色で見せる
 - `extern const feature_type debug_light_clusters` — ne.debug.light_clusters: ピクセルのクラスタの光源の数を色で重ねる
-- `extern const feature_type debug_light_probes` — ne.debug.light_probes: ライトプローブを球で見せる
+- `extern const feature_type debug_ddgi` — ne.debug.ddgi: DDGI のプローブを球で見せる
 - `extern const feature_type debug_circle_of_confusion` — ne.debug.circle_of_confusion: ぼけの大きさを色で見せる
 - `extern const feature_type debug_raytrace` — ne.debug.raytrace: カメラから光線をシーンの TLAS に飛ばし、当たった面を見せる
 - `extern const feature_type debug_reflections` — ne.debug.reflections: ne.reflections の途中のデータを見せる
 - `void register_builtin_features( feature_registry& registry )` — 組み込みの機能をすべて登録する(エディタのツールの ne.pick・ne.outline も。UI の ne.ui は ui::feature で別に足す。すべての機能が実行ファイルに入る)。アプリは app::register_builtin_features()(ne.ui も足す)
+
+<a id="ne-render-ddgi-h"></a>
+
+## `ne/render/ddgi.h`
+
+DDGI(ディフューズの間接光)。ボリューム(scene::ddgi_volume)の中に等間隔に並べたプローブが、照度 ÷ π と周りの面までの距離をオクタヘドラルの小さなマップで持つ(並びは ne/interop/ddgi.h)。ne.lighting がピクセルごとに近くの 8 個を、三線形 × 面の裏を下げる重み × 距離のマップによる見え方(チェビシェフ)で混ぜる(壁の向こうの光が漏れない。ボリュームの外と端は環境光へなめらかに戻す)。
+
+- 間隔は自動: GPU のバッファ(max_probes)を最大まで使う間隔を、すべてのボリュームから 1 つ決める(ddgi_spacing()。ボリュームごとに、カメラの周り stream_distance の中に入りうるブリックの数で数える。min_spacing より細かくはしない)。ボリュームを足す・動かす・大きさを変えると間隔が変わり、すべてをベイクし直す。
+- プローブは 4³ のブリックに分け、カメラから stream_distance までのブリックだけを GPU に置く(近い順。バッファのスロットに入らない遠いものは置かない。離れたら stream_distance × unload_ratio で外す)。ファイルのブリック(.nddgibrick)は置くときに読み込み、読み終わったら数フレームに分けて送る。読み込んでいないブリックは、インデックスの粗い代わり(ブリックの平均の照度)を使い、読み込んだら fade_time かけてプローブに移る。外したブリックはスロットに値を残して待機させ(空きが無くなったら古い順に取り上げる)、戻ってきたら送り直さずに使う。ファイルと値が違うブリックは外したときに読み戻して CPU に残し(cache_bytes まで)、また置くときの初めの値にする(値の優先順: 待機のスロット → CPU → ファイル → ベイク)。読み戻した値から粗い代わりも作り直す。
+- 初めの値はインデックス(.nddgi。ddgi_data)のボリュームと形が同じならファイルの値、違えば(まだベイクしていない)GPU でベイクする(bounces 回。2 回目からは前の結果で照らす)。
+- 静的な物の変化は gpu_scene::changes() のエンティティだけを調べ(マーカーはエンティティごとに覚える)、変化の近くのブリックだけを比べ直す(静的な物はワールドの格子で引ける。変化 1 回の費用は周りのブリックの数ほど)。自動で見分けられない変化は ddgi_invalidations(アプリは frame_packet::parameters に入れる)で範囲を知らせる。
+- 実行中に描き直すのは、静的な物(instance_flag_static)が足された・消された・動いたとき(その物の近く(influence_distance)のプローブ)と、太陽・環境光が変わったとき(置いているブリックすべて。bounces 回)。1 フレームに max_updates 個ずつ、カメラに近いブリックから。環境マップの読み込み中はベイクしない(読み終わってから比べる)。
+- ボリュームの mode が dynamic なら、光が変わってもベイクし直さず、光が変わっている間とその後しばらく(前の値の残りが 5% を下回るまで)、ベイクの終わったプローブを近い順に撮り直して前の値と混ぜる(1 − hysteresis だけ新しい値。ベイクの残りがあればそれが先)。静的な物の変化はどちらも近くをベイクし直す(置き換え)。静的な物は境界球(1 mm 単位)と中身のハッシュ(配置・回転・メッシュ・マテリアル・テクスチャ・影を落とすか)で見分ける。ファイルにはベイクしたときの静的な物を書いておき、「ファイルにあり、今は無い物」は、シーンの静的な物がそろうまでは消えたことにしない(シーンの読み込み中に描き直さない)。そろった後は消えた(動いた・変わった元)として近くをベイクし直す。
+- ベイク(ne.ddgi): プローブの周りの全方向の静的な物を見て(自己発光 + 太陽 × 影 + ディフューズ × 今のプローブ/環境光)、照度と距離のマップにする。何も見えない向きは環境マップ(無ければ半球の環境光)。見方は 2 つ(ddgi_bake_settings):レイ(DXR 1.1。scene_tlas_complete があるとき。太陽の影は影のレイ)と、ラスター(キューブの 6 面に描く。太陽の影はベイク専用の影のマップ。置いているブリックを shadow_margin 広げて囲む正射影に、静的な物だけを描き、太陽の向き・静的な物・範囲が変わったときだけ描き直す)。どちらもメインのカメラによらない。初めのベイクと静的な物が変わったときは、先に relocation_passes 回、プローブを壁や床の外・表面から離れた所へ動かす(再配置。ずれはセルの短い辺の 0.45 倍まで)。それでも裏面が多く見えるプローブは「中にある」として使わない。
+- ボリュームの大きさは各軸 0.01 以上の絶対値にそろえる。配置の行列が壊れている(行列式がほぼ 0・有限でない)ボリュームは使わない。
+- ピクセルからボリュームを探すのはワールドの格子(各軸 32 セルまで。セルに 4 つのボリュームまで)で 1 回。ボリュームは max_ddgi_volumes 個まで。
+
+使い方: シーンに scene::ddgi_volume を置き、パイプラインの after_opaque に ne.ddgi を ne.lighting より前に置く(太陽の影は自分で持つので、ne.directional_shadows の後でなくてよい)。ベイクの結果は view.parameters の ddgi_readback で読み戻せる(数フレーム後の view_outputs の ddgi_snapshots。ne_editor の editor::save_ddgi() で .nddgi に書く。置いていないブリックは前のファイルの値を残す)。どのブリックをどこに置き、どのプローブをいつベイクするかは ne/render/ddgi_planner.h(ne.ddgi が使う)。
+
+### `ne::render::ddgi_data`(構造体)
+
+```cpp
+struct ddgi_data
+```
+
+ボリュームのインデックス(.nddgi の変換後。asset::file_assets で読む。CPU だけ)
+
+- `guid id` — アセットの GUID
+- `asset::ddgi_format::volume_info info = {}` — ボリュームの情報
+- `std::vector<asset::ddgi_format::brick_entry> bricks` — 値のあるブリックの一覧(番号の小さい順)
+- `glm::uvec3 counts() const noexcept` — プローブの数(xyz)
+- `glm::vec3 size() const noexcept` — ボリュームの大きさ(m)
+- `glm::mat4 world() const noexcept` — ワールド行列
+- `const asset::ddgi_format::brick_entry* find( u32 brick ) const noexcept` — ブリックを探す(無ければ nullptr)
+- `static constexpr std::string_view asset_type = "ddgi"` — 一覧(asset_manifest.txt)でのアセットの種類の名前(asset::file_assets が種類の確認に使う)
+- `static constexpr std::string_view label = "DDGI"`
+- `static result<ddgi_data> load( std::vector<std::byte> file, const guid& asset_id )` — 変換済みのファイルを検証して読む
+
+### `ne::render::ddgi_brick`(構造体)
+
+```cpp
+struct ddgi_brick
+```
+
+1 つのブリック(.nddgibrick)
+
+- `guid id` — アセットの GUID
+- `u32 index = 0` — ブリックの番号
+- `std::vector<std::byte> probes` — ブリックのプローブの値(brick_bytes バイト。GPU のバッファと同じ並び)
+- `std::vector<asset::ddgi_format::static_signature> statics` — このブリックに効く静的な物
+- `std::optional<asset::ddgi_format::lighting_info> lighting` — ベイクしたときの太陽と環境
+- `static constexpr std::string_view asset_type = "ddgi_brick"` — アセットの種類の名前
+- `static constexpr std::string_view label = "DDGI のブリック"`
+- `static result<ddgi_brick> load( std::vector<std::byte> file, const guid& asset_id )` — 変換済みのファイルを検証して読む
+
+### `ne::render::ddgi_volume`(構造体)
+
+```cpp
+struct ddgi_volume
+```
+
+1 つのボリューム(app::ddgi_volumes_from() が scene::ddgi_volume から作る)
+
+- `u64 key = 0` — ボリュームを見分ける値(エンティティ)。同じボリュームはフレームをまたいで同じ値
+- `glm::mat4 world = glm::mat4( 1.0f )` — ボリュームのローカル([-size/2, size/2])→ ワールド
+- `glm::vec3 size = glm::vec3( 1.0f )` — 大きさ(m)
+- `ddgi_mode mode = ddgi_mode::baked` — ボリュームの更新のしかた(baked / dynamic。変えるとベイクを初めからやり直す)
+- `ddgi_asset probes` — インデックス(空・失敗ならベイクする。読み込み中はボリュームを使わない)
+
+### `ne::render::ddgi_volumes`(構造体)
+
+```cpp
+struct ddgi_volumes
+```
+
+view.parameters に入れる型
+
+- `std::vector<ddgi_volume> volumes` — ボリューム(先頭から max_ddgi_volumes 個まで使う)
+- `ddgi_brick_assets* bricks = nullptr` — ブリックを読み込む(無ければファイルのブリックも GPU でベイクする)
+
+### `ne::render::ddgi_readback`(構造体)
+
+```cpp
+struct ddgi_readback
+```
+
+ベイクした値を読み戻す要求(view.parameters に入れる。request が 0 なら無し)
+
+- `u64 request = 0` — 頼みの番号
+
+### `ne::render::ddgi_region`(構造体)
+
+```cpp
+struct ddgi_region
+```
+
+自動では見分けられない変化(実行中のマテリアルの値など)を知らせる: 範囲の近く(influence_distance)のプローブをベイクし直す(view.parameters に入れる。置いているブリックは範囲の近くを、置いていないブリックは後でファイルから置くときにブリックごと)
+
+- `glm::vec3 center = glm::vec3( 0.0f )` — 中心
+- `float radius = 0.0f` — 半径(m)
+
+### `ne::render::ddgi_invalidations`(構造体)
+
+```cpp
+struct ddgi_invalidations
+```
+
+DDGI を描き直す範囲の知らせ(view.parameters に入れる)
+
+- `std::vector<ddgi_region> regions` — ベイクし直す範囲
+
+### `ne::render::ddgi_bake`(構造体)
+
+```cpp
+struct ddgi_bake
+```
+
+ボリュームの全体をベイクして読み戻す要求(view.parameters に入れる。新しい request を入れたフレームに始める。0 なら無し)。カメラによらずボリュームのすべてのブリックを置いてベイクし、終わったブリックから ddgi_bake_results で返す。ボリュームがスロットの bake_slot_ratio(3/4)に入れば全部を同時に置き(今と同じ品質)、入らなければ組に分ける: 1 巡目は bounces の 1 回目までをベイクして読み戻し(粗い代わりを作り直す)、2 巡目にその値から残りの bounces をベイクする(置いていない隣のブリックは粗い代わりで照らす)
+
+- `u64 request = 0` — 頼みの番号
+- `u64 key = 0` — ベイクするボリュームの識別子(ddgi_volume::key)
+
+### `ne::render::ddgi_brick_values`(構造体)
+
+```cpp
+struct ddgi_brick_values
+```
+
+1 つのブリックの値(GPU と同じ並び)と、写っている静的な物、ベイクに使った光
+
+- `u32 index = 0` — ブリックの番号
+- `std::vector<std::byte> probes` — ブリックのプローブの値(brick_bytes バイト)
+- `std::vector<asset::ddgi_format::static_signature> statics` — 写っている静的な物
+- `std::optional<asset::ddgi_format::lighting_info> lighting` — ベイクに使った光
+
+### `ne::render::ddgi_volume_values`(構造体)
+
+```cpp
+struct ddgi_volume_values
+```
+
+1 つのボリュームの形とブリックの値(ne_editor の editor::save_ddgi() が .nddgi に書く)
+
+- `asset::ddgi_format::volume_info info = {}` — ボリュームの形(counts・size・world・spacing)
+- `std::vector<ddgi_brick_values> bricks` — ブリックの値(番号の小さい順)
+
+### `ne::render::ddgi_snapshot`(構造体)
+
+```cpp
+struct ddgi_snapshot
+```
+
+ddgi_readback の結果: 1 つのボリュームの、GPU に置いていてベイクの終わったブリック
+
+- `u64 request = 0` — 頼みの番号
+- `u64 key = 0` — ボリュームの識別子
+- `std::optional<ddgi_volume_values> values` — ボリュームの値(置いているブリックのベイクがまだ終わっていなければ無し)
+
+### `ne::render::ddgi_snapshots`(構造体)
+
+```cpp
+struct ddgi_snapshots
+```
+
+view_outputs に出る型(要求ごとに、使っていたボリュームの数だけ)
+
+- `std::vector<ddgi_snapshot> snapshots` — ボリュームごとの結果
+
+### `ne::render::ddgi_bake_result`(構造体)
+
+```cpp
+struct ddgi_bake_result
+```
+
+全体のベイク(ddgi_bake)の結果: このフレームに終わったブリックと、進み具合
+
+- `u64 request = 0` — 頼みの番号
+- `u64 key = 0` — ボリュームの識別子
+- `ddgi_volume_values values` — ボリュームの値(bricks はこのフレームに終わったブリックだけ)
+- `u32 total = 0` — ボリュームのブリックの数
+- `u32 done = 0` — 終わったブリックの数(これまでの合計)
+- `bool finished = false` — 最後の結果(すべてのブリックが終わった)
+- `bool failed = false` — 失敗した(ボリュームが無くなった・形が変わった)
+
+### `ne::render::ddgi_bake_results`(構造体)
+
+```cpp
+struct ddgi_bake_results
+```
+
+view_outputs に出る型
+
+- `std::vector<ddgi_bake_result> results` — 結果
+
+### `ne::render::ddgi_lighting`(構造体)
+
+```cpp
+struct ddgi_lighting
+```
+
+ベイクに使う光(太陽と環境光)。変われば、置いているブリックをベイクし直す
+
+- `glm::vec3 sun_direction = glm::vec3( 0.0f, -1.0f, 0.0f )` — 太陽の光が進む向き
+- `glm::vec3 sun_illuminance = glm::vec3( 0.0f )` — 太陽の照度(RGB)
+- `glm::vec3 sky_ambient = glm::vec3( 0.0f )` — 空の環境光(RGB)
+- `glm::vec3 ground_ambient = glm::vec3( 0.0f )` — 地面の環境光(RGB)
+- `guid environment` — 環境マップの GUID(無ければ空)
+- `float environment_intensity = 1.0f` — 環境マップの強さ
+- `float environment_rotation = 0.0f` — 環境マップの回転(ラジアン)
+- `static constexpr float direction_cos = 0.99996f` — 太陽の向きを同じとみなす cos の下限(約 0.5 度)
+- `static constexpr float relative_tolerance = 0.01f` — 明るさ・色・強さを同じとみなす差(大きい方の値に対する割合。0.01 で 1%)
+- `static constexpr float rotation_tolerance = 0.01f` — 環境マップの回転を同じとみなす差(ラジアン)
+- `bool matches( const ddgi_lighting& other ) const noexcept` — ベイクし直すほどの違いが無い
+- `asset::ddgi_format::lighting_info to_info() const noexcept` — ファイルに書く形にする
+- `static ddgi_lighting from( const asset::ddgi_format::lighting_info& info ) noexcept` — ファイルの形から作る
+
+### `ne::render::ddgi_ray_tracing`(列挙)
+
+```cpp
+enum class ddgi_ray_tracing : u8
+```
+
+ベイクにレイトレーシング(DXR 1.1)を使うか
+
+- `automatic` — スロット scene_tlas_complete(ne.scene_raytracing)があるフレームはレイ、無ければラスター(6 面を描く)
+- `off` — いつもラスター(6 面に描く)でベイクする
+
+### `ne::render::ddgi_raster_settings`(構造体)
+
+```cpp
+struct ddgi_raster_settings
+```
+
+ラスターのベイク(キューブの 6 面に描く)
+
+- `u32 max_updates = 8` — 1 フレームにベイクするプローブの数
+- `u32 face_size = 32` — キューブの 1 面の解像度(ピクセル。16 の倍数にそろえる)
+- `u32 shadow_resolution = 2048` — ベイク専用の影のマップの一辺(テクセル)
+- `float shadow_margin = 16.0f` — 影のマップがブリックの外を覆う広さ(メートル。プローブはボリュームの外の面も見る)
+
+### `ne::render::ddgi_ray_settings`(構造体)
+
+```cpp
+struct ddgi_ray_settings
+```
+
+レイのベイク(DXR 1.1)
+
+- `ddgi_ray_tracing mode = ddgi_ray_tracing::automatic` — レイでベイクするか(自動・いつも・しない)
+- `u32 max_updates = 32` — 1 フレームにベイクするプローブの数(レイは 6 面を描くより軽い)
+- `u32 rays_per_block = 1` — 区画(キューブの 6 面 × 16²)ごとのレイの数(1 なら 1 プローブ 1536 本)
+
+### `ne::render::ddgi_bake_settings`(構造体)
+
+```cpp
+struct ddgi_bake_settings
+```
+
+ベイクのしかた(ne.ddgi が使う。planner は ddgi_settings だけを読む)
+
+- `ddgi_raster_settings raster` — ラスタライズでのベイクの設定
+- `ddgi_ray_settings ray` — レイでのベイクの設定
+
+### `ne::render::ddgi_settings`(構造体)
+
+```cpp
+struct ddgi_settings
+```
+
+DDGI の計画の設定(スロットの数・1 フレームのベイクの量など)
+
+- `u32 max_probes = 16384` — GPU のバッファに置けるプローブの数(64 個のスロットにそろえる。1 つ 1088 バイト)
+- `float min_spacing = 0.5f` — 自動の間隔の下限(メートル。細かすぎるとベイクに時間がかかる)
+- `float stream_distance = 48.0f` — カメラからこの距離までのブリックを GPU に置く(メートル)
+- `float unload_ratio = 1.25f` — 置いたブリックは stream_distance × これより遠くなったら外す
+- `float fade_time = 0.5f` — 読み込んだブリックを粗い代わりからプローブへ移す時間(秒)
+- `u32 max_updates = 8` — 1 フレームにベイクするプローブの数(dynamic の撮り直しも含む。ne.ddgi は、そのフレームのベイクのしかたの max_updates(ddgi_bake_settings)を入れる)
+- `float hysteresis = 0.85f` — dynamic: 撮り直したときに前の値を残す割合(大きいほど遅れてなめらか)
+- `float bake_slot_ratio = 0.75f` — 全体のベイクが使うスロットの割合(残りはカメラの近くの表示に使う)
+- `u32 settle_frames = 30` — 静的な物が読み込み中でなく、この数のフレームのあいだ変わらなければ「そろった」
+- `u32 bounces = 2` — 初めからベイクするときの回数(2 回目からは前の回の結果で照らす)
+- `u32 relocation_passes = 2` — 初めと静的な物が変わったときに、先にプローブを動かすベイクの回数
+- `u32 max_upload_bytes = 4u << 20` — 1 フレームに GPU へ送るブリックの初めの値の量(バイト)
+- `u32 cache_bytes = 64u << 20` — 外したブリックの値を CPU に残す上限(ファイルと値が違うものだけ。1 つ約 70 KB。0 なら残さない)
+- `float influence_distance = 4.0f` — 静的な物が変わったとき、ベイクし直すプローブの距離(境界球の面から)
+- `float normal_bias = 0.1f` — 読む位置を法線の向きにずらす距離(メートル。壁の裏の光が漏れないように)
+- `float view_bias = 0.2f` — 読む位置をカメラの向きにずらす距離(メートル)
+- `u32 slot_count() const noexcept` — GPU に置けるブリックの数
+
+### 関数・定数・型の別名・マクロ
+
+- `inline constexpr u32 max_ddgi_volumes = shader::max_ddgi_volumes` — ボリュームの数の上限
+- `inline constexpr u32 ddgi_brick_probes = shader::ddgi_brick_probes` — 1 つのブリックのプローブの数
+- `using ddgi_asset = asset::asset<ddgi_data>` — ボリュームのインデックスのアセット参照
+- `using ddgi_assets = asset::file_assets<ddgi_data>` — ボリュームのインデックスのアセットのストレージ
+- `using ddgi_brick_asset = asset::asset<ddgi_brick>` — ブリックのアセット参照
+- `using ddgi_brick_assets = asset::file_assets<ddgi_brick>` — ブリックのアセットのストレージ
+- `using ddgi_mode = scene::ddgi_mode` — ボリュームの更新のしかた(baked / dynamic。scene と同じ型)
+- `glm::vec3 ddgi_box_size( glm::vec3 size ) noexcept` — ボリュームの大きさ(各軸 0.01 以上の絶対値にそろえたもの)
+- `bool ddgi_usable_world( const glm::mat4& world ) noexcept` — 配置に使える行列(有限で、つぶれていない)
+- `float ddgi_spacing( std::span<const ddgi_volume> volumes, const ddgi_settings& settings ) noexcept` — すべてのボリューム(先頭の max_ddgi_volumes 個のうち使えるもの)に共通のプローブの間隔(メートル)。カメラの周りに置きうるブリックの数がスロットに収まる、min_spacing 以上で一番細かい間隔(ボリュームが無ければ min_spacing)
+- `glm::uvec3 ddgi_counts( const glm::mat4& world, glm::vec3 size, float spacing ) noexcept` — 間隔から、ボリュームの各軸のプローブの数(ワールドの長さ ÷ 間隔を四捨五入。1 以上)
+- `glm::vec3 ddgi_position( const glm::mat4& world, glm::vec3 size, glm::uvec3 counts, glm::uvec3 cell ) noexcept` — セル cell のワールドの位置
+- `asset::ddgi_format::static_signature static_signature_of( glm::vec3 center, float radius, u64 hash = 0 ) noexcept` — 境界球を 1 mm 単位にする。hash は ddgi_static_hash()
+- `u64 ddgi_static_hash( const math::affine_rows& world, u64 mesh_hash, bool cast_shadows ) noexcept` — 静的な物の中身のハッシュ: ワールド行列(移動は 1 mm、回転と拡大は 1e-4 に丸める)、メッシュの中身(gpu_mesh::content_hash。形・マテリアル・テクスチャ)、影を落とすか
+- `std::optional<std::array<glm::vec3, 6>> ddgi_ambient( std::span<const std::byte> probes ) noexcept` — ブリックのプローブの値(brick_bytes)から、粗い代わり(6 軸の照度 ÷ π の平均。使えるプローブが無ければ nullopt)
+
+<a id="ne-render-ddgi_planner-h"></a>
+
+## `ne/render/ddgi_planner.h`
+
+DDGI(ne/render/ddgi.h)の計画: どのブリックを GPU のどのスロットに置き、どのプローブをいつベイクするか。CPU だけで動き、GPU に依存しない(ne.ddgi がフレームごとに plan() を呼び、結果をパスにする)。実装は engine/src/render/ddgi/(planner.cpp がフレームの順に呼ぶ)
+
+### `ne::render::ddgi_record`(構造体)
+
+```cpp
+struct ddgi_record
+```
+
+このフレームに GPU にあるボリューム(並びはインデックスのボリュームの並び)
+
+- `u64 key = 0` — ボリュームの識別子
+- `glm::uvec3 counts = glm::uvec3( 1u )` — プローブの数(xyz)
+- `glm::mat4 world = glm::mat4( 1.0f )` — ワールド行列
+- `glm::vec3 size = glm::vec3( 1.0f )` — 大きさ(m)
+- `float spacing = 1.0f` — プローブの間隔(m)
+
+### `ne::render::ddgi_resident_brick`(構造体)
+
+```cpp
+struct ddgi_resident_brick
+```
+
+GPU に置いているブリック(読み戻しに使う)
+
+- `u32 index = 0` — ボリュームの中のブリックの番号
+- `u32 slot = 0` — ブリックを置いた GPU のバッファのスロット
+- `bool complete = false` — ベイクを待つプローブが無い(このフレームの分を GPU が終えれば)
+- `std::span<const asset::ddgi_format::static_signature> accepted` — プローブに写っている静的な物(小さい順)
+- `std::optional<ddgi_lighting> lighting` — ベイクしたときの光(太陽と環境)
+
+### `ne::render::ddgi_bounds`(構造体)
+
+```cpp
+struct ddgi_bounds
+```
+
+ワールドの軸に沿ったボックス
+
+- `glm::vec3 min = glm::vec3( 0.0f )` — 最小
+- `glm::vec3 max = glm::vec3( 0.0f )` — 最大
+
+### `ne::render::ddgi_shadow_view`(構造体)
+
+```cpp
+struct ddgi_shadow_view
+```
+
+ベイク専用の影のマップの射影(太陽から見た正射影。reversed-Z で光源の側が深度 1)
+
+- `glm::mat4 view_projection = glm::mat4( 1.0f )` — ワールド → 影のマップのクリップ空間の行列
+- `float texel_size = 0.0f` — 影のマップの 1 テクセルのワールドの大きさ(メートル)
+
+### `ne::render::ddgi_upload`(構造体)
+
+```cpp
+struct ddgi_upload
+```
+
+GPU のプローブのバッファへ直接書く値(ブリックの初めの値。まだ値が無ければ 0)
+
+- `u32 first_probe = 0` — 最初のプローブの番号
+- `std::vector<std::byte> bytes` — 書く値
+
+### `ne::render::ddgi_index_write`(構造体)
+
+```cpp
+struct ddgi_index_write
+```
+
+インデックスのバッファ(スロット ddgi_index)の書き直す範囲
+
+- `u32 offset = 0` — 書き直す範囲の始まり(バイト)
+- `u32 size = 0` — 大きさ(バイト)
+
+### `ne::render::ddgi_update`(構造体)
+
+```cpp
+struct ddgi_update
+```
+
+このフレームにベイクするプローブ
+
+- `u32 probe = 0` — GPU のバッファの中の番号(スロット × 64 + ブリックの中の番号)
+- `glm::vec3 position = glm::vec3( 0.0f )` — プローブの格子の点(ワールド。再配置のずれは GPU が足す)
+- `bool relocate = false` — このベイクで、プローブを壁などから離れた所へ動かす
+- `float blend = 1.0f` — 新しい値の割合(1 なら置き換える。dynamic の撮り直しは 1 − hysteresis)
+- `float min_front = 0.0f` — 表面からの最小の距離(セルの短い辺 × 0.3)
+- `float max_offset = 0.0f` — 動かす量の上限(セルの短い辺 × 0.45)
+- `float max_distance = 0.0f` — 距離のマップに書く距離の上限(セルの対角 × 1.5)
+
+### `ne::render::ddgi_bake_brick`(構造体)
+
+```cpp
+struct ddgi_bake_brick
+```
+
+全体のベイクで、このフレームに読み戻すブリック
+
+- `u32 index = 0` — ブリックの番号
+- `u32 slot = 0` — GPU のスロット
+- `bool final = false` — 最後の値(false なら 1 巡目の値で、ddgi_full_bake::deliver() で返す)
+- `std::vector<asset::ddgi_format::static_signature> accepted` — 受け入れた静的な物
+- `std::optional<ddgi_lighting> lighting` — ベイクしたときの太陽と環境
+
+### `ne::render::ddgi_bake_status`(構造体)
+
+```cpp
+struct ddgi_bake_status
+```
+
+全体のベイクの進み具合
+
+- `u64 request = 0` — 頼みの番号
+- `u64 key = 0` — ボリュームの識別子
+- `u32 total = 0` — ベイクするブリックの数
+- `u32 done = 0` — 終わったブリックの数
+- `bool finished = false` — 終わった
+- `bool failed = false` — 失敗した(ボリュームが無くなった・形が変わった)
+
+### `ne::render::ddgi_statistics`(構造体)
+
+```cpp
+struct ddgi_statistics
+```
+
+DDGI の計測値(置いているブリック・ベイクの数など)
+
+- `float spacing = 0.0f` — このフレームのプローブの間隔(メートル)
+- `u32 volumes = 0` — 使っているボリュームの数
+- `u32 bricks = 0` — GPU に置いて使っているブリックの数
+- `u32 probes = 0` — 置いているブリックのプローブの数(ボリュームの中のもの)
+- `u32 updates = 0` — このフレームにベイクするプローブの数
+- `u32 pending = 0` — ベイクを待っているプローブの数(このフレームの分を除く)
+- `u32 dropped = 0` — 配置の行列が壊れていて使えないボリュームの数
+- `u32 loading = 0` — インデックス・ブリックを読み込み中か、GPU へ送っている途中のもの
+- `u32 waiting = 0` — 置きたいがスロットに入らないブリックの数
+- `u32 refreshing = 0` — dynamic で撮り直しを続けているブリックの数
+- `u32 parked = 0` — 外したが、スロットに値を残しているブリックの数
+- `u32 cached = 0` — 外して、値を CPU に残しているブリックの数
+
+### `ne::render::ddgi_eviction`(構造体)
+
+```cpp
+struct ddgi_eviction
+```
+
+外したブリックの値を読み戻す(このフレームに。読んだら ddgi_planner::store_evicted() で返す)
+
+- `u64 key = 0` — ボリュームの識別子
+- `u32 brick = 0` — ブリックの番号
+- `u32 slot = 0` — GPU のスロット
+
+### `ne::render::ddgi_full_bake`(クラス)
+
+```cpp
+class ddgi_full_bake final : non_copyable
+```
+
+ボリュームの全体のベイク(ddgi_planner::full_bake())。カメラによらずボリュームのすべてのブリックを置いてベイクし、終わったブリックから読み戻しに出す。ボリュームがスロットの bake_slot_ratio に入れば全部を同時に置き、入らなければ組に分ける(1 巡目の値を deliver() で返してもらう)
+
+- `void start( u64 request, u64 key )` — ボリューム key のベイクを始める(前のものは捨てる)。次の plan() から進む
+- `std::optional<ddgi_bake_status> status() const noexcept` — 進み具合(ベイクしていなければ nullopt)と、このフレームに読み戻すブリック
+- `std::span<const ddgi_bake_brick> bricks() const noexcept` — このフレームに読み戻すブリック
+- `void deliver( u64 request, u64 key, u32 brick, std::span<const std::byte> probes )` — 組に分けたベイクの 1 巡目の値(読み戻したもの)を返す
+
+### `ne::render::ddgi_planner`(クラス)
+
+```cpp
+class ddgi_planner final : non_copyable
+```
+
+どのブリックをどこに置き、どのプローブをいつベイクするかを決める(CPU 側。GPU に依存しない)
+
+- `ddgi_planner()` — 空で作る
+
+#### `scene_state`(構造体)
+
+```cpp
+struct scene_state
+```
+
+静的な物(static_signature_of() したもの)は差分で渡す: statics_removed は消えた・変わる前のもの、statics_added は足された・変わった後のもの。変化の近くのブリックだけを比べ直す。statics_reset なら planner の一覧を空にしてから statics_added を足し、すべてのブリックを比べ直す(初めと、変化を読めなかったとき)。statics_settled: シーンの静的な物がそろった(読み込み中のものが無い)。そろった後は、ファイルにあって今は無い静的な物を消えたとして近くをベイクし直す(そろう前は、まだ現れていないだけとみなす)。そろう前に置いたブリックは、そろったときに比べ直す。lighting: 今の光。nullopt なら光がまだ決まっていない(環境マップの読み込み中)ので、ベイクしない。camera: ブリックを選ぶ位置。bricks: ブリックを読み込む(無ければファイルのブリックも使わずにベイクする)
+
+- `bool statics_reset = false` — 静的な物を全部入れ直す(statics_added がすべて)
+- `std::span<const asset::ddgi_format::static_signature> statics_removed` — 消えた静的な物
+- `std::span<const asset::ddgi_format::static_signature> statics_added` — 足された静的な物
+- `bool statics_settled = false` — 静的な物がそろった(読み込み中のものが無い)
+- `std::optional<ddgi_lighting> lighting` — ベイクに使う光(無ければベイクしない)
+- `glm::vec3 camera = glm::vec3( 0.0f )` — カメラの位置(近いブリックから置く)
+- `float delta_time = 0.0f` — 前のフレームからの時間(秒)
+- `ddgi_brick_assets* bricks = nullptr` — ブリックのアセット(nullptr ならブリックを読まない)
+
+- `void plan( std::span<const ddgi_volume> volumes, const scene_state& scene_info, const ddgi_settings& settings )` — このフレームの計画を立てる
+- `void invalidate() noexcept` — GPU のバッファの中身が無くなった(作り直した)。次の plan() で、すべてを初めから始める
+- `void invalidate_region( glm::vec3 center, float radius )` — 範囲の近く(+ influence_distance)のプローブをベイクし直す。次の plan() で、置いているブリックは範囲の近くを、置いていないブリックはマークを付けておき、後でファイルから置くときにブリックごとベイクする(範囲そのものは覚えない)
+- `ddgi_full_bake& full_bake() noexcept` — ボリュームの全体のベイク
+- `const ddgi_full_bake& full_bake() const noexcept` — 全体のベイクの状態
+- `std::span<const ddgi_eviction> evictions() const noexcept` — このフレームに外し、読み戻す値(ファイルと値が違い、ベイクの終わったもの)と、その読み戻した値を返す(読めなければ空)
+- `void store_evicted( u64 key, u32 brick, std::span<const std::byte> probes )` — 読み戻した、外したブリックの値を覚える
+- `std::span<const ddgi_record> records() const noexcept` — このフレームに GPU にあるボリューム
+- `std::span<const ddgi_upload> uploads() const noexcept` — このフレームに GPU へ書く値
+- `std::span<const ddgi_update> updates() const noexcept` — このフレームにベイクするプローブ
+- `const ddgi_statistics& statistics() const noexcept` — 計測値
+- `std::span<const std::byte> index() const noexcept` — インデックスのバッファの中身(GPU と同じ並び)と、このフレームに書き直す範囲(index_rewrite() ならすべて)
+- `std::span<const ddgi_index_write> index_writes() const noexcept` — インデックスのバッファの、このフレームに書き直す範囲
+- `bool index_rewrite() const noexcept` — インデックスのバッファを全部書き直す
+- `std::optional<ddgi_bounds> resident_bounds() const noexcept` — 置いているブリックを囲むボックス(無ければ nullopt。ベイク専用の影のマップの範囲)
+- `std::vector<ddgi_resident_brick> resident( u64 key ) const` — ボリュームの置いているブリック(番号の小さい順)
+- `bool complete( u64 key ) const noexcept` — ボリュームの置いているブリックのベイクがすべて終わり、置きたいブリックがすべて置けている
+
+### 関数・定数・型の別名・マクロ
+
+- `ddgi_shadow_view ddgi_shadow_projection( const ddgi_bounds& bounds, glm::vec3 sun_direction, float margin, u32 resolution ) noexcept` — bounds を margin 広げて囲む影のマップの射影。sun_direction は光が進む向き
 
 <a id="ne-render-depth_of_field-h"></a>
 
@@ -291,10 +829,6 @@ struct circle_of_confusion
 - `float largest_radius() const noexcept` — 近い面から無限遠までで一番大きい |半径|
 
 <a id="ne-render-environment-h"></a>
-
-## `ne/render/environment_light.h`
-
-- `ne/render/environment_light.h`: `environment_light_of( view, brdf_lut )` はビューの環境光の定数(`shader::environment_light`。シェーダーは `ne/environment.hlsli`)。自分で光を求める機能(水面のように、独自のシェーディングをするもの)が使う
 
 ## `ne/render/environment.h`
 
@@ -521,7 +1055,7 @@ LOD の 1 つ(サブメッシュの順に、その LOD のインデックスの�
 
 - `float error = 0.0f` — 元のメッシュとの形の差(メッシュ空間の距離)。画面でこれが小さければ、この LOD を使える
 - `u32 index_count = 0` — この LOD のインデックスの数(三角形の数 × 3)
-- `std::vector<gpu_submesh> submeshes` — この LOD のサブメッシュごとのインデックスの範囲
+- `std::vector<gpu_submesh> submeshes` — この段のサブメッシュごとのインデックスの範囲
 
 ### `ne::render::gpu_mesh`(構造体)
 
@@ -549,13 +1083,13 @@ lightmap_uvs : float2 × vertex_count(ライトマップの UV のあるメッ�
 - `rhi::buffer_handle attributes` — 位置以外の頂点属性のバッファ
 - `rhi::buffer_handle indices` — インデックスのバッファ
 - `u32 vertex_count = 0` — 頂点の数
-- `u32 index_count = 0` — インデックスの数(LOD 0 = 元のメッシュ)
+- `u32 index_count = 0` — インデックスの数(1 段目=元のメッシュ)
 - `std::vector<gpu_submesh> submeshes` — サブメッシュ(LOD 0 = 元のメッシュ)
 - `std::vector<gpu_lod> lods` — LOD(LOD 0 を含む。少なくとも 1 つ。頂点とインデックスのバッファは共有する)
 - `asset::mesh_format::bounds bounds = {}` — メッシュ全体の境界(球と AABB)
 - `std::vector<std::string> material_slots` — マテリアルのスロットの名前(サブメッシュの material_index の番号)
 - `std::vector<guid> default_materials` — スロットの既定のマテリアル(.nmat の GUID。無効なら既定のマテリアル)
-- `u64 content_hash = 0` — 形の中身のハッシュ(mesh_assets が読み込んだときだけ。同じ GUID でも作り直せば変わる。ライトプローブが静的な物の変化を見分ける)
+- `u64 content_hash = 0` — 形の中身のハッシュ(mesh_assets が読み込んだときだけ。同じ GUID でも作り直せば変わる。DDGI が静的な物の変化を見分ける)
 - `rhi::buffer_handle skin` — スキン(skin が無効ならスキンの無いメッシュ)
 - `guid skeleton` — スケルトンの GUID(スキンが無ければ無効)
 - `u32 skin_joint_count = 0` — スキンのジョイントの数
@@ -760,7 +1294,7 @@ GPU に転送したテクスチャ(全 mip)。シェーダーはバインドレ�
 - `u32 height = 0` — 高さ(ピクセル)
 - `u32 mip_count = 0` — mip の数
 - `asset::texture_format::usage usage = asset::texture_format::usage::base_color` — 用途
-- `u64 content_hash = 0` — ファイルの中身のハッシュ(同じ GUID でも作り直せば変わる。ライトプローブが静的な物の変化を見分ける)
+- `u64 content_hash = 0` — ファイルの中身のハッシュ(同じ GUID でも作り直せば変わる。DDGI が静的な物の変化を見分ける)
 
 ### `ne::render::staged_texture`(構造体)
 
@@ -913,529 +1447,135 @@ graph.add_pass<...>( "opaque", ..., [ & ]( rg_builder& builder, ... ) {
 - `using draw_set = indirect_draw_set` — 描く組
 - `void draw( rg_context& context, const indirect_draw_list& list, draw_set set = {} ) const` — 描くパスの execute で呼ぶ。パイプラインと b1 の定数は呼ぶ側で設定しておく。組の種類ごとに別のパイプライン(両面なら裏面を捨てない、抜くならピクセルを捨てる、など)で描くなら、set でその種類を選んで呼ぶ(無い種類は何もしない)。set を省くと全部を同じパイプラインで描く
 
-<a id="ne-render-light_probe_planner-h"></a>
+<a id="ne-render-irradiance_volume-h"></a>
 
-## `ne/render/light_probe_planner.h`
+## `ne/render/irradiance_volume.h`
 
-ライトプローブ(ne/render/light_probes.h)の計画: どのブリックを GPU のどのスロットに置き、どのプローブをいつベイクするか。CPU だけで動き、GPU に依存しない(ne.light_probes がフレームごとに plan() を呼び、結果をパスにする)。実装は engine/src/render/light_probes/(planner.cpp がフレームの順に呼ぶ)
+照度のボリューム(ディフューズの間接光)。光が変わらない場面で、静的な物を照らすライトマップと組み、動的な物とライトマップの無い物を照らす(光が変わる場面は DDGI。ne/render/ddgi.h)。プローブはライトマップと同じ光から求めた SH L1(ne/interop/sh.h の sh_l1)を持ち、静的な物の面の近くだけを細かくした疎な階層のブリックに並ぶ(形式は ne/asset/irradiance_volume_format.h、ブリックの並びは ne/interop/irradiance_volume.h)。
 
-### `ne::render::light_probe_record`(構造体)
+- 置き方(place_irradiance_volume()): レベル 0 のブリック(一辺 4 × coarse_spacing)でボリュームを覆い、静的な物の範囲を surface_distance だけ広げた箱にかかるブリックを、間隔が fine_spacing になるまで 8 つに分ける。ボリュームにかからない子は値を持たない。葉のブリックが max_bricks を超えるときは、そこから先のレベルに分けない(ログに出す)。
+- 引き方(irradiance_volume_layout::find()): レベル 0 の表から子をたどり、位置を含む葉のブリックと、その中のプローブの単位の位置を返す。
+- CPU で読む(irradiance_volume_data::sample()): ブリックの中の 8 つのプローブを三線形で混ぜて、法線の照度 ÷ π にする。
+- ベイク(ne.lightmaps。ne/render/lightmaps.h): エディタが irradiance_probe_set_of() で同じ位置のプローブ(ブリックの縁)を 1 つにまとめてベイクを頼み、届いた値を finish_irradiance_volume() で .nirvol の値にする。物の中のプローブ(最初に裏から当たった経路が多いもの)は使わず、ブリックの中の隣の使えるプローブの平均で埋める。
+- 描画(ne.irradiance_volume): view.parameters の irradiance_volumes の読み終わったボリュームを GPU に置き(アトラスと参照の表。ne/interop/irradiance_volume.h)、スロット irradiance_volumes に書く。ne.lighting がライトマップの無いピクセルのディフューズの環境光をそこから読む(シェーダーは ne/irradiance_volume.hlsli)。使い方: シーンに scene::irradiance_volume を置き(app::irradiance_volume_module)、パイプラインの after_opaque に ne.irradiance_volume を ne.lighting より前に置く。
+- ボリュームは、ベイクしたときの配置(irradiance_volume_data::world)に描く。値はその場所の光なので、エンティティを動かしてもついて行かない(ベイクし直す。エディタは、配置や形がベイクしたときと違うボリュームの枠を別の色で描く)。
 
-```cpp
-struct light_probe_record
-```
-
-このフレームに GPU にあるボリューム(並びはインデックスのボリュームの並び)
-
-- `u64 key = 0` — ボリュームの識別子
-- `glm::uvec3 counts = glm::uvec3( 1u )` — プローブの数(xyz)
-- `glm::mat4 world = glm::mat4( 1.0f )` — ワールド行列
-- `glm::vec3 size = glm::vec3( 1.0f )` — 大きさ(m)
-- `float spacing = 1.0f` — プローブの間隔(m)
-
-### `ne::render::light_probe_resident_brick`(構造体)
+### `ne::render::irradiance_volume_shape`(構造体)
 
 ```cpp
-struct light_probe_resident_brick
+struct irradiance_volume_shape
 ```
 
-GPU に置いているブリック(読み戻しに使う)
+ボリュームの形(scene::irradiance_volume と、そのエンティティの配置から作る)
 
-- `u32 index = 0` — ボリュームの中のブリックの番号
-- `u32 slot = 0` — ブリックを置いた GPU のバッファのスロット
-- `bool complete = false` — ベイクを待つプローブが無い(このフレームの分を GPU が終えれば)
-- `std::span<const asset::light_probe_format::static_signature> accepted` — プローブに写っている静的な物(小さい順)
-- `std::optional<light_probe_lighting> lighting` — ベイクしたときの光(太陽と環境)
+- `glm::mat4 world = glm::mat4( 1.0f )` — ローカルからワールドへ
+- `glm::vec3 size = glm::vec3( 16.0f, 8.0f, 16.0f )` — ローカルの [-size/2, size/2](メートル)
+- `float coarse_spacing = 8.0f` — レベル 0 のプローブの間隔(メートル)
+- `float fine_spacing = 1.0f` — 一番細かいレベルのプローブの間隔(メートル。coarse_spacing を 2 の累乗で割った値に丸める)
+- `float surface_distance = 2.0f` — 静的な物からこの距離(メートル)以内のブリックを細かくする
 
-### `ne::render::light_probe_bounds`(構造体)
+### `ne::render::irradiance_volume_layout`(構造体)
 
 ```cpp
-struct light_probe_bounds
+struct irradiance_volume_layout
 ```
 
-ワールドの軸に沿ったボックス
+葉のブリックと、それをたどる表
 
-- `glm::vec3 min = glm::vec3( 0.0f )` — 最小
-- `glm::vec3 max = glm::vec3( 0.0f )` — 最大
+- `glm::vec3 size = glm::vec3( 0.0f )` — ボリュームの大きさ(メートル)
+- `float coarse_spacing = 0.0f` — レベル 0 のプローブの間隔(メートル)
+- `u32 levels = 0` — レベルの数
+- `glm::uvec3 top_counts = glm::uvec3( 0 )` — レベル 0 のブリックの数(xyz)
+- `std::vector<u32> top` — レベル 0 のブリックごとの参照
+- `std::vector<u32> nodes` — ノードごとの 8 つの子の参照
+- `std::vector<asset::irradiance_volume_format::brick_info> bricks` — 葉のブリック
 
-### `ne::render::light_probe_shadow_view`(構造体)
+#### `hit`(構造体)
 
 ```cpp
-struct light_probe_shadow_view
+struct hit
 ```
 
-ベイク専用の影のマップの射影(太陽から見た正射影。reversed-Z で光源の側が深度 1)
+位置を含む葉のブリック。position はブリックの中のプローブの単位の位置(0〜4)
 
-- `glm::mat4 view_projection = glm::mat4( 1.0f )` — ワールド → 影のマップのクリップ空間の行列
-- `float texel_size = 0.0f` — 影のマップの 1 テクセルのワールドの大きさ(メートル)
+- `u32 brick = 0` — 葉のブリックの番号
+- `glm::vec3 position = glm::vec3( 0.0f )` — ブリックの中のプローブの単位の位置(0〜4)
 
-### `ne::render::light_probe_upload`(構造体)
+- `float spacing( u32 level ) const noexcept` — レベル level のプローブの間隔
+- `float normal_bias() const noexcept` — 読む位置を法線の向きにずらす長さ(一番細かい間隔の 1/4。面の裏のプローブを避ける)
+- `float fade_width() const noexcept` — 端で重みを 0 にしていく幅(レベル 0 の間隔の半分。一番短い辺の 1/4 を超えない)
+- `glm::vec3 brick_origin( u32 brick ) const noexcept` — 葉のブリックの −x −y −z の角(ローカル)
+- `glm::vec3 probe_position( u32 brick, u32 probe ) const noexcept` — プローブの位置(ローカル)
+- `std::optional<hit> find( glm::vec3 local ) const noexcept` — 無ければ(ボリュームの外か値が無い)無し
+
+### `ne::render::irradiance_volume_data`(構造体)
 
 ```cpp
-struct light_probe_upload
+struct irradiance_volume_data
 ```
 
-GPU のプローブのバッファへ直接書く値(ブリックの初めの値。まだ値が無ければ 0)
+ベイクした値(.nirvol)
 
-- `u32 first_probe = 0` — 最初のプローブの番号
-- `std::vector<std::byte> bytes` — 書く値
+- `guid id` — アセットの GUID
+- `u64 serial = next_serial()` — 値を見分ける番号(値を作るたびに変わる。読み直した値は同じ GUID でも別の番号)
+- `glm::mat4 world = glm::mat4( 1.0f )` — ベイクしたときのボリュームの配置(描くときもこの配置)
+- `irradiance_volume_layout layout` — 葉のブリックと、それをたどる表
+- `std::vector<asset::irradiance_volume_format::probe> probes` — 葉のブリックの順に brick_probe_count 個ずつ
+- `std::optional<glm::vec3> sample( glm::vec3 local, glm::vec3 normal ) const noexcept` — ローカルの位置 local の、ワールドの単位の法線 normal の照度 ÷ π(無ければ無し)
+- `static constexpr std::string_view asset_type = "irradiance_volume"` — 一覧(asset_manifest.txt)でのアセットの種類の名前(asset::file_assets が種類の確認に使う)
+- `static constexpr std::string_view label = "照度のボリューム"` — ログに出す種類の名前
+- `static result<irradiance_volume_data> load( std::vector<std::byte> file, const guid& asset_id )` — ファイルから読む(asset::file_assets が使う)
+- `static u64 next_serial() noexcept` — 新しい serial(どのスレッドからでもよい)
 
-### `ne::render::light_probe_index_write`(構造体)
+### `ne::render::irradiance_atlas_layout`(構造体)
 
 ```cpp
-struct light_probe_index_write
+struct irradiance_atlas_layout
 ```
 
-インデックスのバッファ(スロット light_probe_index)の書き直す範囲
+アトラスの並び(葉のブリックの数から。1 つのブリックは shader::irradiance_atlas_brick_width × irradiance_atlas_brick_height)
 
-- `u32 offset = 0` — 書き直す範囲の始まり(バイト)
-- `u32 size = 0` — 大きさ(バイト)
+- `u32 row_bricks = 1` — 1 行のブリックの数
+- `u32 width = 0` — テクセル
+- `u32 height = 0` — テクセル
 
-### `ne::render::light_probe_update`(構造体)
+### `ne::render::irradiance_volumes`(構造体)
 
 ```cpp
-struct light_probe_update
+struct irradiance_volumes
 ```
 
-このフレームにベイクするプローブ
+view.parameters に入れる型(app::irradiance_volume_module がシーンの enabled な scene::irradiance_volume の data から作る)。先頭から shader::max_irradiance_volumes 個まで使い、読み込み中・失敗の値は飛ばす
 
-- `u32 probe = 0` — GPU のバッファの中の番号(スロット × 64 + ブリックの中の番号)
-- `glm::vec3 position = glm::vec3( 0.0f )` — プローブの格子の点(ワールド。再配置のずれは GPU が足す)
-- `bool relocate = false` — このベイクで、プローブを壁などから離れた所へ動かす
-- `float blend = 1.0f` — 新しい値の割合(1 なら置き換える。dynamic の撮り直しは 1 − hysteresis)
-- `float min_front = 0.0f` — 表面からの最小の距離(セルの短い辺 × 0.3)
-- `float max_offset = 0.0f` — 動かす量の上限(セルの短い辺 × 0.45)
-- `float max_distance = 0.0f` — 距離のマップに書く距離の上限(セルの対角 × 1.5)
+- `std::vector<irradiance_volume_asset> volumes`
 
-### `ne::render::light_probe_bake_brick`(構造体)
+### `ne::render::irradiance_probe_set`(構造体)
 
 ```cpp
-struct light_probe_bake_brick
+struct irradiance_probe_set
 ```
 
-全体のベイクで、このフレームに読み戻すブリック
+ベイクするプローブ: 同じ位置のもの(ブリックの縁)を 1 つにまとめたワールドの位置と、ブリックのプローブ(ブリック × brick_probe_count + 番号)から、まとめた番号への表
 
-- `u32 index = 0` — ブリックの番号
-- `u32 slot = 0` — GPU のスロット
-- `bool final = false` — 最後の値(false なら 1 巡目の値で、light_probe_full_bake::deliver() で返す)
-- `std::vector<asset::light_probe_format::static_signature> accepted` — 受け入れた静的な物
-- `std::optional<light_probe_lighting> lighting` — ベイクしたときの太陽と環境
-
-### `ne::render::light_probe_bake_status`(構造体)
-
-```cpp
-struct light_probe_bake_status
-```
-
-全体のベイクの進み具合
-
-- `u64 request = 0` — 頼みの番号
-- `u64 key = 0` — ボリュームの識別子
-- `u32 total = 0` — ベイクするブリックの数
-- `u32 done = 0` — 終わったブリックの数
-- `bool finished = false` — 終わった
-- `bool failed = false` — 失敗した(ボリュームが無くなった・形が変わった)
-
-### `ne::render::light_probe_statistics`(構造体)
-
-```cpp
-struct light_probe_statistics
-```
-
-ライトプローブの計測値(置いているブリック・ベイクの数など)
-
-- `float spacing = 0.0f` — このフレームのプローブの間隔(メートル)
-- `u32 volumes = 0` — 使っているボリュームの数
-- `u32 bricks = 0` — GPU に置いて使っているブリックの数
-- `u32 probes = 0` — 置いているブリックのプローブの数(ボリュームの中のもの)
-- `u32 updates = 0` — このフレームにベイクするプローブの数
-- `u32 pending = 0` — ベイクを待っているプローブの数(このフレームの分を除く)
-- `u32 dropped = 0` — 配置の行列が壊れていて使えないボリュームの数
-- `u32 loading = 0` — インデックス・ブリックを読み込み中か、GPU へ送っている途中のもの
-- `u32 waiting = 0` — 置きたいがスロットに入らないブリックの数
-- `u32 refreshing = 0` — dynamic で撮り直しを続けているブリックの数
-- `u32 parked = 0` — 外したが、スロットに値を残しているブリックの数
-- `u32 cached = 0` — 外して、値を CPU に残しているブリックの数
-
-### `ne::render::light_probe_eviction`(構造体)
-
-```cpp
-struct light_probe_eviction
-```
-
-外したブリックの値を読み戻す(このフレームに。読んだら light_probe_planner::store_evicted() で返す)
-
-- `u64 key = 0` — ボリュームの識別子
-- `u32 brick = 0` — ブリックの番号
-- `u32 slot = 0` — GPU のスロット
-
-### `ne::render::light_probe_full_bake`(クラス)
-
-```cpp
-class light_probe_full_bake final : non_copyable
-```
-
-ボリュームの全体のベイク(light_probe_planner::full_bake())。カメラによらずボリュームのすべてのブリックを置いてベイクし、終わったブリックから読み戻しに出す。ボリュームがスロットの bake_slot_ratio に入れば全部を同時に置き、入らなければ組に分ける(1 巡目の値を deliver() で返してもらう)
-
-- `void start( u64 request, u64 key )` — ボリューム key のベイクを始める(前のものは捨てる)。次の plan() から進む
-- `std::optional<light_probe_bake_status> status() const noexcept` — 進み具合(ベイクしていなければ nullopt)と、このフレームに読み戻すブリック
-- `std::span<const light_probe_bake_brick> bricks() const noexcept` — このフレームに読み戻すブリック
-- `void deliver( u64 request, u64 key, u32 brick, std::span<const std::byte> probes )` — 組に分けたベイクの 1 巡目の値(読み戻したもの)を返す
-
-### `ne::render::light_probe_planner`(クラス)
-
-```cpp
-class light_probe_planner final : non_copyable
-```
-
-どのブリックをどこに置き、どのプローブをいつベイクするかを決める(CPU 側。GPU に依存しない)
-
-- `light_probe_planner()` — 空で作る
-
-#### `scene_state`(構造体)
-
-```cpp
-struct scene_state
-```
-
-静的な物(static_signature_of() したもの)は差分で渡す: statics_removed は消えた・変わる前のもの、statics_added は足された・変わった後のもの。変化の近くのブリックだけを比べ直す。statics_reset なら planner の一覧を空にしてから statics_added を足し、すべてのブリックを比べ直す(初めと、変化を読めなかったとき)。statics_settled: シーンの静的な物がそろった(読み込み中のものが無い)。そろった後は、ファイルにあって今は無い静的な物を消えたとして近くをベイクし直す(そろう前は、まだ現れていないだけとみなす)。そろう前に置いたブリックは、そろったときに比べ直す。lighting: 今の光。nullopt なら光がまだ決まっていない(環境マップの読み込み中)ので、ベイクしない。camera: ブリックを選ぶ位置。bricks: ブリックを読み込む(無ければファイルのブリックも使わずにベイクする)
-
-- `bool statics_reset = false` — 静的な物を全部入れ直す(statics_added がすべて)
-- `std::span<const asset::light_probe_format::static_signature> statics_removed` — 消えた静的な物
-- `std::span<const asset::light_probe_format::static_signature> statics_added` — 足された静的な物
-- `bool statics_settled = false` — 静的な物がそろった(読み込み中のものが無い)
-- `std::optional<light_probe_lighting> lighting` — ベイクに使う光(無ければベイクしない)
-- `glm::vec3 camera = glm::vec3( 0.0f )` — カメラの位置(近いブリックから置く)
-- `float delta_time = 0.0f` — 前のフレームからの時間(秒)
-- `light_probe_brick_assets* bricks = nullptr` — ブリックのアセット(nullptr ならブリックを読まない)
-
-- `void plan( std::span<const light_probe_volume> volumes, const scene_state& scene_info, const light_probe_settings& settings )` — このフレームの計画を立てる
-- `void invalidate() noexcept` — GPU のバッファの中身が無くなった(作り直した)。次の plan() で、すべてを初めから始める
-- `void invalidate_region( glm::vec3 center, float radius )` — 範囲の近く(+ influence_distance)のプローブをベイクし直す。次の plan() で、置いているブリックは範囲の近くを、置いていないブリックはマークを付けておき、後でファイルから置くときにブリックごとベイクする(範囲そのものは覚えない)
-- `light_probe_full_bake& full_bake() noexcept` — ボリュームの全体のベイク
-- `const light_probe_full_bake& full_bake() const noexcept` — 全体のベイクの状態
-- `std::span<const light_probe_eviction> evictions() const noexcept` — このフレームに外し、読み戻す値(ファイルと値が違い、ベイクの終わったもの)と、その読み戻した値を返す(読めなければ空)
-- `void store_evicted( u64 key, u32 brick, std::span<const std::byte> probes )` — 読み戻した、外したブリックの値を覚える
-- `std::span<const light_probe_record> records() const noexcept` — このフレームに GPU にあるボリューム
-- `std::span<const light_probe_upload> uploads() const noexcept` — このフレームに GPU へ書く値
-- `std::span<const light_probe_update> updates() const noexcept` — このフレームにベイクするプローブ
-- `const light_probe_statistics& statistics() const noexcept` — 計測値
-- `std::span<const std::byte> index() const noexcept` — インデックスのバッファの中身(GPU と同じ並び)と、このフレームに書き直す範囲(index_rewrite() ならすべて)
-- `std::span<const light_probe_index_write> index_writes() const noexcept` — インデックスのバッファの、このフレームに書き直す範囲
-- `bool index_rewrite() const noexcept` — インデックスのバッファを全部書き直す
-- `std::optional<light_probe_bounds> resident_bounds() const noexcept` — 置いているブリックを囲むボックス(無ければ nullopt。ベイク専用の影のマップの範囲)
-- `std::vector<light_probe_resident_brick> resident( u64 key ) const` — ボリュームの置いているブリック(番号の小さい順)
-- `bool complete( u64 key ) const noexcept` — ボリュームの置いているブリックのベイクがすべて終わり、置きたいブリックがすべて置けている
+- `std::vector<glm::vec3> positions` — まとめたプローブのワールドの位置
+- `std::vector<u32> of_probe` — ブリックのプローブからまとめた番号への表
 
 ### 関数・定数・型の別名・マクロ
 
-- `light_probe_shadow_view light_probe_shadow_projection( const light_probe_bounds& bounds, glm::vec3 sun_direction, float margin, u32 resolution ) noexcept` — bounds を margin 広げて囲む影のマップの射影。sun_direction は光が進む向き
-
-<a id="ne-render-light_probes-h"></a>
-
-## `ne/render/light_probes.h`
-
-ライトプローブ(ディフューズの間接光。DDGI)。ボリューム(scene::light_probe_volume)の中に等間隔に並べたプローブが、照度 ÷ π と周りの面までの距離をオクタヘドラルの小さなマップで持つ(並びは ne/interop/light_probes.h)。ne.lighting がピクセルごとに近くの 8 個を、三線形 × 面の裏を下げる重み × 距離のマップによる見え方(チェビシェフ)で混ぜる(壁の向こうの光が漏れない。ボリュームの外と端は環境光へなめらかに戻す)。
-
-- 間隔は自動: GPU のバッファ(max_probes)を最大まで使う間隔を、すべてのボリュームから 1 つ決める(light_probe_spacing()。ボリュームごとに、カメラの周り stream_distance の中に入りうるブリックの数で数える。min_spacing より細かくはしない)。ボリュームを足す・動かす・大きさを変えると間隔が変わり、すべてをベイクし直す。
-- プローブは 4³ のブリックに分け、カメラから stream_distance までのブリックだけを GPU に置く(近い順。バッファのスロットに入らない遠いものは置かない。離れたら stream_distance × unload_ratio で外す)。ファイルのブリック(.nbrick)は置くときに読み込み、読み終わったら数フレームに分けて送る。読み込んでいないブリックは、インデックスの粗い代わり(ブリックの平均の照度)を使い、読み込んだら fade_time かけてプローブに移る。外したブリックはスロットに値を残して待機させ(空きが無くなったら古い順に取り上げる)、戻ってきたら送り直さずに使う。ファイルと値が違うブリックは外したときに読み戻して CPU に残し(cache_bytes まで)、また置くときの初めの値にする(値の優先順: 待機のスロット → CPU → ファイル → ベイク)。読み戻した値から粗い代わりも作り直す。
-- 初めの値はインデックス(.nprobes。light_probe_data)のボリュームと形が同じならファイルの値、違えば(まだベイクしていない)GPU でベイクする(bounces 回。2 回目からは前の結果で照らす)。
-- 静的な物の変化は gpu_scene::changes() のエンティティだけを調べ(マーカーはエンティティごとに覚える)、変化の近くのブリックだけを比べ直す(静的な物はワールドの格子で引ける。変化 1 回の費用は周りのブリックの数ほど)。自動で見分けられない変化は light_probe_invalidations(アプリは frame_packet::parameters に入れる)で範囲を知らせる。
-- 実行中に描き直すのは、静的な物(instance_flag_static)が足された・消された・動いたとき(その物の近く(influence_distance)のプローブ)と、太陽・環境光が変わったとき(置いているブリックすべて。bounces 回)。1 フレームに max_updates 個ずつ、カメラに近いブリックから。環境マップの読み込み中はベイクしない(読み終わってから比べる)。
-- ボリュームの mode が dynamic なら、光が変わってもベイクし直さず、光が変わっている間とその後しばらく(前の値の残りが 5% を下回るまで)、ベイクの終わったプローブを近い順に撮り直して前の値と混ぜる(1 − hysteresis だけ新しい値。ベイクの残りがあればそれが先)。静的な物の変化はどちらも近くをベイクし直す(置き換え)。静的な物は境界球(1 mm 単位)と中身のハッシュ(配置・回転・メッシュ・マテリアル・テクスチャ・影を落とすか)で見分ける。ファイルにはベイクしたときの静的な物を書いておき、「ファイルにあり、今は無い物」は、シーンの静的な物がそろうまでは消えたことにしない(シーンの読み込み中に描き直さない)。そろった後は消えた(動いた・変わった元)として近くをベイクし直す。
-- ベイク(ne.light_probes): プローブの周りの全方向の静的な物を見て(自己発光 + 太陽 × 影 + ディフューズ × 今のプローブ/環境光)、照度と距離のマップにする。何も見えない向きは環境マップ(無ければ半球の環境光)。見方は 2 つ(light_probe_bake_settings):レイ(DXR 1.1。scene_tlas_complete があるとき。太陽の影は影のレイ)と、ラスター(キューブの 6 面に描く。太陽の影はベイク専用の影のマップ。置いているブリックを shadow_margin 広げて囲む正射影に、静的な物だけを描き、太陽の向き・静的な物・範囲が変わったときだけ描き直す)。どちらもメインのカメラによらない。初めのベイクと静的な物が変わったときは、先に relocation_passes 回、プローブを壁や床の外・表面から離れた所へ動かす(再配置。ずれはセルの短い辺の 0.45 倍まで)。それでも裏面が多く見えるプローブは「中にある」として使わない。
-- ボリュームの大きさは各軸 0.01 以上の絶対値にそろえる。配置の行列が壊れている(行列式がほぼ 0・有限でない)ボリュームは使わない。
-- ピクセルからボリュームを探すのはワールドの格子(各軸 32 セルまで。セルに 4 つのボリュームまで)で 1 回。ボリュームは max_light_probe_volumes 個まで。
-
-使い方: シーンに scene::light_probe_volume を置き、パイプラインの after_opaque に ne.light_probes を ne.lighting より前に置く(太陽の影は自分で持つので、ne.directional_shadows の後でなくてよい)。ベイクの結果は view.parameters の light_probe_readback で読み戻せる(数フレーム後の view_outputs の light_probe_snapshots。ne_editor の editor::save_light_probes() で .nprobes に書く。置いていないブリックは前のファイルの値を残す)。どのブリックをどこに置き、どのプローブをいつベイクするかは ne/render/light_probe_planner.h(ne.light_probes が使う)。
-
-### `ne::render::light_probe_data`(構造体)
-
-```cpp
-struct light_probe_data
-```
-
-ボリュームのインデックス(.nprobes の変換後。asset::file_assets で読む。CPU だけ)
-
-- `guid id` — アセットの GUID
-- `asset::light_probe_format::volume_info info = {}` — ボリュームの情報
-- `std::vector<asset::light_probe_format::brick_entry> bricks` — 値のあるブリックの一覧(番号の小さい順)
-- `glm::uvec3 counts() const noexcept` — プローブの数(xyz)
-- `glm::vec3 size() const noexcept` — ボリュームの大きさ(m)
-- `glm::mat4 world() const noexcept` — ワールド行列
-- `const asset::light_probe_format::brick_entry* find( u32 brick ) const noexcept` — ブリックを探す(無ければ nullptr)
-- `static constexpr std::string_view asset_type = "light_probes"` — 一覧(asset_manifest.txt)でのアセットの種類の名前(asset::file_assets が種類の確認に使う)
-- `static constexpr std::string_view label = "ライトプローブ"` — ログに出すアセットの種類の名前
-- `static result<light_probe_data> load( std::vector<std::byte> file, const guid& asset_id )` — 変換済みのファイルを検証して読む
-
-### `ne::render::light_probe_brick`(構造体)
-
-```cpp
-struct light_probe_brick
-```
-
-1 つのブリック(.nbrick)
-
-- `guid id` — アセットの GUID
-- `u32 index = 0` — ブリックの番号
-- `std::vector<std::byte> probes` — ブリックのプローブの値(brick_bytes バイト。GPU のバッファと同じ並び)
-- `std::vector<asset::light_probe_format::static_signature> statics` — このブリックに効く静的な物
-- `std::optional<asset::light_probe_format::lighting_info> lighting` — ベイクしたときの太陽と環境
-- `static constexpr std::string_view asset_type = "light_probe_brick"` — アセットの種類の名前
-- `static constexpr std::string_view label = "ライトプローブのブリック"` — ログに出すアセットの種類の名前
-- `static result<light_probe_brick> load( std::vector<std::byte> file, const guid& asset_id )` — 変換済みのファイルを検証して読む
-
-### `ne::render::light_probe_volume`(構造体)
-
-```cpp
-struct light_probe_volume
-```
-
-1 つのボリューム(app::light_probe_volumes_from() が scene::light_probe_volume から作る)
-
-- `u64 key = 0` — ボリュームを見分ける値(エンティティ)。同じボリュームはフレームをまたいで同じ値
-- `glm::mat4 world = glm::mat4( 1.0f )` — ボリュームのローカル([-size/2, size/2])→ ワールド
-- `glm::vec3 size = glm::vec3( 1.0f )` — 大きさ(m)
-- `light_probe_mode mode = light_probe_mode::baked` — ボリュームの更新のしかた(baked / dynamic。変えるとベイクを初めからやり直す)
-- `light_probe_asset probes` — インデックス(空・失敗ならベイクする。読み込み中はボリュームを使わない)
-
-### `ne::render::light_probe_volumes`(構造体)
-
-```cpp
-struct light_probe_volumes
-```
-
-view.parameters に入れる型
-
-- `std::vector<light_probe_volume> volumes` — ボリューム(先頭から max_light_probe_volumes 個まで使う)
-- `light_probe_brick_assets* bricks = nullptr` — ブリックを読み込む(無ければファイルのブリックも GPU でベイクする)
-
-### `ne::render::light_probe_readback`(構造体)
-
-```cpp
-struct light_probe_readback
-```
-
-ベイクした値を読み戻す要求(view.parameters に入れる。request が 0 なら無し)
-
-- `u64 request = 0` — 頼みの番号
-
-### `ne::render::light_probe_region`(構造体)
-
-```cpp
-struct light_probe_region
-```
-
-自動では見分けられない変化(実行中のマテリアルの値など)を知らせる: 範囲の近く(influence_distance)のプローブをベイクし直す(view.parameters に入れる。置いているブリックは範囲の近くを、置いていないブリックは後でファイルから置くときにブリックごと)
-
-- `glm::vec3 center = glm::vec3( 0.0f )` — 中心
-- `float radius = 0.0f` — 半径(m)
-
-### `ne::render::light_probe_invalidations`(構造体)
-
-```cpp
-struct light_probe_invalidations
-```
-
-ライトプローブを描き直す範囲の知らせ(view.parameters に入れる)
-
-- `std::vector<light_probe_region> regions` — ベイクし直す範囲
-
-### `ne::render::light_probe_bake`(構造体)
-
-```cpp
-struct light_probe_bake
-```
-
-ボリュームの全体をベイクして読み戻す要求(view.parameters に入れる。新しい request を入れたフレームに始める。0 なら無し)。カメラによらずボリュームのすべてのブリックを置いてベイクし、終わったブリックから light_probe_bake_results で返す。ボリュームがスロットの bake_slot_ratio(3/4)に入れば全部を同時に置き(今と同じ品質)、入らなければ組に分ける: 1 巡目は bounces の 1 回目までをベイクして読み戻し(粗い代わりを作り直す)、2 巡目にその値から残りの bounces をベイクする(置いていない隣のブリックは粗い代わりで照らす)
-
-- `u64 request = 0` — 頼みの番号
-- `u64 key = 0` — ベイクするボリュームの識別子(light_probe_volume::key)
-
-### `ne::render::light_probe_brick_values`(構造体)
-
-```cpp
-struct light_probe_brick_values
-```
-
-1 つのブリックの値(GPU と同じ並び)と、写っている静的な物、ベイクに使った光
-
-- `u32 index = 0` — ブリックの番号
-- `std::vector<std::byte> probes` — ブリックのプローブの値(brick_bytes バイト)
-- `std::vector<asset::light_probe_format::static_signature> statics` — 写っている静的な物
-- `std::optional<asset::light_probe_format::lighting_info> lighting` — ベイクに使った光
-
-### `ne::render::light_probe_volume_values`(構造体)
-
-```cpp
-struct light_probe_volume_values
-```
-
-1 つのボリュームの形とブリックの値(ne_editor の editor::save_light_probes() が .nprobes に書く)
-
-- `asset::light_probe_format::volume_info info = {}` — ボリュームの形(counts・size・world・spacing)
-- `std::vector<light_probe_brick_values> bricks` — ブリックの値(番号の小さい順)
-
-### `ne::render::light_probe_snapshot`(構造体)
-
-```cpp
-struct light_probe_snapshot
-```
-
-light_probe_readback の結果: 1 つのボリュームの、GPU に置いていてベイクの終わったブリック
-
-- `u64 request = 0` — 頼みの番号
-- `u64 key = 0` — ボリュームの識別子
-- `std::optional<light_probe_volume_values> values` — ボリュームの値(置いているブリックのベイクがまだ終わっていなければ無し)
-
-### `ne::render::light_probe_snapshots`(構造体)
-
-```cpp
-struct light_probe_snapshots
-```
-
-view_outputs に出る型(要求ごとに、使っていたボリュームの数だけ)
-
-- `std::vector<light_probe_snapshot> snapshots` — ボリュームごとの結果
-
-### `ne::render::light_probe_bake_result`(構造体)
-
-```cpp
-struct light_probe_bake_result
-```
-
-全体のベイク(light_probe_bake)の結果: このフレームに終わったブリックと、進み具合
-
-- `u64 request = 0` — 頼みの番号
-- `u64 key = 0` — ボリュームの識別子
-- `light_probe_volume_values values` — ボリュームの値(bricks はこのフレームに終わったブリックだけ)
-- `u32 total = 0` — ボリュームのブリックの数
-- `u32 done = 0` — 終わったブリックの数(これまでの合計)
-- `bool finished = false` — 最後の結果(すべてのブリックが終わった)
-- `bool failed = false` — 失敗した(ボリュームが無くなった・形が変わった)
-
-### `ne::render::light_probe_bake_results`(構造体)
-
-```cpp
-struct light_probe_bake_results
-```
-
-view_outputs に出る型
-
-- `std::vector<light_probe_bake_result> results` — 結果
-
-### `ne::render::light_probe_lighting`(構造体)
-
-```cpp
-struct light_probe_lighting
-```
-
-ベイクに使う光(太陽と環境光)。変われば、置いているブリックをベイクし直す
-
-- `glm::vec3 sun_direction = glm::vec3( 0.0f, -1.0f, 0.0f )` — 太陽の光が進む向き
-- `glm::vec3 sun_illuminance = glm::vec3( 0.0f )` — 太陽の照度(RGB)
-- `glm::vec3 sky_ambient = glm::vec3( 0.0f )` — 空の環境光(RGB)
-- `glm::vec3 ground_ambient = glm::vec3( 0.0f )` — 地面の環境光(RGB)
-- `guid environment` — 環境マップの GUID(無ければ空)
-- `float environment_intensity = 1.0f` — 環境マップの強さ
-- `float environment_rotation = 0.0f` — 環境マップの回転(ラジアン)
-- `static constexpr float direction_cos = 0.99996f` — 太陽の向きを同じとみなす cos の下限(約 0.5 度)
-- `static constexpr float relative_tolerance = 0.01f` — 明るさ・色・強さを同じとみなす差(大きい方の値に対する割合。0.01 で 1%)
-- `static constexpr float rotation_tolerance = 0.01f` — 環境マップの回転を同じとみなす差(ラジアン)
-- `bool matches( const light_probe_lighting& other ) const noexcept` — ベイクし直すほどの違いが無い
-- `asset::light_probe_format::lighting_info to_info() const noexcept` — ファイルに書く形にする
-- `static light_probe_lighting from( const asset::light_probe_format::lighting_info& info ) noexcept` — ファイルの形から作る
-
-### `ne::render::light_probe_ray_tracing`(列挙)
-
-```cpp
-enum class light_probe_ray_tracing : u8
-```
-
-ベイクにレイトレーシング(DXR 1.1)を使うか
-
-- `automatic` — スロット scene_tlas_complete(ne.scene_raytracing)があるフレームはレイ、無ければラスター(6 面を描く)
-- `off` — いつもラスター(6 面に描く)でベイクする
-
-### `ne::render::light_probe_raster_settings`(構造体)
-
-```cpp
-struct light_probe_raster_settings
-```
-
-ラスターのベイク(キューブの 6 面に描く)
-
-- `u32 max_updates = 8` — 1 フレームにベイクするプローブの数
-- `u32 face_size = 32` — キューブの 1 面の解像度(ピクセル。16 の倍数にそろえる)
-- `u32 shadow_resolution = 2048` — ベイク専用の影のマップの一辺(テクセル)
-- `float shadow_margin = 16.0f` — 影のマップがブリックの外を覆う広さ(メートル。プローブはボリュームの外の面も見る)
-
-### `ne::render::light_probe_ray_settings`(構造体)
-
-```cpp
-struct light_probe_ray_settings
-```
-
-レイのベイク(DXR 1.1)
-
-- `light_probe_ray_tracing mode = light_probe_ray_tracing::automatic` — レイでベイクするか(自動・いつも・しない)
-- `u32 max_updates = 32` — 1 フレームにベイクするプローブの数(レイは 6 面を描くより軽い)
-- `u32 rays_per_block = 1` — 区画(キューブの 6 面 × 16²)ごとのレイの数(1 なら 1 プローブ 1536 本)
-
-### `ne::render::light_probe_bake_settings`(構造体)
-
-```cpp
-struct light_probe_bake_settings
-```
-
-ベイクのしかた(ne.light_probes が使う。planner は light_probe_settings だけを読む)
-
-- `light_probe_raster_settings raster` — ラスタライズでのベイクの設定
-- `light_probe_ray_settings ray` — レイでのベイクの設定
-
-### `ne::render::light_probe_settings`(構造体)
-
-```cpp
-struct light_probe_settings
-```
-
-ライトプローブの計画の設定(スロットの数・1 フレームのベイクの量など)
-
-- `u32 max_probes = 16384` — GPU のバッファに置けるプローブの数(64 個のスロットにそろえる。1 つ 1088 バイト)
-- `float min_spacing = 0.5f` — 自動の間隔の下限(メートル。細かすぎるとベイクに時間がかかる)
-- `float stream_distance = 48.0f` — カメラからこの距離までのブリックを GPU に置く(メートル)
-- `float unload_ratio = 1.25f` — 置いたブリックは stream_distance × これより遠くなったら外す
-- `float fade_time = 0.5f` — 読み込んだブリックを粗い代わりからプローブへ移す時間(秒)
-- `u32 max_updates = 8` — 1 フレームにベイクするプローブの数(dynamic の撮り直しも含む。ne.light_probes は、そのフレームのベイクのしかたの max_updates(light_probe_bake_settings)を入れる)
-- `float hysteresis = 0.85f` — dynamic: 撮り直したときに前の値を残す割合(大きいほど遅れてなめらか)
-- `float bake_slot_ratio = 0.75f` — 全体のベイクが使うスロットの割合(残りはカメラの近くの表示に使う)
-- `u32 settle_frames = 30` — 静的な物が読み込み中でなく、この数のフレームのあいだ変わらなければ「そろった」
-- `u32 bounces = 2` — 初めからベイクするときの回数(2 回目からは前の回の結果で照らす)
-- `u32 relocation_passes = 2` — 初めと静的な物が変わったときに、先にプローブを動かすベイクの回数
-- `u32 max_upload_bytes = 4u << 20` — 1 フレームに GPU へ送るブリックの初めの値の量(バイト)
-- `u32 cache_bytes = 64u << 20` — 外したブリックの値を CPU に残す上限(ファイルと値が違うものだけ。1 つ約 70 KB。0 なら残さない)
-- `float influence_distance = 4.0f` — 静的な物が変わったとき、ベイクし直すプローブの距離(境界球の面から)
-- `float normal_bias = 0.1f` — 読む位置を法線の向きにずらす距離(メートル。壁の裏の光が漏れないように)
-- `float view_bias = 0.2f` — 読む位置をカメラの向きにずらす距離(メートル)
-- `u32 slot_count() const noexcept` — GPU に置けるブリックの数
-
-### 関数・定数・型の別名・マクロ
-
-- `inline constexpr u32 max_light_probe_volumes = shader::max_light_probe_volumes` — ボリュームの数の上限
-- `inline constexpr u32 light_probe_brick_probes = shader::light_probe_brick_probes` — 1 つのブリックのプローブの数
-- `using light_probe_asset = asset::asset<light_probe_data>` — ボリュームのインデックスのアセット参照
-- `using light_probe_assets = asset::file_assets<light_probe_data>` — ボリュームのインデックスのアセットのストレージ
-- `using light_probe_brick_asset = asset::asset<light_probe_brick>` — ブリックのアセット参照
-- `using light_probe_brick_assets = asset::file_assets<light_probe_brick>` — ブリックのアセットのストレージ
-- `using light_probe_mode = scene::light_probe_mode` — ボリュームの更新のしかた(baked / dynamic。scene と同じ型)
-- `glm::vec3 light_probe_box_size( glm::vec3 size ) noexcept` — ボリュームの大きさ(各軸 0.01 以上の絶対値にそろえたもの)
-- `bool light_probe_usable_world( const glm::mat4& world ) noexcept` — 配置に使える行列(有限で、つぶれていない)
-- `float light_probe_spacing( std::span<const light_probe_volume> volumes, const light_probe_settings& settings ) noexcept` — すべてのボリューム(先頭の max_light_probe_volumes 個のうち使えるもの)に共通のプローブの間隔(メートル)。カメラの周りに置きうるブリックの数がスロットに収まる、min_spacing 以上で一番細かい間隔(ボリュームが無ければ min_spacing)
-- `glm::uvec3 light_probe_counts( const glm::mat4& world, glm::vec3 size, float spacing ) noexcept` — 間隔から、ボリュームの各軸のプローブの数(ワールドの長さ ÷ 間隔を四捨五入。1 以上)
-- `glm::vec3 light_probe_position( const glm::mat4& world, glm::vec3 size, glm::uvec3 counts, glm::uvec3 cell ) noexcept` — セル cell のワールドの位置
-- `asset::light_probe_format::static_signature static_signature_of( glm::vec3 center, float radius, u64 hash = 0 ) noexcept` — 境界球を 1 mm 単位にする。hash は light_probe_static_hash()
-- `u64 light_probe_static_hash( const math::affine_rows& world, u64 mesh_hash, bool cast_shadows ) noexcept` — 静的な物の中身のハッシュ: ワールド行列(移動は 1 mm、回転と拡大は 1e-4 に丸める)、メッシュの中身(gpu_mesh::content_hash。形・マテリアル・テクスチャ)、影を落とすか
-- `std::optional<std::array<glm::vec3, 6>> light_probe_ambient( std::span<const std::byte> probes ) noexcept` — ブリックのプローブの値(brick_bytes)から、粗い代わり(6 軸の照度 ÷ π の平均。使えるプローブが無ければ nullopt)
+- `u32 irradiance_volume_levels( float coarse_spacing, float fine_spacing ) noexcept` — レベルの数(1 + log2( coarse_spacing ÷ fine_spacing ) を四捨五入したもの。1〜max_levels)
+- `irradiance_volume_layout place_irradiance_volume( const irradiance_volume_shape& shape, std::span<const math::box> statics, u32 max_bricks = asset::irradiance_volume_format::max_bricks )` — statics は静的な物の範囲(ワールドの軸に沿った箱)
+- `asset::irradiance_volume_format::probe pack_irradiance_probe( const shader::sh_l1::rgb& sh ) noexcept` — SH と形式の値(half)の変換
+- `shader::sh_l1::rgb unpack_irradiance_probe( const asset::irradiance_volume_format::probe& probe ) noexcept` — 形式の値から SH へ
+- `using irradiance_volume_asset = asset::asset<irradiance_volume_data>` — 照度のボリュームのアセット
+- `using irradiance_volume_assets = asset::file_assets<irradiance_volume_data>` — 照度のボリュームのアセットのストレージ
+- `std::vector<std::byte> write_irradiance_volume( const irradiance_volume_data& data )` — ファイルにする(エディタが保存に使う。GUID は data.id)
+- `bool irradiance_volume_matches( const irradiance_volume_shape& shape, const irradiance_volume_data& data ) noexcept` — 形 shape が、値 data をベイクしたときと同じか(配置・大きさ・レベル 0 の間隔・レベルの数を、place_irradiance_volume() と同じ決まりにそろえて比べる。静的な物の変化は見ない)。違えばベイクし直す
+- `irradiance_atlas_layout irradiance_atlas_layout_of( u32 bricks ) noexcept` — 葉のブリックの数から、アトラスの並びを決める
+- `std::array<std::vector<u16>, 3> irradiance_atlas_texels( const irradiance_volume_data& data, const irradiance_atlas_layout& atlas )` — アトラスの 3 枚(t0・t1・t2。RGBA16F の half × 4、行の順)
+- `std::vector<u32> irradiance_tree_of( const irradiance_volume_layout& layout )` — GPU の参照の表(レベル 0 の参照の後にノードの参照)と、葉のブリック(uint4 × 数。xyz 位置、w レベル)
+- `std::vector<u32> irradiance_bricks_of( const irradiance_volume_layout& layout )` — 葉のブリックの位置とレベル(u32 × 4 × 数)
+- `irradiance_probe_set irradiance_probe_set_of( const irradiance_volume_layout& layout, const glm::mat4& world )` — ベイクするプローブを作る(world はボリュームの配置)
+- `irradiance_volume_data finish_irradiance_volume( irradiance_volume_layout layout, const glm::mat4& world, const irradiance_probe_set& set, std::span<const shader::sh_l1::rgb> sh, std::span<const float> back_ratio, float inside_ratio )` — ベイクした値(まとめた番号の順)から値を作る。back_ratio が inside_ratio を超えるプローブは物の中として使わず、ブリックの中の隣の使えるプローブの平均で埋める(埋まらなければ、使えるプローブ全体の平均)
 
 <a id="ne-render-lightmap_atlas-h"></a>
 
@@ -1513,13 +1653,13 @@ struct lightmap_atlas
 向き: 主な向き × 向きの偏り(長さ 0〜1)と、ベイクした法線の half Lambert(実行時に法線マップで光を偏らせる)
 ```
 
-ベイク(ne.lightmaps。after_opaque、ne.light_probes の後): view.parameters に lightmap_bake を入れている間、ページの順にベイクし、lightmap_bake_results(app::render_result::frame_outputs。render_feature::publish_frame())で進み具合と終わったページの値を返す。入れるのをやめる(か request を 0 にする)と止める。request を変えると初めからやり直す。1 ページは:
+ベイク(ne.lightmaps。after_opaque、ne.ddgi の後): view.parameters に lightmap_bake を入れている間、ページの順にベイクし、lightmap_bake_results(app::render_result::frame_outputs。render_feature::publish_frame())で進み具合と終わったページの値を返す。入れるのをやめる(か request を 0 にする)と止める。request を変えると初めからやり直す。1 ページは:
 
 1. ラスター: 物の三角形をライトマップの UV でページに置き、テクセルがコピーする面の位置と法線を求める(縁にかかるだけのテクセルも)
-2. トレース(DXR 1.1。スロット scene_tlas_complete があるフレームだけ。無ければ待つ): テクセルごとに samples 本のレイを、1 フレームに samples_per_frame 本ずつ。当たった面は自己発光 + 太陽 × 影のレイ + ディフューズ × ライトプローブ(無ければ環境光)
+2. トレース(DXR 1.1。スロット scene_tlas_complete があるフレームだけ。無ければ待つ): テクセルごとに samples 本の経路を、1 フレームに samples_per_frame 本ずつたどる(パストレーシング。当たった面ごとに自己発光 + 太陽 × 影のレイを足し、ディフューズで bounces の面まで跳ね返る。何にも当たらなければ空)
 3. 平均 → ノイズ除去(À-trous を denoise_passes 回)→ 値の無いテクセルを dilation 回まわりから埋める → 色を BC6H にして読み戻す
 
-物のメッシュが読み込み中なら待つ。ライトマップの UV が無い・読めなかった物は飛ばす。
+ページの後に、照度のボリューム(ne/render/irradiance_volume.h)のプローブを同じ光でベイクする(lightmap_bake::probes。max_probe_batch 個ずつ)。プローブの位置から全方向に probe_samples 本の経路をたどり、放射輝度を SH L1 に射影する。最初に裏から当たった経路の割合も返す(物の中のプローブを見分ける)。物のメッシュが読み込み中なら待つ。ライトマップの UV が無い・読めなかった物は飛ばす。
 
 実行時: ベイクした結果は .nlmap(ne/asset/lightmap_format.h)。lightmap_assets で gpu_lightmap(ページごとの色 BC6H と向き BC7 のテクスチャ)にし、view.parameters の lightmap_view で渡す。ne.gbuffer は、割り当て(gpu_scene の instance_lightmaps。scene::lightmap_instance から)とライトマップの UV のある物で、ライトマップの間接光(ディフューズ)を求めて scene_color に足し、GBuffer に ne_gbuffer_flag_lightmap を立てる。ne.lighting はその画素の環境光のディフューズを足さない(スペキュラは足す)。実行時の照度 ÷ π = 色 × ( 0.5 × n·d + 0.5 ) ÷ w(d = 向き.xyz × 2 − 1、w = 向き.w。n は法線マップ込みの法線)
 
@@ -1548,6 +1688,7 @@ struct lightmap_bake
 - `u32 page_resolution = 1024` — ページの一辺(テクセル)
 - `u32 page_count = 0` — ページの数
 - `std::vector<lightmap_bake_target> targets` — ベイクする物
+- `std::vector<glm::vec3> probes` — 照度のボリュームのプローブ(ワールドの位置)
 
 ### `ne::render::lightmap_bake_settings`(構造体)
 
@@ -1563,6 +1704,8 @@ struct lightmap_bake_settings
 - `u32 denoise_passes = 4` — ノイズ除去(À-trous)の回数(間隔 1, 2, 4, …)
 - `u32 dilation = 4` — 値の無いテクセルを埋める回数(チャートの外へ広げるテクセル数)
 - `float inside_ratio = 0.25f` — 裏から当たったレイの割合がこれを超えるテクセルは物の中(値なし。周りから埋める)
+- `u32 probe_samples = 1024` — プローブごとにたどる経路の数
+- `u32 probe_samples_per_frame = 16` — 1 フレームにプローブごとに足すサンプルの数
 
 ### `ne::render::lightmap_page_values`(構造体)
 
@@ -1576,6 +1719,18 @@ struct lightmap_page_values
 - `u32 resolution = 0` — 解像度
 - `std::vector<std::byte> color` — BC6H(符号なし。4×4 のブロックの行の順。照度 ÷ π)
 - `std::vector<std::byte> direction` — RGBA8(xyz 向き × 0.5 + 0.5、w ベイクした法線の half Lambert)
+
+### `ne::render::irradiance_probe_values`(構造体)
+
+```cpp
+struct irradiance_probe_values
+```
+
+プローブのまとまりの値(lightmap_bake::probes の first から順に)
+
+- `u32 first = 0` — 最初のプローブの番号(lightmap_bake::probes の中)
+- `std::vector<shader::sh_l1::rgb> sh` — 放射輝度の SH L1
+- `std::vector<float> back_ratio` — 最初に裏から当たった経路の割合(大きければ物の中)
 
 ### `ne::render::lightmap_bake_state`(列挙)
 
@@ -1604,6 +1759,7 @@ struct lightmap_bake_result
 - `u32 page_count = 0` — ページの数
 - `float progress = 0.0f` — 全体の進み具合(0〜1)
 - `std::optional<lightmap_page_values> values` — このフレームに終わったページの値(無ければ無し)
+- `std::optional<irradiance_probe_values> probes` — このフレームに終わったプローブのまとまりの値(無ければ無し)
 - `std::string error` — 失敗したときの内容
 
 ### `ne::render::lightmap_bake_results`(構造体)
@@ -1654,6 +1810,7 @@ view.parameters に入れるライトマップ(app::lightmap_module が scene::l
 
 ### 関数・定数・型の別名・マクロ
 
+- `inline constexpr u32 max_probe_batch = 1u << 18` — 1 回にベイクするプローブの数
 - `using lightmap_asset = asset::asset<gpu_lightmap>` — ライトマップのアセット参照
 - `result<gpu_lightmap> create_gpu_lightmap( rhi::device& device, const asset::lightmap_file_view& file, std::string_view debug_name )` — .nlmap から GPU のライトマップを作る
 - `void destroy_gpu_lightmap( rhi::device& device, gpu_lightmap& lightmap )` — GPU のライトマップを壊す
@@ -2176,7 +2333,7 @@ struct particle_settings
 - `bool flipbook_random_start = false` — fps のとき: 始めのコマをパーティクルごとにばらす
 - `particle_blend blend = particle_blend::additive` — 混ぜ方(加算かアルファ)
 - `float soft_distance = 0.2f` — 後ろの面に近い所を薄くする幅(m)
-- `bool lit = false` — 光を受ける(太陽・影・ライトプローブか環境光)
+- `bool lit = false` — 光を受ける(太陽・影・DDGI か環境光)
 - `float scattering = 0.0f` — 光を受けるとき: 位相関数の g(−0.9〜0.9。正なら逆光で明るい)
 - `float emission = 0.0f` — 光を受けるとき: 光と関係なく出す明るさ(色に掛ける)
 
@@ -2339,7 +2496,7 @@ view_outputs に出る型(読み戻せた結果。要求した順)
 ### 関数・定数・型の別名・マクロ
 
 - `inline constexpr u32 max_pick_requests = 8` — 1 フレームの要求の数の上限
-- `glm::mat4 pick_matrix( glm::vec2 pixel, glm::vec2 viewport ) noexcept` — 出力先の点 pixel だけを [-1, 1] の 1 画素にコピーする行列(view_projection の前に掛ける。gluPickMatrix と同じ)
+- `glm::mat4 pick_matrix( glm::vec2 pixel, glm::vec2 viewport ) noexcept` — 出力先の点 pixel だけを [-1, 1] の 1 画素に移す行列(view_projection の前に掛ける。gluPickMatrix と同じ)
 
 <a id="ne-render-render_feature-h"></a>
 
@@ -2586,6 +2743,7 @@ class render_feature
 
 - `virtual void prepare_view( render_view& )` — 毎フレーム、すべての機能の build() の前に呼ばれる。ビューを変えてよい(TAA がカメラにジッターを入れるなど)。変えたビューが、すべての機能の build() に渡る
 - `virtual void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) = 0` — 毎フレーム呼ばれる。グラフにパスを追加し、ブラックボードのスロットを読み書きする。device::begin_frame() の後に呼ばれる(このフレーム番号を前に使ったフレームの GPU は終わっている)ので、フレームごとに持つ upload ヒープの領域(frame_number() % frames_in_flight)にここで書いてよい
+- `virtual void build_depth( render_graph&, rg_blackboard&, const render_view& )` — デプスプリパス: opaque のフェーズの機能だけ、毎フレーム、opaque のどの機能の build() よりも前に(登録順に)呼ばれる。深度だけを scene_depth に描き足す(ne.gbuffer が作る)。build() では、深度が等しいピクセルだけを GBuffer に描く(先に描く物も後に描く物も、隠れたピクセルをシェーディングしない)。プリパスを持たない機能は build() で深度も書く
 - `virtual void publish( view_outputs& )` — すべての機能の build() の後に呼ばれる(renderer::render() に view_outputs を渡したときだけ)。結果を outputs に書き足す
 - `virtual void publish_frame( view_outputs& )` — フレームの終わりに 1 回呼ばれる(どのビューを描いたかによらない。app::render_result::frame_outputs)。頼んだビューより後のフレームに終わる仕事(読み戻しなど)の結果を書き足す
 - `virtual bool waiting() const` — 終わっていない仕事(読み戻しなど)がある。描くものが無くても、描画スレッドはフレームを回す(publish_frame() に届くまで)
@@ -2632,7 +2790,7 @@ if( graph.compile() ) graph.execute( commands );
 
 実装の範囲:
 
-- パスは宣言の順に記録する(並べ替えない)。async_compute のパスは compute キューに記録し、キューをまたぐ依存があるところだけ送信して GPU 上で待つ。
+- パスは宣言の順に記録する(並べ替えない)。async_compute のパスは compute キューに記録し、キューをまたぐ依存があるところだけ送信して GPU 上で待つ。その間に graphics キューが進められるパスが無ければ、async_compute のパスも graphics キューで動かす(並ばないのに、キューの受け渡しの時間だけがかかるため)。
 - 一時リソースはプールから確保し、寿命が重ならないものは実体を使い回すか、同じ GPU メモリに重ねて置く(エイリアシング)。
 - バリアは従来の ResourceBarrier。同じキューで連続する読み取りはまとめて1回の遷移にする。
 - パスごとの GPU 時間を計る(pass_timings())。
@@ -2646,7 +2804,7 @@ enum class queue_type : u8
 パスを動かすキュー
 
 - `graphics` — graphics キューで順に動かす(描画も compute のディスパッチもできる)
-- `async_compute` — compute キューで、graphics キューのパスと並んで動かす(描画のターゲットは使えない)。set_async_compute( false ) なら graphics キューで順に動かす
+- `async_compute` — compute キューで、graphics キューのパスと並んで動かす(描画のターゲットは使えない)。並んで進められる graphics のパスが無いときと、set_async_compute( false ) のときは、graphics キューで順に動かす
 
 ### `ne::render::rg_access`(列挙)
 
@@ -2785,7 +2943,7 @@ execute のラムダに渡すもの
 - `rhi::texture_handle texture( rg_texture graph_texture ) const noexcept` — 実体(バックバッファは無効なハンドル)
 - `rhi::buffer_handle buffer( rg_buffer graph_buffer ) const noexcept` — バッファの実体
 - `rhi::acceleration_structure_handle acceleration_structure( rg_acceleration_structure structure ) const noexcept` — 加速構造の実体
-- `u32 bindless( rg_texture graph_texture ) const noexcept` — バインドレス番号(Texture2D g_textures[] / ByteAddressBuffer g_buffers[] /RaytracingAccelerationStructure g_acceleration_structures[]。加速構造は TLAS だけ)
+- `u32 bindless( rg_texture graph_texture ) const noexcept` — バインドレス番号(Texture2D g_textures[] / ByteAddressBuffer g_buffers[] /RaytracingAccelerationStructure g_acceleration_structures[]。加速構造は TLAS だけ)。バックバッファも読める(sRGB の変換をしないので、sRGB の値がそのまま読める)
 - `u32 bindless( rg_buffer graph_buffer ) const noexcept` — バッファのバインドレス番号
 - `u32 bindless( rg_acceleration_structure structure ) const noexcept` — 加速構造のバインドレス番号
 - `rhi::unordered_access_view uav( rg_texture graph_texture, u32 mip = 0 ) const noexcept` — set_unordered_access() に渡す形
@@ -2962,7 +3120,7 @@ class render_graph final : non_copyable
 - `result<void> compile()` — 不要なパスの除去、検証、一時リソースの確保、バリアの計画(宣言が前のフレームと同じなら、前の結果を使う)
 - `void execute( rhi::command_context& commands )` — 記録する。compile() が成功した後に1回だけ呼ぶ。commands は graphics のコマンドリスト(begin_frame() のもの)。非同期コンピュートのパスは device の compute キューに記録し、キュー間の同期のために、フレームの途中で送信(device::submit)することがある
 - `void set_view_constants( const shader::view_constants& constants )` — このビューの共通の定数(b2。shader::view_constants)。execute() が graphics と compute のリストに 1 回ずつ置く(renderer がビューごとに設定する。設定しなければ置かない)。reset() で消える
-- `void set_async_compute( bool enabled ) noexcept` — queue_type::async_compute のパスを compute キューで動かすか(false なら graphics キューで順に動かす)。次の compile() から反映する
+- `void set_async_compute( bool enabled ) noexcept` — queue_type::async_compute のパスを、並んで進められるときに compute キューで動かすか(false なら、いつも graphics キューで順に動かす)。次の compile() から反映する
 - `void set_aliasing( bool enabled ) noexcept` — 寿命が重ならない一時リソースを、同じ GPU メモリに重ねて置くか(メモリのエイリアシング)。対象は、1 つのキューだけで使い、初期化の要らない(レンダーターゲット・深度なら最初にクリアか discard する)もの
 - `void set_plan_cache( bool enabled ) noexcept` — 宣言が前のフレームと同じとき、compile() の結果(パスの除去、状態の遷移、エイリアシングの格納先、一時リソースの実体)を使い回すか(既定は使い回す)。比べるのはパスの並びとキュー、アクセス、一時リソースの定義、グラフの設定。プールの実体が増えたり捨てられたりしたフレームは作り直す。false にすると毎フレーム作り直す
 - `void set_pass_timing( bool enabled ) noexcept` — パスごとの GPU 時間を計るか(既定は計る)。次の execute() から反映する
@@ -3128,7 +3286,7 @@ class render_pipeline final : non_copyable
 - `const render_pipeline_desc& desc() const noexcept` — 今の定義
 - `std::vector<feature_info> describe()` — 機能をフェーズの順に、パラメータの今の値と範囲を付けて(エディタ向け。set() で差し込んだ機能も入る)
 - `void prepare_view( render_view& view )` — フェーズの順に、各機能の prepare_view() を呼ぶ
-- `void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view )` — フェーズの順に、各機能の build() を呼ぶ(グラフのスコープに id を設定する)
+- `void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view )` — フェーズの順に、各機能の build() を呼ぶ(グラフのスコープに id を設定する)。opaque の最初の機能の前に、opaque の機能の build_depth()(デプスプリパス)を登録順に呼ぶ
 - `void publish( view_outputs& outputs )` — 機能の結果を outputs に書き足す
 - `void publish_frame( view_outputs& outputs )` — すべての機能の publish_frame() を呼ぶ
 - `bool waiting() const` — どれかの機能が待っている(waiting())
@@ -3197,7 +3355,7 @@ class renderer final : non_copyable
 
 シーンのレイトレーシングの加速構造(DXR 1.1 のインライン。device_caps::inline_raytracing())。
 
-- TLAS には静的なインスタンス(shader::instance_flag_static。マスク raytracing_mask_static)と、settings の dynamic_objects なら静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(ライトプローブ・ライトマップ)は静的な物のマスクだけでレイを飛ばす。番号(InstanceID())は常駐描画シーンのインスタンスの番号(gpu_scene::instances() の番号)、行列は instance_data() のワールド行列。すべて不透明(force_opaque)。
+- TLAS には静的なインスタンス(shader::instance_flag_static。マスク raytracing_mask_static)と、settings の dynamic_objects なら静的でないインスタンス(マスク raytracing_mask_dynamic)を入れる。ベイク(DDGI・ライトマップ)は静的な物のマスクだけでレイを飛ばす。番号(InstanceID())は常駐描画シーンのインスタンスの番号(gpu_scene::instances() の番号)、行列は instance_data() のワールド行列。すべて不透明(force_opaque)。
 - BLAS はメッシュ(gpu_scene::meshes() の番号)ごとに 1 つ。LOD 0 の位置(float3)とインデックスで、三角形の組はサブメッシュの順(GeometryIndex() がサブメッシュの番号)。
 - 変形するインスタンス(スキン・ブレンドシェイプ。deformed_objects)は、変形済みの頂点の領域からインスタンスごとに BLAS を作り(allow_update)、変形したフレームは合わせ直し(refit)、deformed_rebuild_frames ごとと変形済みの頂点の場所が変わったときに作り直す。マスクは静的でない物と同じ(ベイクは当てない)。当たった面は ne_hit_surface() が変形済みの頂点を読む。
 - 入れるインスタンスを集め直すのは、入れる物が替わったときだけ: gpu_scene::changes() に、TLAS に入れる物が増えた・TLAS に入っている物のメッシュか静的かどうかが変わった・入れられなくなった、インスタンスの数が変わった(消すと番号が動く)、apply() を読まなかったフレームがあった、dynamic_objects が変わった。動いただけの物は集め直さない。TLAS は、入れる物が替わったとき・BLAS ができたときと、動く物を入れているあいだは毎フレーム、すべて作り直す。BLAS は 1 フレームに settings の数まで少しずつ作る。
@@ -3320,6 +3478,7 @@ struct shadow_cascade
 - `float split_far = 0.0f` — このカスケードの遠い側の距離(カメラの前方向、メートル)
 - `float radius = 0.0f` — このカスケードが覆う境界球の半径(メートル)
 - `float texel_size = 0.0f` — 1 テクセルのワールドでの大きさ(メートル)
+- `std::array<glm::vec4, 6> receivers = { glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ), glm::vec4( 0, 0, 0, 1 ) }` — 影を受ける所(カメラに見えていて、このカスケードを読む区間。混ぜる幅と、影を読むときのずれの分だけ広げる)に影が届かない物を捨てる面。球がどれかの面の外(dot( n, 中心 ) + w < −半径)なら、光の進む向きへ動かしても入らない。使わない面は (0, 0, 0, 1)
 
 ### `ne::render::shadow_cascade_set`(構造体)
 
@@ -3375,15 +3534,30 @@ class shared_resources final : non_copyable
 
 組み込みのブラックボードのスロット(公開の仕様)。render_feature を置き換えるときは、同じスロットに同じ仕様のリソースを書く。任意のスロットのうち、既定値で意味が合わないもの(シャドウ、露出、ブルーム)は、読む側が rg_blackboard::find() で読み、無ければその機能なしで描く。
 
-- 描き足し: 常駐描画シーンに入れない不透明な物(機能が自分で描く物)は、opaque のフェーズで `ne.gbuffer` より後の機能が、scene_depth・gbuffer_a〜d・scene_color・motion_vectors を load で描く先にして描き足し、同じスロットに書き直してよい
-- `directional_shadow_views`(CPU の値): `ne.directional_shadows` が書くカスケードの行列・解像度・深度バイアス。後の機能が `directional_shadow` のスライスに load で深度を描き足すときに使う
+### `ne::render::directional_shadow_views`(構造体)
+
+```cpp
+struct directional_shadow_views
+```
+
+平行光源の影のカスケード(CPU の値。ne.directional_shadows が directional_shadow と一緒に書く)。常駐描画シーンに入れない物(機能が自分で描く物)が影を落とすには、after_opaque の ne.directional_shadows より後の機能が、directional_shadow のスライス i に load で深度を描き足し、directional_shadow に書き直す。描き方は ne.directional_shadows と同じにする: 視点 = set.cascades[ i ].view_projection、深度テスト greater_equal と書き込み、深度クリップなし(光源の手前の物を押し込む)、このラスタライザーの深度バイアス
+
+- `shadow_cascade_set set`
+- `u32 resolution = 0` — シャドウマップの一辺(テクセル)
+- `i32 depth_bias = 0`
+- `float slope_scaled_depth_bias = 0.0f`
 
 ### 関数・定数・型の別名・マクロ
 
 - `inline constexpr rg_slot<rg_texture> final_output{ .name = "final_output" }` — 最終的な出力先(ビューのバックバッファ)。renderer がフレームの最初に書く。形式はスワップチェーンによる
 - `inline constexpr rg_slot<rg_texture> scene_color{ .name = "scene_color", .formats = { rhi::format::r16g16b16a16_float, rhi::format::r11g11b10_float } }` — シーンの色。線形 HDR(RGBA16F か R11G11B10F)。トーンマッピングの後は表示用の線形な値(0〜1、Rec.709 の原色)
 - `inline constexpr rg_slot<rg_texture> scene_depth{ .name = "scene_depth", .formats = { rhi::format::d32_float } }` — シーンの深度。D32F、reversed-Z(近くが 1、遠くが 0)、遠方無限
-- `inline constexpr rg_slot<rg_texture> gbuffer_a{ .name = "gbuffer_a", .formats = { rhi::format::r8g8b8a8_unorm_srgb } }` — GBuffer(中身は ne/gbuffer.hlsli の ne_decode_gbuffer() で読む。d はシェーディングモデルごとの値)
+- `inline constexpr rg_slot<rg_texture> gbuffer_a{ .name = "gbuffer_a", .formats = { rhi::format::r8g8b8a8_unorm_srgb } }`
+
+  GBuffer(中身は ne/gbuffer.hlsli の ne_decode_gbuffer() で読む。d はシェーディングモデルごとの値)
+
+  描き足し: 常駐描画シーンに入れない不透明な物(機能が自分で描く物)は、opaque のフェーズで ne.gbuffer より後の機能が描き足してよい。scene_depth(深度テスト greater_equal と書き込み)と gbuffer_a〜d・scene_color・motion_vectors を load で描く先にし、ピクセルシェーダーは ne_encode_gbuffer() で GBuffer を書き、scene_color に自己発光(無ければ 0)、motion_vectors に画面上の動きを書く。描いた後は同じスロットに書き直す(後の機能が描き足した結果を読む)
+
 - `inline constexpr rg_slot<rg_texture> gbuffer_b{ .name = "gbuffer_b", .formats = { rhi::format::r10g10b10a2_unorm } }` — GBuffer の B(法線)
 - `inline constexpr rg_slot<rg_texture> gbuffer_c{ .name = "gbuffer_c", .formats = { rhi::format::r8g8b8a8_unorm } }` — GBuffer の C(マテリアル)
 - `inline constexpr rg_slot<rg_texture> gbuffer_d{ .name = "gbuffer_d", .formats = { rhi::format::r8g8b8a8_unorm } }` — GBuffer の D(モデルの値)
@@ -3404,12 +3578,14 @@ class shared_resources final : non_copyable
 - `inline constexpr rg_slot<rg_texture> motion_vectors{ .name = "motion_vectors", .formats = { rhi::format::r16g16_float }, .optional = true }` — 画面上の動き(任意。R16G16F)。UV の単位で「このフレームの位置 − 前のフレームの位置」(前のフレームの位置は uv − 動き)。ジッターを含まない。物体とカメラの両方の動きを含み、何も描かれていない所(背景)は 0。読む側は find() で読み、無い所・背景はカメラの動きを深度から求める
 - `inline constexpr rg_slot<rg_texture> directional_shadow{ .name = "directional_shadow", .formats = { rhi::format::d32_float }, .optional = true }` — 平行光源のカスケードシャドウ(任意。書く機能が無ければ影なし) directional_shadow: D32F のテクスチャ配列(スライス = カスケード)、reversed-Z(光源に近いほど 1) shadow_cascades: カスケードの行列と分割(ne/interop/shadow_cascades.h の shader::shadow_cascades、ne/shadow.hlsli で読む)
 - `inline constexpr rg_slot<rg_buffer> shadow_cascades{ .name = "shadow_cascades", .optional = true }` — 平行光源の影のカスケードの表
+- `inline constexpr rg_value_slot<directional_shadow_views> directional_shadow_views{ .name = "directional_shadow_views" }` — 平行光源の影のカスケード(任意。CPU の値。render::directional_shadow_views)
 - `inline constexpr rg_slot<rg_buffer> light_clusters{ .name = "light_clusters", .optional = true }` — 点光源・スポットライトと、視錐台のクラスタごとの光の一覧(任意。ne.light_clusters が書く。無ければ平行光源と環境光だけ)。並びは ne/interop/light_clusters.h、シェーダーは ne/light_clusters.hlsli で読む
 - `inline constexpr rg_slot<rg_buffer> local_shadows{ .name = "local_shadows", .optional = true }` — 点光源・スポットライトの影(任意。ne.local_shadows が書く。無ければ影なし)。local_shadows: 光ごとの面とアトラスの中の場所(ne/interop/local_shadows.h、シェーダーは ne/local_shadows.hlsli で読む)。local_shadow_atlas: D32F の 2D テクスチャ(面ごとの区画に分ける。reversed-Z で光に近いほど 1)
 - `inline constexpr rg_slot<rg_texture> local_shadow_atlas{ .name = "local_shadow_atlas", .formats = { rhi::format::d32_float }, .optional = true }` — 点光源・スポットライトの影のアトラス
-- `inline constexpr rg_slot<rg_buffer> light_probes{ .name = "light_probes", .optional = true }` — ライトプローブ(任意。ne.light_probes が書く。無ければディフューズの環境光は環境マップか半球の色だけ)。light_probes: プローブ(DDGI。64 個ずつのスロット)、light_probe_index: インデックス(ボリューム・スロット・格子・ブリックの表・粗い代わり。ne/interop/light_probes.h、シェーダーは ne/light_probes.hlsli で読む)
-- `inline constexpr rg_slot<rg_buffer> light_probe_index{ .name = "light_probe_index", .optional = true }` — ライトプローブのインデックス
-- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、三角形の組の番号(GeometryIndex())は LOD 0 のサブメッシュの番号。すべて不透明。シェーダーは ne/raytracing.hlsli の NE_ACCELERATION_STRUCTURE( 番号 ) で読む。scene_tlas: メッシュの BLAS を作っている途中なら、作り終えた物だけの TLAS(見た目に使うもの向け)。scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(ライトプローブのベイクのように、入っていない物があると結果が残ってしまうもの向け)
+- `inline constexpr rg_slot<rg_buffer> ddgi{ .name = "ddgi", .optional = true }` — DDGI(任意。ne.ddgi が書く。無ければディフューズの環境光は環境マップか半球の色だけ)。ddgi: プローブ(DDGI。64 個ずつのスロット)、ddgi_index: インデックス(ボリューム・スロット・格子・ブリックの表・粗い代わり。ne/interop/ddgi.h、シェーダーは ne/ddgi.hlsli で読む)
+- `inline constexpr rg_slot<rg_buffer> ddgi_index{ .name = "ddgi_index", .optional = true }` — DDGI のインデックス
+- `inline constexpr rg_slot<rg_buffer> irradiance_volumes{ .name = "irradiance_volumes", .optional = true }` — 照度のボリューム(任意。ne.irradiance_volume が書く。並びは ne/interop/irradiance_volume.h、シェーダーは ne/irradiance_volume.hlsli で読む)。ne.lighting はライトマップの無いピクセルのディフューズの環境光を、ボリュームの中ではこれから読む(DDGI より先)
+- `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas{ .name = "scene_tlas", .optional = true }` — シーンのレイトレーシングの TLAS(任意。ne.scene_raytracing が書く。DXR 1.1 に対応していなければ無い)。静的なインスタンスだけを入れ、インスタンスの番号(InstanceID())は常駐描画シーンのインスタンスの番号、三角形の組の番号(GeometryIndex())は LOD 0 のサブメッシュの番号。すべて不透明。シェーダーは ne/raytracing.hlsli の NE_ACCELERATION_STRUCTURE( 番号 ) で読む。scene_tlas: メッシュの BLAS を作っている途中なら、作り終えた物だけの TLAS(見た目に使うもの向け)。scene_tlas_complete: 同じ TLAS を、静的な物の BLAS がすべてそろったフレームだけ書く(DDGI のベイクのように、入っていない物があると結果が残ってしまうもの向け)
 - `inline constexpr rg_slot<rg_acceleration_structure> scene_tlas_complete{ .name = "scene_tlas_complete", .optional = true }` — 作り終わった TLAS
 - `inline constexpr rg_slot<rg_buffer> exposure{ .name = "exposure", .optional = true }` — ポストエフェクト(任意) exposure: 露出の状態(ne/interop/exposure_state.h の shader::exposure_state)。無ければ倍率 1 bloom: ブルーム(scene_color の半分の解像度、線形 HDR、露出をかける前)。トーンマッピングが scene_color と混ぜる
 - `inline constexpr rg_slot<rg_texture> bloom{ .name = "bloom", .optional = true }` — ブルーム

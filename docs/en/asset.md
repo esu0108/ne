@@ -26,14 +26,16 @@ Asset formats (converted files) and the loading foundation.
 - [`ne/asset/asset_references.h`](#ne-asset-asset_references-h) — Finds asset names in game code
 - [`ne/asset/brdf_lut_format.h`](#ne-asset-brdf_lut_format-h) — Format of the BRDF table for environment lighting
 - [`ne/asset/chunk_file.h`](#ne-asset-chunk_file-h) — Common layout of chunk-based files
+- [`ne/asset/ddgi_file.h`](#ne-asset-ddgi_file-h) — Reading and writing .nddgi and .nddgibrick
+- [`ne/asset/ddgi_format.h`](#ne-asset-ddgi_format-h) — DDGI format
 - [`ne/asset/environment_file.h`](#ne-asset-environment_file-h) — A view for reading .nibl
 - [`ne/asset/environment_format.h`](#ne-asset-environment_format-h) — Environment (.nibl) format
 - [`ne/asset/extensions.h`](#ne-asset-extensions-h) — ne file extensions
 - [`ne/asset/file_assets.h`](#ne-asset-file_assets-h) — Storage for assets that only need to be read from a file
 - [`ne/asset/font_format.h`](#ne-asset-font_format-h) — Font (.nfont) format
 - [`ne/asset/gltf_references.h`](#ne-asset-gltf_references-h) — Files referenced by .gltf and URI rewriting
-- [`ne/asset/light_probe_file.h`](#ne-asset-light_probe_file-h) — Reading and writing .nprobes and .nbrick
-- [`ne/asset/light_probe_format.h`](#ne-asset-light_probe_format-h) — Light probe format
+- [`ne/asset/irradiance_volume_file.h`](#ne-asset-irradiance_volume_file-h) — Reading and writing .nirvol
+- [`ne/asset/irradiance_volume_format.h`](#ne-asset-irradiance_volume_format-h) — Irradiance volume (.nirvol) format
 - [`ne/asset/lightmap_file.h`](#ne-asset-lightmap_file-h) — Reading and writing .nlmap
 - [`ne/asset/lightmap_format.h`](#ne-asset-lightmap_format-h) — Lightmap (.nlmap) format
 - [`ne/asset/material_file.h`](#ne-asset-material_file-h) — Material files (.nmat)
@@ -389,7 +391,7 @@ One asset reference in game code
 Split-sum BRDF table (ambient specular; Karis 2013). Determined only by GGX and the Smith height-correlated visibility term (ne/brdf.hlsli) and independent of the environment, so the engine keeps one as shared data.
 
 - Source: engine/data/brdf_lut.bin (can be rebuilt on the GPU with ne_cook_cli --brdf-lut <output>). The build copies it to <shader folder>/ne.brdf_lut.bin
-- Contents: size × size R16G16_FLOAT packed row by row (no header). Pixel (x, y) centers at n·v = ( x + 0.5 ) ÷ size, roughness (perceptual roughness; α = r²) = ( y + 0.5 ) ÷ size. R = F0 scale, G = F90 scale (specular = F0 × R + F90 × G; F90 drops for surfaces with lowered reflectance: saturate( 50 × F0 ), ne_surface_f90())
+- Contents: size × size R16G16_FLOAT packed row by row (no header). The center of pixel (x, y) is n·v = ( x + 0.5 ) ÷ size and roughness (perceptual roughness; α = r²) = ( y + 0.5 ) ÷ size. R = F0 scale, G = F90 scale (ne_surface_f90; lower for less reflective surfaces)
 - Shaders read it with ne_environment_brdf_lut() (shaders/ne/environment.hlsli)
 
 ### Functions, constants, type aliases and macros
@@ -474,6 +476,203 @@ Lays out chunks into a file. Data passed to add() must live until finish()
 
 - `constexpr u32 make_fourcc( char a, char b, char c, char d ) noexcept` — Builds a 32-bit value from 4 characters
 - `inline constexpr u32 alignment = 16` — Chunk alignment (bytes)
+
+<a id="ne-asset-ddgi_file-h"></a>
+
+## `ne/asset/ddgi_file.h`
+
+Reading and writing .nddgi (volume index) and .nddgibrick (bricks). Format in ne/asset/ddgi_format.h
+
+### `ne::asset::ddgi_file_view`(class)
+
+```cpp
+class ddgi_file_view
+```
+
+View referring to a volume index without copying. open() checks chunk sizes and order
+
+- `static result<ddgi_file_view> open( std::span<const std::byte> data )` — Validates bytes and creates a view
+- `guid asset_guid() const noexcept` — Asset GUID
+- `const ddgi_format::volume_info& info() const noexcept` — Volume information
+- `bool is_inline() const noexcept` — Brick contents are held inside the index (source file)
+- `u64 total_bricks() const noexcept` — Number of bricks
+- `std::span<const ddgi_format::brick_entry> bricks() const noexcept` — Brick list
+- `std::span<const std::byte> probes() const noexcept` — Source file only: brick_bytes per brick in brick order
+- `std::span<const std::byte> probes_of( std::size_t brick ) const noexcept` — Brick probes (only when inline)
+- `std::span<const ddgi_format::static_signature> statics() const noexcept` — Static object hashes
+- `std::span<const ddgi_format::static_signature> statics_of( std::size_t brick ) const noexcept` — Static objects affecting the brick
+- `std::optional<ddgi_format::lighting_info> lighting_of( std::size_t brick ) const noexcept` — Sun and environment when the brick was baked (nullopt if none)
+
+### `ne::asset::ddgi_brick_view`(class)
+
+```cpp
+class ddgi_brick_view
+```
+
+View of a brick file (.nddgibrick)
+
+- `static result<ddgi_brick_view> open( std::span<const std::byte> data )` — Validates bytes and creates a view
+- `guid asset_guid() const noexcept` — Asset GUID
+- `const ddgi_format::brick_info& info() const noexcept` — Brick information
+- `std::span<const std::byte> probes() const noexcept` — Probes
+- `std::span<const ddgi_format::static_signature> statics() const noexcept` — Static objects affecting the brick
+- `std::optional<ddgi_format::lighting_info> lighting() const noexcept` — Sun and environment at bake time (nullopt if none)
+
+### `ne::asset::ddgi_brick_contents`(struct)
+
+```cpp
+struct ddgi_brick_contents
+```
+
+The contents of one brick (when writing a file)
+
+- `u32 index = 0` — Brick index
+- `std::span<const std::byte> probes` — Probe data (brick_bytes bytes)
+- `std::span<const ddgi_format::static_signature> statics` — Static objects affecting the brick
+- `std::optional<ddgi_format::lighting_info> lighting` — Sun and environment at bake time
+
+### `ne::asset::ddgi_file_contents`(struct)
+
+```cpp
+struct ddgi_file_contents
+```
+
+Contents written to the index. If inline, bricks and contents have the same count and order (source file); otherwise only brick GUIDs (converted)
+
+- `ddgi_format::volume_info info = {}` — Volume information (brick_count and flags are fixed up when writing)
+- `std::span<const ddgi_format::brick_entry> bricks` — In ascending index order. static_first / static_count and brick_lighting are fixed up
+- `std::span<const ddgi_brick_contents> contents` — Brick contents (inline only)
+- `bool inline_bricks = false` — Brick contents are held inside the index
+
+### Functions, constants, type aliases and macros
+
+- `inline std::vector<std::byte> write_ddgi_file( const ddgi_file_contents& contents, const guid& id )` — Builds index bytes
+- `inline std::vector<std::byte> write_ddgi_brick( const ddgi_brick_contents& contents, const guid& id )` — Builds brick bytes
+- `inline ddgi_brick_contents brick_contents_of( const ddgi_file_view& view, std::size_t brick )` — Extracts the contents of one brick from a source file (inline)
+
+<a id="ne-asset-ddgi_format-h"></a>
+
+## `ne/asset/ddgi_format.h`
+
+DDGI format. A volume's probes are split into bricks of brick_size³ (4³ = 64), and bricks are the unit of loading and GPU placement.
+
+Volume index (.nddgi; type "ddgi"): the engine (editor) writes bake results (source file), and ne_cook splits them into per-brick child assets (.nddgibrick; type "ddgi_brick"; GUIDs derived from the index GUID and brick index), leaving only those GUIDs in the index (converted). Source files are volume_inline and hold brick contents inside the index.
+
+Index chunks (ne/asset/chunk_file.h):
+
+```cpp
+LINF  volume_info
+LBRK  brick_entry × brick_count (bricks with values; ascending index)
+Source file (volume_inline) only:
+LPRB  brick_bytes × brick_count (same order as LBRK; same layout as the GPU probe buffer (DDGI); layout in ne/interop/ddgi.h)
+LSTA  static_signature (per-brick ranges are brick_entry::static_first / static_count)
+LLIT  lighting_info × brick_count (only entries marked brick_lighting are meaningful)
+```
+
+Brick chunks:
+
+```
+LBIN  brick_info
+LPRB  brick_bytes
+LSTA  static_signature × static_count
+LLIT  lighting_info (optional)
+```
+
+Probes sit at the centers of cells dividing the volume (local [-size/2, size/2]) evenly by counts. Cell ( x, y, z ) is ( x, y, z ) % brick_size within brick ( x, y, z ) / brick_size (index with x fastest, then y, z). Brick indices use the same order. Bricks at the volume edge leave the part beyond counts unused (value 0). If the volume's placement (world), size or count differ from the scene's volume, loaded values are not used and it is re-baked. Static objects (bounding sphere and a hash of placement, mesh, material, textures and shadow casting) are used to detect static objects being added, removed, moved, rotated or changed at run time (no redraw if unchanged). If the sun or environment differ from a brick's LLIT, that brick is re-baked. brick_entry::ambient is the coarse substitute used while the brick is not loaded (average of the brick's probes' 6-axis irradiance ÷ π).
+
+### `ne::asset::ddgi_format::volume_info`(struct)
+
+```cpp
+struct volume_info
+```
+
+Content of the INFO chunk (volume placement, size, counts)
+
+- `u32 counts[ 3 ]` — Probe count per axis
+- `u32 brick_count` — Number of bricks (number of LBRK elements)
+- `float size[ 3 ]` — Size of the volume (local; meters)
+- `u32 flags` — Flags (volume_inline)
+- `float world[ 16 ]` — Transform from the volume's local space to the world (column-major)
+- `float spacing` — Probe spacing at bake time (meters; kept only as information)
+- `u32 reserved[ 3 ]` — Reserved
+
+### `ne::asset::ddgi_format::brick_entry`(struct)
+
+```cpp
+struct brick_entry
+```
+
+One brick list entry (GUID or position, static object count, coarse substitute value)
+
+- `u32 index` — Brick index (x + bx × ( y + by × z ); bx, by are brick counts per axis)
+- `u32 flags` — brick_lighting | brick_ambient
+- `u32 static_first` — For source files: start of the range in LSTA of the static objects that affect it
+- `u32 static_count` — Number of affecting static objects
+- `guid brick` — After cooking: GUID of the brick asset (empty in source files)
+- `u16 ambient[ 6 ][ 4 ]` — 6-axis (+X, −X, +Y, −Y, +Z, −Z) irradiance ÷ π (half; rgb, a is 0)
+
+### `ne::asset::ddgi_format::brick_info`(struct)
+
+```cpp
+struct brick_info
+```
+
+Content of a brick file's INFO chunk
+
+- `u32 index` — Brick index
+- `u32 static_count` — Number of affecting static objects
+- `u32 reserved[ 2 ]` — Reserved
+
+### `ne::asset::ddgi_format::static_signature`(struct)
+
+```cpp
+struct static_signature
+```
+
+Static object: bounding sphere as integers in 1 mm units (for proximity checks) and a content hash (render::ddgi_static_hash(); same value every run, so comparable)
+
+- `i32 center[ 3 ]` — Bounding sphere center (mm)
+- `i32 radius` — Bounding sphere radius (mm)
+- `u64 hash` — Content hash
+
+### `ne::asset::ddgi_format::lighting_info`(struct)
+
+```cpp
+struct lighting_info
+```
+
+Lighting at bake time (sun and ambient; used to decide whether to rebake when it changes)
+
+- `float sun_direction[ 3 ]` — Direction the sunlight travels
+- `float sun_illuminance[ 3 ]` — Sun illuminance (RGB)
+- `float sky_ambient[ 3 ]` — Ambient light from the sky (RGB; the hemisphere color when there is no environment map)
+- `float ground_ambient[ 3 ]` — Ground ambient (RGB)
+- `guid environment` — GUID of the environment map asset (empty if none)
+- `float environment_intensity` — Environment map intensity
+- `float environment_rotation` — Environment map rotation (radians)
+- `u32 reserved[ 2 ]` — Reserved
+
+### Functions, constants, type aliases and macros
+
+- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'P' )` — Mark at the start of an index file
+- `inline constexpr u32 brick_magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'B' )` — Mark at the start of a brick file
+- `inline constexpr u32 version = 1` — Format version
+- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'L', 'I', 'N', 'F' )` — ID of the LINF chunk (contains one volume_info)
+- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'L', 'B', 'R', 'K' )` — ID of the LBRK chunk (contains the brick list: brick_count brick_entry values)
+- `inline constexpr u32 chunk_brick_info = chunk_file::make_fourcc( 'L', 'B', 'I', 'N' )` — ID of the LBIN chunk (contains one brick_info; in brick files)
+- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'L', 'P', 'R', 'B' )` — ID of the LPRB chunk (contains the probe data)
+- `inline constexpr u32 chunk_static = chunk_file::make_fourcc( 'L', 'S', 'T', 'A' )` — ID of the LSTA chunk (contains the static objects that affect it, as a sequence of static_signature)
+- `inline constexpr u32 chunk_lighting = chunk_file::make_fourcc( 'L', 'L', 'I', 'T' )` — ID of the LLIT chunk (contains one lighting_info)
+- `inline constexpr u32 probe_bytes = 1088` — One probe (same as shader::ddgi_stride)
+- `inline constexpr u32 brick_size = 4` — Probes per brick edge (shader::ddgi_brick_size)
+- `inline constexpr u32 brick_probes = brick_size * brick_size * brick_size` — Number of probes in one brick (4 × 4 × 4 = 64)
+- `inline constexpr u32 brick_bytes = brick_probes * probe_bytes` — Size of one brick in bytes (69632)
+- `inline constexpr u32 max_axis_probes = 1u << 14` — Maximum probes per axis
+- `inline constexpr u32 max_bricks = 1u << 20` — Maximum bricks per volume
+- `inline constexpr u32 volume_inline = 1u` — volume_info::flags: brick contents are held by the index (source file)
+- `inline constexpr u32 brick_lighting = 1u` — brick_entry::flags: has an LLIT value
+- `inline constexpr u32 brick_ambient = 2u` — brick_entry::flags: has ambient (there were usable probes)
+- `inline constexpr u32 bricks_along( u32 probes ) noexcept` — Computes the number of bricks along each axis from the number of probes
 
 <a id="ne-asset-environment_file-h"></a>
 
@@ -581,8 +780,9 @@ ne file extensions (all lowercase starting with .n). Use the constants here wher
 
 - `inline constexpr std::string_view meta = ".nmeta"` — Source files (placed in assets/ and converted by ne_cook; text ones keep the same extension after conversion)
 - `inline constexpr std::string_view scene = ".nscene"` — Scenes and prefabs
-- `inline constexpr std::string_view light_probes = ".nprobes"` — Light probe index
+- `inline constexpr std::string_view ddgi = ".nddgi"` — DDGI index
 - `inline constexpr std::string_view lightmaps = ".nlmap"` — Lightmaps
+- `inline constexpr std::string_view irradiance_volume = ".nirvol"`
 - `inline constexpr std::string_view navmesh = ".nnav"` — NavMesh
 - `inline constexpr std::string_view ui = ".nui"` — UI element tree
 - `inline constexpr std::string_view style = ".nss"` — UI style sheet
@@ -598,7 +798,7 @@ ne file extensions (all lowercase starting with .n). Use the constants here wher
 - `inline constexpr std::string_view font = ".nfont"` — Font (converted)
 - `inline constexpr std::string_view texture = ".ntex"` — Texture (converted)
 - `inline constexpr std::string_view environment = ".nibl"` — Ambient lighting (converted)
-- `inline constexpr std::string_view light_probe_brick = ".nbrick"` — Light probe brick (converted)
+- `inline constexpr std::string_view ddgi_brick = ".nddgibrick"` — DDGI brick (converted)
 
 <a id="ne-asset-file_assets-h"></a>
 
@@ -673,202 +873,117 @@ External files referenced by .gltf (buffer and image URIs) and rewriting image U
 - `bool is_inside_relative( std::string_view uri ) noexcept` — A relative path pointing inside the .gltf folder (no .., absolute paths, schemes, \, or empty segments)
 - `std::optional<std::string> set_gltf_image_uris( std::string_view json, std::span<const std::string> uris )` — Sets the URI of images[ i ] to uris[ i ] (relative path, written %-encoded; unchanged if empty). bufferView and mimeType are removed (the external file is read). Everything else is kept (formatting normalized). nullopt for unreadable JSON
 
-<a id="ne-asset-light_probe_file-h"></a>
+<a id="ne-asset-irradiance_volume_file-h"></a>
 
-## `ne/asset/light_probe_file.h`
+## `ne/asset/irradiance_volume_file.h`
 
-Reading and writing .nprobes (volume index) and .nbrick (bricks). Format in ne/asset/light_probe_format.h
+Reading and writing .nirvol. The format is in ne/asset/irradiance_volume_format.h
 
-### `ne::asset::light_probe_file_view`(class)
+### `ne::asset::irradiance_volume_file_contents`(struct)
 
 ```cpp
-class light_probe_file_view
+struct irradiance_volume_file_contents
 ```
 
-View referring to a volume index without copying. open() checks chunk sizes and order
+Contents of the file (passed when writing; when reading, irradiance_volume_file_view returns the same form)
 
-- `static result<light_probe_file_view> open( std::span<const std::byte> data )` — Validates bytes and creates a view
+- `irradiance_volume_format::volume_info info = {}` — Volume information
+- `std::span<const u32> top` — An entry per level-0 brick (product of top_counts x, y, z)
+- `std::span<const u32> nodes` — The 8 child entries of each node (node_count × 8)
+- `std::span<const irradiance_volume_format::brick_info> bricks` — Leaf bricks (brick_count)
+- `std::span<const irradiance_volume_format::probe> probes` — Probe values (brick_probe_count per leaf brick, in leaf brick order)
+
+### `ne::asset::irradiance_volume_file_view`(class)
+
+```cpp
+class irradiance_volume_file_view
+```
+
+View that references an irradiance volume without copying. open() checks the sizes and entry ranges
+
+- `static result<irradiance_volume_file_view> open( std::span<const std::byte> data )` — Validates the bytes and creates the view (chunk sizes, entry ranges)
+- `const irradiance_volume_file_contents& contents() const noexcept` — Contents (pointing into the original bytes)
 - `guid asset_guid() const noexcept` — Asset GUID
-- `const light_probe_format::volume_info& info() const noexcept` — Volume information
-- `bool is_inline() const noexcept` — Brick contents are held inside the index (source file)
-- `u64 total_bricks() const noexcept` — Number of bricks
-- `std::span<const light_probe_format::brick_entry> bricks() const noexcept` — Brick list
-- `std::span<const std::byte> probes() const noexcept` — Source file only: brick_bytes per brick in brick order
-- `std::span<const std::byte> probes_of( std::size_t brick ) const noexcept` — Brick probes (only when inline)
-- `std::span<const light_probe_format::static_signature> statics() const noexcept` — Static object hashes
-- `std::span<const light_probe_format::static_signature> statics_of( std::size_t brick ) const noexcept` — Static objects affecting the brick
-- `std::optional<light_probe_format::lighting_info> lighting_of( std::size_t brick ) const noexcept` — Sun and environment when the brick was baked (nullopt if none)
-
-### `ne::asset::light_probe_brick_view`(class)
-
-```cpp
-class light_probe_brick_view
-```
-
-View of a brick file (.nbrick)
-
-- `static result<light_probe_brick_view> open( std::span<const std::byte> data )` — Validates bytes and creates a view
-- `guid asset_guid() const noexcept` — Asset GUID
-- `const light_probe_format::brick_info& info() const noexcept` — Brick information
-- `std::span<const std::byte> probes() const noexcept` — Probes
-- `std::span<const light_probe_format::static_signature> statics() const noexcept` — Static objects affecting the brick
-- `std::optional<light_probe_format::lighting_info> lighting() const noexcept` — Sun and environment at bake time (nullopt if none)
-
-### `ne::asset::light_probe_brick_contents`(struct)
-
-```cpp
-struct light_probe_brick_contents
-```
-
-The contents of one brick (when writing a file)
-
-- `u32 index = 0` — Brick index
-- `std::span<const std::byte> probes` — Probe data (brick_bytes bytes)
-- `std::span<const light_probe_format::static_signature> statics` — Static objects affecting the brick
-- `std::optional<light_probe_format::lighting_info> lighting` — Sun and environment at bake time
-
-### `ne::asset::light_probe_file_contents`(struct)
-
-```cpp
-struct light_probe_file_contents
-```
-
-Contents written to the index. If inline, bricks and contents have the same count and order (source file); otherwise only brick GUIDs (converted)
-
-- `light_probe_format::volume_info info = {}` — Volume information (brick_count and flags are fixed up when writing)
-- `std::span<const light_probe_format::brick_entry> bricks` — In ascending index order. static_first / static_count and brick_lighting are fixed up
-- `std::span<const light_probe_brick_contents> contents` — Brick contents (inline only)
-- `bool inline_bricks = false` — Brick contents are held inside the index
 
 ### Functions, constants, type aliases and macros
 
-- `inline std::vector<std::byte> write_light_probe_file( const light_probe_file_contents& contents, const guid& id )` — Builds index bytes
-- `inline std::vector<std::byte> write_light_probe_brick( const light_probe_brick_contents& contents, const guid& id )` — Builds brick bytes
-- `inline light_probe_brick_contents brick_contents_of( const light_probe_file_view& view, std::size_t brick )` — Extracts the contents of one brick from a source file (inline)
+- `inline std::vector<std::byte> write_irradiance_volume_file( const irradiance_volume_file_contents& contents, const guid& id )` — Makes a file from the contents (match the sizes of the arrays to brick_count, node_count and top_counts in info)
 
-<a id="ne-asset-light_probe_format-h"></a>
+<a id="ne-asset-irradiance_volume_format-h"></a>
 
-## `ne/asset/light_probe_format.h`
+## `ne/asset/irradiance_volume_format.h`
 
-Light probe format. A volume's probes are split into bricks of brick_size³ (4³ = 64), and bricks are the unit of loading and GPU placement.
+Irradiance volume format (.nirvol; type "irradiance_volume"). The editor bakes it together with the lightmaps and writes it out.
 
-Volume index (.nprobes; type "light_probes"): the engine (editor) writes bake results (source file), and ne_cook splits them into per-brick child assets (.nbrick; type "light_probe_brick"; GUIDs derived from the index GUID and brick index), leaving only those GUIDs in the index (converted). Source files are volume_inline and hold brick contents inside the index.
+Probes are arranged in sparse hierarchical bricks (layout and lookup rules in ne/interop/irradiance_volume.h). Level-0 bricks form a grid with edge brick_cells × coarse_spacing from the −size/2 corner of the volume (local [-size/2, size/2]), and each level halves the probe spacing (8 children). Only leaf bricks hold values.
 
-Index chunks (ne/asset/chunk_file.h):
+Chunks (ne/asset/chunk_file.h):
 
 ```cpp
-LINF  volume_info
-LBRK  brick_entry × brick_count (bricks with values; ascending index)
-Source file (volume_inline) only:
-LPRB  brick_bytes × brick_count (same order as LBRK; same layout as the GPU probe buffer (DDGI); layout in ne/interop/light_probes.h)
-LSTA  static_signature (per-brick ranges are brick_entry::static_first / static_count)
-LLIT  lighting_info × brick_count (only entries marked brick_lighting are meaningful)
+VINF  volume_info
+VTOP  u32 × product of top_counts (an entry per level-0 brick; x varies fastest, then y, then z)
+VNOD  u32 × 8 × node_count (the 8 child entries of each node)
+VBRK  brick_info × brick_count (level and position of the leaf bricks)
+VPRB  probe × brick_probe_count × brick_count (same order as VBRK; within a brick, in probe index order)
 ```
 
-Brick chunks:
-
-```
-LBIN  brick_info
-LPRB  brick_bytes
-LSTA  static_signature × static_count
-LLIT  lighting_info (optional)
-```
-
-Probes sit at the centers of cells dividing the volume (local [-size/2, size/2]) evenly by counts. Cell ( x, y, z ) is ( x, y, z ) % brick_size within brick ( x, y, z ) / brick_size (index with x fastest, then y, z). Brick indices use the same order. Bricks at the volume edge leave the part beyond counts unused (value 0). If the volume's placement (world), size or count differ from the scene's volume, loaded values are not used and it is re-baked. Static objects (bounding sphere and a hash of placement, mesh, material, textures and shadow casting) are used to detect static objects being added, removed, moved, rotated or changed at run time (no redraw if unchanged). If the sun or environment differ from a brick's LLIT, that brick is re-baked. brick_entry::ambient is the coarse substitute used while the brick is not loaded (average of the brick's probes' 6-axis irradiance ÷ π).
-
-### `ne::asset::light_probe_format::volume_info`(struct)
+### `ne::asset::irradiance_volume_format::volume_info`(struct)
 
 ```cpp
 struct volume_info
 ```
 
-Content of the INFO chunk (volume placement, size, counts)
+Volume information
 
-- `u32 counts[ 3 ]` — Probe count per axis
-- `u32 brick_count` — Number of bricks (number of LBRK elements)
 - `float size[ 3 ]` — Size of the volume (local; meters)
-- `u32 flags` — Flags (volume_inline)
+- `u32 levels` — Number of levels (1 to max_levels)
 - `float world[ 16 ]` — Transform from the volume's local space to the world (column-major)
-- `float spacing` — Probe spacing at bake time (meters; kept only as information)
-- `u32 reserved[ 3 ]` — Reserved
+- `float coarse_spacing` — Level-0 probe spacing (meters)
+- `u32 top_counts[ 3 ]` — Number of level-0 bricks along each axis
+- `u32 brick_count` — Number of leaf bricks
+- `u32 node_count` — Number of nodes
+- `u32 reserved[ 2 ]` — Reserved (0)
 
-### `ne::asset::light_probe_format::brick_entry`(struct)
-
-```cpp
-struct brick_entry
-```
-
-One brick list entry (GUID or position, static object count, coarse substitute value)
-
-- `u32 index` — Brick index (x + bx × ( y + by × z ); bx, by are brick counts per axis)
-- `u32 flags` — brick_lighting | brick_ambient
-- `u32 static_first` — For source files: start of the range in LSTA of the static objects that affect it
-- `u32 static_count` — Number of affecting static objects
-- `guid brick` — After cooking: GUID of the brick asset (empty in source files)
-- `u16 ambient[ 6 ][ 4 ]` — 6-axis (+X, −X, +Y, −Y, +Z, −Z) irradiance ÷ π (half; rgb, a is 0)
-
-### `ne::asset::light_probe_format::brick_info`(struct)
+### `ne::asset::irradiance_volume_format::brick_info`(struct)
 
 ```cpp
 struct brick_info
 ```
 
-Content of a brick file's INFO chunk
+Leaf bricks
 
-- `u32 index` — Brick index
-- `u32 static_count` — Number of affecting static objects
-- `u32 reserved[ 2 ]` — Reserved
+- `u32 level` — Level
+- `u32 coord[ 3 ]` — Grid position of the brick at level level
 
-### `ne::asset::light_probe_format::static_signature`(struct)
-
-```cpp
-struct static_signature
-```
-
-Static object: bounding sphere as integers in 1 mm units (for proximity checks) and a content hash (render::light_probe_static_hash(); same value every run, so comparable)
-
-- `i32 center[ 3 ]` — Bounding sphere center (mm)
-- `i32 radius` — Bounding sphere radius (mm)
-- `u64 hash` — Content hash
-
-### `ne::asset::light_probe_format::lighting_info`(struct)
+### `ne::asset::irradiance_volume_format::probe`(struct)
 
 ```cpp
-struct lighting_info
+struct probe
 ```
 
-Lighting at bake time (sun and ambient; used to decide whether to rebake when it changes)
+One probe: halves in RGBA order across the three GPU texels (t0, t1, t2)
 
-- `float sun_direction[ 3 ]` — Direction the sunlight travels
-- `float sun_illuminance[ 3 ]` — Sun illuminance (RGB)
-- `float sky_ambient[ 3 ]` — Ambient light from the sky (RGB; the hemisphere color when there is no environment map)
-- `float ground_ambient[ 3 ]` — Ground ambient (RGB)
-- `guid environment` — GUID of the environment map asset (empty if none)
-- `float environment_intensity` — Environment map intensity
-- `float environment_rotation` — Environment map rotation (radians)
-- `u32 reserved[ 2 ]` — Reserved
+- `u16 values[ 12 ]` — RGB SH L1 (halves: r0 g0 b0 r1 g1 b1 r2 g2 b2 r3 g3 b3)
 
 ### Functions, constants, type aliases and macros
 
-- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'P' )` — Mark at the start of an index file
-- `inline constexpr u32 brick_magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'B' )` — Mark at the start of a brick file
+- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'I', 'V' )` — File type value
 - `inline constexpr u32 version = 1` — Format version
-- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'L', 'I', 'N', 'F' )` — ID of the LINF chunk (contains one volume_info)
-- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'L', 'B', 'R', 'K' )` — ID of the LBRK chunk (contains the brick list: brick_count brick_entry values)
-- `inline constexpr u32 chunk_brick_info = chunk_file::make_fourcc( 'L', 'B', 'I', 'N' )` — ID of the LBIN chunk (contains one brick_info; in brick files)
-- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'L', 'P', 'R', 'B' )` — ID of the LPRB chunk (contains the probe data)
-- `inline constexpr u32 chunk_static = chunk_file::make_fourcc( 'L', 'S', 'T', 'A' )` — ID of the LSTA chunk (contains the static objects that affect it, as a sequence of static_signature)
-- `inline constexpr u32 chunk_lighting = chunk_file::make_fourcc( 'L', 'L', 'I', 'T' )` — ID of the LLIT chunk (contains one lighting_info)
-- `inline constexpr u32 probe_bytes = 1088` — One probe (same as shader::light_probe_stride)
-- `inline constexpr u32 brick_size = 4` — Probes per brick edge (shader::light_probe_brick_size)
-- `inline constexpr u32 brick_probes = brick_size * brick_size * brick_size` — Number of probes in one brick (4 × 4 × 4 = 64)
-- `inline constexpr u32 brick_bytes = brick_probes * probe_bytes` — Size of one brick in bytes (69632)
-- `inline constexpr u32 max_axis_probes = 1u << 14` — Maximum probes per axis
-- `inline constexpr u32 max_bricks = 1u << 20` — Maximum bricks per volume
-- `inline constexpr u32 volume_inline = 1u` — volume_info::flags: brick contents are held by the index (source file)
-- `inline constexpr u32 brick_lighting = 1u` — brick_entry::flags: has an LLIT value
-- `inline constexpr u32 brick_ambient = 2u` — brick_entry::flags: has ambient (there were usable probes)
-- `inline constexpr u32 bricks_along( u32 probes ) noexcept` — Computes the number of bricks along each axis from the number of probes
+- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'V', 'I', 'N', 'F' )` — Chunk: volume information (volume_info)
+- `inline constexpr u32 chunk_top = chunk_file::make_fourcc( 'V', 'T', 'O', 'P' )` — Chunk: an entry per level-0 brick (u32)
+- `inline constexpr u32 chunk_nodes = chunk_file::make_fourcc( 'V', 'N', 'O', 'D' )` — Chunk: the 8 child entries of each node (u32 × 8)
+- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'V', 'B', 'R', 'K' )` — Chunk: leaf bricks (brick_info)
+- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'V', 'P', 'R', 'B' )` — Chunk: probe values (probe)
+- `inline constexpr u32 brick_cells = 4` — Cells along a brick edge (shader::irradiance_brick_cells)
+- `inline constexpr u32 brick_probes = brick_cells + 1` — Probes along a brick edge
+- `inline constexpr u32 brick_probe_count = brick_probes * brick_probes * brick_probes` — Probes in one brick (125)
+- `inline constexpr u32 max_levels = 5` — Maximum number of levels (shader::irradiance_max_levels)
+- `inline constexpr u32 max_top_axis = 4096` — Maximum number of level-0 bricks along one axis
+- `inline constexpr u32 max_bricks = 1u << 18` — Maximum number of leaf bricks
+- `inline constexpr u32 max_nodes = 1u << 18` — Maximum number of nodes
+- `inline constexpr u32 entry_empty = 0xFFFFFFFFu` — No value
+- `inline constexpr u32 entry_node = 0x80000000u` — The lower 31 bits are the node index
+- `inline constexpr u32 brick_bytes = brick_probe_count * static_cast<u32>( sizeof( probe ) )` — Bytes in one brick (3000)
 
 <a id="ne-asset-lightmap_file-h"></a>
 
@@ -1680,7 +1795,7 @@ One convertible source file kind (extension and type)
 
 ### Functions, constants, type aliases and macros
 
-- `std::span<const source_type> source_types() noexcept` — All (no overlapping extensions). Models, sounds, fonts, environments, textures (images; images used by .gltf are skipped during conversion), UI, style sheets, scenes, light probes, render pipelines, input bindings, materials
+- `std::span<const source_type> source_types() noexcept` — All (no overlapping extensions). Models, sounds, fonts, environments, textures (images; images used by .gltf are skipped during conversion), UI, style sheets, scenes, DDGI, render pipelines, input bindings, materials
 - `std::string lower_extension( const std::filesystem::path& path )` — Extension in ASCII lowercase (".GLTF" → ".gltf"; names that are only ".gltf" and names ending in a folder separator have no extension)
 - `std::optional<std::string_view> source_type_of( const std::filesystem::path& path )` — Asset type of path (source file) (none for unconvertible extensions)
 - `bool is_source_file( const std::filesystem::path& path )` — A source file that can be cooked

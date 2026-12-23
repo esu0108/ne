@@ -4,16 +4,16 @@
 
 - `editor_app` が、ゲームの定義(`app::runtime_desc`)とシーンの作り方・プレイのしかたを受け取り、同じゲームを編集する画面で開く(`editor_app.h`)。ゲームの実行ファイルとエディタの実行ファイルは、同じ定義から作る。
 - エディタのテキストは `text_catalog`(キーで引く。日本語と英語)、使う人ごとの設定は `user_settings`。
-- 選択・ギズモ・クリックで選ぶ・アセットを置く・プレハブの上書きのマーク・ライトプローブのツールは、エディタのツール。
+- 選択・ギズモ・クリックで選ぶ・アセットを置く・プレハブの上書きのマーク・DDGI のツールは、エディタのツール。
 
 ## ヘッダー
 
 - [`ne/editor/asset_placement.h`](#ne-editor-asset_placement-h) — シーンにアセットを置く
+- [`ne/editor/ddgi.h`](#ne-editor-ddgi-h) — DDGI のエディタのツール
 - [`ne/editor/editor_app.h`](#ne-editor-editor_app-h) — ゲームを編集する画面で開くエディタ
 - [`ne/editor/editor_fonts.h`](#ne-editor-editor_fonts-h) — エディタの UI のフォント
 - [`ne/editor/editor_texts.h`](#ne-editor-editor_texts-h) — エディタのテキストの表(日本語と英語)
 - [`ne/editor/gizmo.h`](#ne-editor-gizmo-h) — ギズモ(動かす・回す・大きさを変える)
-- [`ne/editor/light_probes.h`](#ne-editor-light_probes-h) — ライトプローブのエディタのツール
 - [`ne/editor/prefab_marks.h`](#ne-editor-prefab_marks-h) — プレハブの上書きのマーク
 - [`ne/editor/selection.h`](#ne-editor-selection-h) — 選んだものの扱い
 - [`ne/editor/selection_picker.h`](#ne-editor-selection_picker-h) — 3D の画面でクリックしてエンティティを選ぶ
@@ -40,6 +40,66 @@ if( editor::is_placeable( entry ) ) { auto placed = editor::place_asset( registr
 - `bool is_placeable( const asset::asset_entry* entry ) noexcept` — シーンに置けるアセット(null は置けない)
 - `std::vector<const asset::asset_entry*> placeable_assets( const asset::asset_database& database )` — database の置けるもの(placeable_types の順、その中はインデックスの順)
 - `std::optional<entt::entity> place_asset( entt::registry& registry, const scene::component_registry& components, const asset::asset_entry& entry )` — 置いたもの(ルート)。置けない種類・読み込みの関数が無ければ無し
+
+<a id="ne-editor-ddgi-h"></a>
+
+## `ne/editor/ddgi.h`
+
+DDGI のエディタのツール:
+
+- ddgi_bake_session: ボリュームの全体をベイクして(カメラから遠いブリックも)、すべてのブリックの値を集める(render::ddgi_bake。終わったら save_ddgi() で書く)。
+- save_ddgi(): ボリュームの値(render::ddgi_volume_values。ne.ddgi が読み戻したもの)を、元ファイルの .nddgi に書く。読み戻すのは GPU に置いているブリックだけなので、前のファイルが同じ形(配置・大きさ・数)なら、それ以外のブリックは前の値を残す。書いたファイルを ne_cook が変換すると、次に起動したときの初めの値になる(ボリュームの配置・大きさ・数が同じなら、ベイクせずに使う)。
+- draw_ddgi_bounds(): ボリュームの範囲の枠だけ(エディタのシーンのパネル)。
+- draw_ddgi_volume(): ボリュームの範囲(枠と、環境光へ戻していく端の内側の枠)、ブリック(4³ のプローブ)の境目の格子、プローブの位置の十字を、デバッグ描画の線で描く(インスペクタで選んだボリュームに使う。間隔は ne.ddgi と同じ設定で、シーンのすべてのボリュームから決める)。十字が max_marks、格子の線が max_grid_lines を超える広いボリュームは、カメラから mark_distance の中だけを描く(カメラを渡さなければ省く)。
+
+```cpp
+// ゲームスレッド: 読み戻しを頼み、数フレーム後の render_result::outputs の render::ddgi_snapshots を書く
+frame.packet.parameters.set( render::ddgi_readback{ ++request } );
+if( const auto* probes = rendered.outputs.find<render::ddgi_snapshots>() )
+    for( const render::ddgi_snapshot& s : probes->snapshots ) { if( s.values ) { editor::save_ddgi( *s.values, path ); } }
+```
+
+### `ne::editor::ddgi_bake_session`(クラス)
+
+```cpp
+class ddgi_bake_session
+```
+
+ボリュームの全体のベイク。start() で頼み(frame_packet::parameters に render::ddgi_bake を入れる)、毎フレーム receive() に描き終えた結果(render_result::outputs の render::ddgi_bake_results)を渡す
+
+```cpp
+if( key_pressed ) { session.start( frame.packet, volume ); }
+if( auto done = session.receive( frame.rendered ) ) { if( *done ) { editor::save_ddgi( **done, path ); } }
+```
+
+- `void start( app::frame_packet& packet, entt::entity volume )` — ボリューム volume(scene::ddgi_volume のエンティティ)の全体のベイクを始める(前のものは捨てる)
+- `std::optional<result<render::ddgi_volume_values>> receive( std::span<const app::render_result> rendered )` — 届いた結果を溜める。全部そろったらボリュームの値(すべてのブリック)を、失敗したらエラーを返す。まだなら nullopt
+- `bool active() const noexcept` — ベイク中
+- `u32 done() const noexcept` — 終わったブリックの数
+- `u32 total() const noexcept` — ベイクするブリックの数
+
+### `ne::editor::ddgi_draw_options`(構造体)
+
+```cpp
+struct ddgi_draw_options
+```
+
+DDGI の線の見せ方(枠・プローブ・色)
+
+- `render::ddgi_settings settings` — ne.ddgi の設定(max_probes・min_spacing・stream_distance で間隔が決まる)
+- `std::optional<glm::vec3> camera` — カメラの位置(広いボリュームで、カメラの近くだけを描くとき)
+- `float mark_distance = 16.0f` — 広いボリュームで描く範囲(カメラからの距離。メートル)
+- `u32 max_marks = 8192` — 十字の数の上限(超えるボリュームは近くだけ。十字 1 つは 6 頂点)
+- `u32 max_grid_lines = 4096` — ブリックの格子の線の数の上限(超えるボリュームは近くだけ)
+
+### 関数・定数・型の別名・マクロ
+
+- `std::vector<std::byte> ddgi_source_file( const render::ddgi_volume_values& values, std::span<const std::byte> previous = {} )` — ボリュームの値を元ファイル(ブリックの中身を持つ .nddgi)にする。previous が同じ形(配置・大きさ・数)の元ファイルなら、values に無いブリックはそれを残す。ファイルの GUID は空(ne_cook がメタファイルの GUID に直す)
+- `result<void> save_ddgi( const render::ddgi_volume_values& values, const std::filesystem::path& path )` — ddgi_source_file() で path に書く(前のファイルがあれば previous にする)。一時ファイルに書いてから置き換える(書いている途中で止まっても、前のファイルが残る)
+- `inline constexpr glm::vec4 ddgi_volume_color = { 0.3f, 0.9f, 1.0f, 1.0f }` — 有効なボリュームの枠の色
+- `inline constexpr glm::vec4 ddgi_volume_off_color = { 0.6f, 0.6f, 0.6f, 1.0f }` — 無効なボリュームの枠の色
+- `bool draw_ddgi_bounds( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, float width = 1.5f )` — ボリュームの範囲の枠だけ(物の陰でも見える。間隔を使わないので、ne.ddgi の設定は要らない)。描いたら true
+- `bool draw_ddgi_volume( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, const ddgi_draw_options& options = {} )` — entity が scene::ddgi_volume と transform を持っていれば描く。描いたら true
 
 <a id="ne-editor-editor_app-h"></a>
 
@@ -215,66 +275,6 @@ class gizmo final
 - `platform::cursor_shape cursor() const noexcept` — ポインタの下のハンドルに合うカーソルの形
 - `std::optional<ui::rect> text_input_area() const noexcept` — 数を打ち込んでいるときの入力の範囲(IME の位置。無ければ nullopt)
 - `bool committed_composition() const noexcept` — このフレームに IME の変換が確定した
-
-<a id="ne-editor-light_probes-h"></a>
-
-## `ne/editor/light_probes.h`
-
-ライトプローブのエディタのツール:
-
-- light_probe_bake_session: ボリュームの全体をベイクして(カメラから遠いブリックも)、すべてのブリックの値を集める(render::light_probe_bake。終わったら save_light_probes() で書く)。
-- save_light_probes(): ボリュームの値(render::light_probe_volume_values。ne.light_probes が読み戻したもの)を、元ファイルの .nprobes に書く。読み戻すのは GPU に置いているブリックだけなので、前のファイルが同じ形(配置・大きさ・数)なら、それ以外のブリックは前の値を残す。書いたファイルを ne_cook が変換すると、次に起動したときの初めの値になる(ボリュームの配置・大きさ・数が同じなら、ベイクせずに使う)。
-- draw_light_probe_bounds(): ボリュームの範囲の枠だけ(エディタのシーンのパネル)。
-- draw_light_probe_volume(): ボリュームの範囲(枠と、環境光へ戻していく端の内側の枠)、ブリック(4³ のプローブ)の境目の格子、プローブの位置の十字を、デバッグ描画の線で描く(インスペクタで選んだボリュームに使う。間隔は ne.light_probes と同じ設定で、シーンのすべてのボリュームから決める)。十字が max_marks、格子の線が max_grid_lines を超える広いボリュームは、カメラから mark_distance の中だけを描く(カメラを渡さなければ省く)。
-
-```cpp
-// ゲームスレッド: 読み戻しを頼み、数フレーム後の render_result::outputs の render::light_probe_snapshots を書く
-frame.packet.parameters.set( render::light_probe_readback{ ++request } );
-if( const auto* probes = rendered.outputs.find<render::light_probe_snapshots>() )
-    for( const render::light_probe_snapshot& s : probes->snapshots ) { if( s.values ) { editor::save_light_probes( *s.values, path ); } }
-```
-
-### `ne::editor::light_probe_bake_session`(クラス)
-
-```cpp
-class light_probe_bake_session
-```
-
-ボリュームの全体のベイク。start() で頼み(frame_packet::parameters に render::light_probe_bake を入れる)、毎フレーム receive() に描き終えた結果(render_result::outputs の render::light_probe_bake_results)を渡す
-
-```cpp
-if( key_pressed ) { session.start( frame.packet, volume ); }
-if( auto done = session.receive( frame.rendered ) ) { if( *done ) { editor::save_light_probes( **done, path ); } }
-```
-
-- `void start( app::frame_packet& packet, entt::entity volume )` — ボリューム volume(scene::light_probe_volume のエンティティ)の全体のベイクを始める(前のものは捨てる)
-- `std::optional<result<render::light_probe_volume_values>> receive( std::span<const app::render_result> rendered )` — 届いた結果を溜める。全部そろったらボリュームの値(すべてのブリック)を、失敗したらエラーを返す。まだなら nullopt
-- `bool active() const noexcept` — ベイク中
-- `u32 done() const noexcept` — 終わったブリックの数
-- `u32 total() const noexcept` — ベイクするブリックの数
-
-### `ne::editor::light_probe_draw_options`(構造体)
-
-```cpp
-struct light_probe_draw_options
-```
-
-ライトプローブの線の見せ方(枠・プローブ・色)
-
-- `render::light_probe_settings settings` — ne.light_probes の設定(max_probes・min_spacing・stream_distance で間隔が決まる)
-- `std::optional<glm::vec3> camera` — カメラの位置(広いボリュームで、カメラの近くだけを描くとき)
-- `float mark_distance = 16.0f` — 広いボリュームで描く範囲(カメラからの距離。メートル)
-- `u32 max_marks = 8192` — 十字の数の上限(超えるボリュームは近くだけ。十字 1 つは 6 頂点)
-- `u32 max_grid_lines = 4096` — ブリックの格子の線の数の上限(超えるボリュームは近くだけ)
-
-### 関数・定数・型の別名・マクロ
-
-- `std::vector<std::byte> light_probe_source_file( const render::light_probe_volume_values& values, std::span<const std::byte> previous = {} )` — ボリュームの値を元ファイル(ブリックの中身を持つ .nprobes)にする。previous が同じ形(配置・大きさ・数)の元ファイルなら、values に無いブリックはそれを残す。ファイルの GUID は空(ne_cook がメタファイルの GUID に直す)
-- `result<void> save_light_probes( const render::light_probe_volume_values& values, const std::filesystem::path& path )` — light_probe_source_file() で path に書く(前のファイルがあれば previous にする)。一時ファイルに書いてから置き換える(書いている途中で止まっても、前のファイルが残る)
-- `inline constexpr glm::vec4 light_probe_volume_color = { 0.3f, 0.9f, 1.0f, 1.0f }` — 有効なボリュームの枠の色
-- `inline constexpr glm::vec4 light_probe_volume_off_color = { 0.6f, 0.6f, 0.6f, 1.0f }` — 無効なボリュームの枠の色
-- `bool draw_light_probe_bounds( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, float width = 1.5f )` — ボリュームの範囲の枠だけ(物の陰でも見える。間隔を使わないので、ne.light_probes の設定は要らない)。描いたら true
-- `bool draw_light_probe_volume( const entt::registry& registry, entt::entity entity, scene::debug_draw& debug, const light_probe_draw_options& options = {} )` — entity が scene::light_probe_volume と transform を持っていれば描く。描いたら true
 
 <a id="ne-editor-prefab_marks-h"></a>
 

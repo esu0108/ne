@@ -313,8 +313,10 @@ Implementation (only inside engine/src/rhi)
 - `u64 frame_number() const noexcept` — Number of frames submitted
 - `gpu_timer_results timer_results() const noexcept` — GPU timing results, from frames_in_flight frames ago (the latest frame whose GPU completion has been waited for); updated by begin_frame()
 - `double gpu_frame_time_ms() const noexcept` — GPU frame time (from the first to the last command on the graphics queue, including waits for the compute queue). Same frame as timer_results(). 0 if not yet available
+- `driver_optimization_state set_driver_optimization( driver_optimization mode )` — Whether the driver keeps running its background shader optimizations (always) or decides for itself (automatic). Returns the current progress (unsupported / working / finished). The same shader takes a different time before and after optimization, so when measuring, call this every frame with always and measure once it is finished (it may never finish, so limit the wait). Go back to automatic afterwards. Callable from any thread
 - `void wait_idle()` — Waits for all queues to finish
 - `bool lost() const noexcept` — The GPU can no longer be used (device loss: TDR, driver update, GPU removal, or failures of per-frame command list, queue or Present calls). Callable from any thread. Does not recover (no recreation). Calls after the loss do nothing or fail, and the CPU does not wait for the GPU. app::run() ends on this
+- `void* native_device() const noexcept` — The D3D12 device (ID3D12Device*), for passing to external libraries that compute on the same device. Callable from any thread. Does not add a reference; call AddRef() to keep it. wait_idle() does not wait for queues created externally, so finish external work before destroying the rhi::device. Do not change the debug layer settings (EnableDebugLayer() etc.); doing so loses the device
 - `impl& internal() noexcept` — Implementation (only inside engine/src/rhi)
 
 <a id="ne-rhi-swap_chain-h"></a>
@@ -373,6 +375,7 @@ Implementation (only inside engine/src/rhi)
 - `u32 width() const noexcept` — Width of the back buffer (pixels)
 - `u32 height() const noexcept` — Height of the back buffer (pixels)
 - `format view_format() const noexcept` — Format of the back buffer views
+- `u32 bindless_index() const noexcept` — Bindless index of the current back buffer (no sRGB conversion: reads the values as written). Keep it in the shader_resource state while reading
 - `result<void> resize( u32 pixel_width, u32 pixel_height )` — Resizes. Waits only for the last frame that used this swap chain
 - `void set_vsync( bool enabled ) noexcept` — Changes whether to wait for vertical sync
 - `bool vsync() const noexcept` — Wait for vertical sync
@@ -401,6 +404,29 @@ Command queue kind
 - `graphics` — Graphics
 - `compute` — Compute
 - `copy` — Copy
+
+### `ne::rhi::driver_optimization`(enum)
+
+```cpp
+enum class driver_optimization : u8
+```
+
+The driver re-optimizing shaders while the program runs (device::set_driver_optimization())
+
+- `automatic` — Left to the driver (default; it turns on and off with CPU load and so on)
+- `always` — Always keeps running (for measuring GPU time; uses more CPU)
+
+### `ne::rhi::driver_optimization_state`(enum)
+
+```cpp
+enum class driver_optimization_state : u8
+```
+
+Progress of the driver's shader optimization
+
+- `unsupported` — Cannot be controlled
+- `working` — In progress (the driver wants to observe more frames, or is compiling in the background)
+- `finished` — Finished
 
 ### `ne::rhi::format`(enum)
 

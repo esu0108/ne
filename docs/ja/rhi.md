@@ -313,8 +313,10 @@ struct impl
 - `u64 frame_number() const noexcept` — 提出したフレームの数
 - `gpu_timer_results timer_results() const noexcept` — GPU の時間の計測の結果。frames_in_flight フレーム前(GPU の完了を待ち終えた最新のフレーム)のもので、begin_frame() で更新される
 - `double gpu_frame_time_ms() const noexcept` — GPU でのフレームの時間(graphics キューの最初のコマンドから最後のコマンドまで。compute キューの待ちを含む)。timer_results() と同じフレームの値。まだ無ければ 0
+- `driver_optimization_state set_driver_optimization( driver_optimization mode )` — ドライバーが裏で行うシェーダーの最適化を、続けさせる(always)かドライバーに任せる(automatic)か。今の最適化の進み(unsupported / working / finished)を返す。同じシェーダーでも最適化の前後で時間が変わるので、測るときは always で毎フレーム呼び、finished になってから測る(finished にならないこともあるので、待つ時間に上限を付ける)。測り終えたら automatic に戻す。どのスレッドから呼んでもよい
 - `void wait_idle()` — すべてのキューの完了を待つ
 - `bool lost() const noexcept` — GPU を使い続けられない(デバイスの喪失。TDR・ドライバの更新・GPU の取り外しなど。または毎フレームのコマンドリスト・キュー・Present の呼び出しの失敗)。どのスレッドから呼んでもよい。戻らない(作り直しは無い)。失われた後の呼び出しは何もしないか失敗し、CPU は GPU を待たない。app::run() はこれで終わる
+- `void* native_device() const noexcept` — D3D12 のデバイス(ID3D12Device*)。同じデバイスで計算する外部のライブラリなどに渡す。どのスレッドから呼んでもよい。参照カウントは増やさない。長く持つ側は AddRef() する。外部で作ったキューの完了は wait_idle() では待たないので、外部の作業を終えてから rhi::device を破棄する。デバッグレイヤーの設定(EnableDebugLayer() など)は変えない(デバイスが失われる)
 - `impl& internal() noexcept` — 実装(engine/src/rhi の中だけ)
 
 <a id="ne-rhi-swap_chain-h"></a>
@@ -373,6 +375,7 @@ struct impl
 - `u32 width() const noexcept` — バックバッファの幅(ピクセル)
 - `u32 height() const noexcept` — バックバッファの高さ(ピクセル)
 - `format view_format() const noexcept` — バックバッファのビューの形式
+- `u32 bindless_index() const noexcept` — 今のバックバッファのバインドレス番号(sRGB の変換をしない: 書いた値がそのまま読める)。読む間は shader_resource の状態にする
 - `result<void> resize( u32 pixel_width, u32 pixel_height )` — サイズを変える。このスワップチェーンを最後に使ったフレームの完了だけを待つ
 - `void set_vsync( bool enabled ) noexcept` — 垂直同期を待つかを変える
 - `bool vsync() const noexcept` — 垂直同期を待つ
@@ -401,6 +404,29 @@ enum class queue_type : u8
 - `graphics` — グラフィックス
 - `compute` — コンピュート
 - `copy` — コピー
+
+### `ne::rhi::driver_optimization`(列挙)
+
+```cpp
+enum class driver_optimization : u8
+```
+
+ドライバーが動作中にシェーダーを最適化し直すこと(device::set_driver_optimization())
+
+- `automatic` — ドライバーに任せる(既定。CPU の負荷などで入ったり切れたりする)
+- `always` — いつも続けさせる(GPU の時間を測るとき。CPU の負荷は増える)
+
+### `ne::rhi::driver_optimization_state`(列挙)
+
+```cpp
+enum class driver_optimization_state : u8
+```
+
+ドライバーのシェーダーの最適化の進み
+
+- `unsupported` — 指定できない
+- `working` — 最適化の途中(まだ描いて様子を見たい、または裏でコンパイルしている)
+- `finished` — 終わっている
 
 ### `ne::rhi::format`(列挙)
 

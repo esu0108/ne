@@ -11,17 +11,17 @@ The scene (EnTT's `entt::registry`), standard components, the stages of a frame,
 
 ## Headers
 
-- [`ne/scene/camera.h`](#ne-scene-camera-h) — Cameras and camera controls (fly camera, third-person camera, top-down camera)
+- [`ne/scene/camera.h`](#ne-scene-camera-h) — Cameras and camera controls (fly camera, third-person camera)
 - [`ne/scene/component_changes.h`](#ne-scene-component_changes-h) — Records entities whose components changed
 - [`ne/scene/component_key.h`](#ne-scene-component_key-h) — Key for creating components owned by scene
 - [`ne/scene/component_registry.h`](#ne-scene-component_registry-h) — Registry of components saved in scene files
 - [`ne/scene/components.h`](#ne-scene-components-h) — Standard scene components
+- [`ne/scene/ddgi_mode.h`](#ne-scene-ddgi_mode-h) — How DDGI volumes are updated
 - [`ne/scene/debug_draw.h`](#ne-scene-debug_draw-h) — Debug drawing (shapes drawn with lines)
 - [`ne/scene/entity_set.h`](#ne-scene-entity_set-h) — Ways to use entity sets
 - [`ne/scene/entity_state.h`](#ne-scene-entity_state-h) — Copying and restoring one entity's state (undo)
 - [`ne/scene/frame_schedule.h`](#ne-scene-frame_schedule-h) — Per-frame stages
 - [`ne/scene/hierarchy.h`](#ne-scene-hierarchy-h) — Hierarchy and world transforms
-- [`ne/scene/light_probe_mode.h`](#ne-scene-light_probe_mode-h) — How light probe volumes are updated
 - [`ne/scene/particle_types.h`](#ne-scene-particle_types-h) — Enumerations for GPU particle settings
 - [`ne/scene/prefab.h`](#ne-scene-prefab-h) — Prefab instances
 - [`ne/scene/scene.h`](#ne-scene-scene-h) — The scene (entt::registry and recording of render changes)
@@ -33,8 +33,6 @@ The scene (EnTT's `entt::registry`), standard components, the stages of a frame,
 ## `ne/scene/camera.h`
 
 Camera component, free-flying camera control (fly_camera), and a third-person camera that follows and orbits an object (third_person_camera), and a camera that looks down at a point on the ground (strategy_camera).
-
-- `screen_ray( lens, transform, point, viewport )`: the ray through a screen point (physical pixels, top-left origin) (`camera_ray`; starts at the camera position, unit direction). Used to point at objects or the ground with the mouse
 
 A camera is an entity with a transform (position and orientation; scale unused) and camera (lens). It faces -Z with +Y up. For rendering, the game thread extracts the view matrix and lens and passes them in the frame packet (not included in GPU scene deltas).
 
@@ -52,6 +50,17 @@ Lens. The projection is reversed-Z, infinite far (ne::math::perspective_reversed
 - `float f_stop = 0.0f` — F-number. 0 means pinhole (everything in focus, no blur)
 - `float sensor_height = 0.024f` — Sensor height (meters; 35mm format is 0.024)
 - `glm::mat4 projection( float aspect ) const` — Projection matrix (aspect is width ÷ height)
+
+### `ne::scene::camera_ray`(struct)
+
+```cpp
+struct camera_ray
+```
+
+Ray (direction has length 1)
+
+- `glm::vec3 origin = glm::vec3( 0.0f )`
+- `glm::vec3 direction = glm::vec3( 0.0f, 0.0f, -1.0f )`
 
 ### `ne::scene::fly_camera`(struct)
 
@@ -135,12 +144,12 @@ A camera that looks down at a point on the ground (the look point) from above at
 - `glm::vec3 focus = glm::vec3( 0.0f )` — Look point (world; y follows the ground)
 - `float yaw = 0.0f` — Radians. 0 faces -Z (the camera is on the look point's +Z side)
 - `float pitch = glm::radians( -50.0f )` — Up/down angle (radians; negative looks down)
-- `float min_pitch = glm::radians( -88.0f )` — Lower limit of the looking-down angle (radians)
-- `float max_pitch = glm::radians( -10.0f )` — Upper limit when tilting toward the horizon (radians)
+- `float min_pitch = glm::radians( -88.0f )`
+- `float max_pitch = glm::radians( -10.0f )`
 - `float distance = 600.0f` — Distance from the look point to the camera (meters; changed by zoom)
-- `float min_distance = 30.0f` — Lower limit of the distance (m)
-- `float max_distance = 6000.0f` — Upper limit of the distance (m)
-- `float zoom_step = 1.2f` — Factor that divides (zoom in) or multiplies (zoom out) the distance per zoom step
+- `float min_distance = 30.0f`
+- `float max_distance = 6000.0f`
+- `float zoom_step = 1.2f` — Factor by which one zoom step divides (in) or multiplies (out) the distance
 - `float pan_speed = 1.0f` — Panning speed (distance × this meters per second; faster when farther)
 - `float drag_scale = 1.0f` — Drag amount (dragging one screen height moves by the visible ground height × this)
 - `float rotate_speed = glm::radians( 90.0f )` — Rotation speed with keys (radians per second)
@@ -151,7 +160,7 @@ A camera that looks down at a point on the ground (the look point) from above at
 - `glm::vec2 bounds_max = glm::vec2( 1.0e9f )`
 - `float current_distance = 0.0f` — State while moving (not saved). The distance that is smoothly catching up
 - `bool tracking = false` — current_distance and the look point's height are set (set false after repositioning)
-- `glm::quat rotation() const` — Current orientation (from yaw and pitch)
+- `glm::quat rotation() const`
 
 ### `ne::scene::strategy_camera_input`(struct)
 
@@ -171,6 +180,7 @@ Control amounts that move a strategy_camera (one frame's worth)
 ### Functions, constants, type aliases and macros
 
 - `glm::mat4 view_matrix( const transform& t )` — World → view (inverse of the transform's position and rotation; scale ignored)
+- `camera_ray screen_ray( const camera& lens, const transform& t, glm::vec2 point, glm::vec2 viewport )` — Ray through the screen point point (physical pixels; origin at top left). viewport is the screen size and t is the camera's world position and orientation (pointing at objects or the ground with the mouse; starts at the camera position)
 - `bool move_fly_camera( fly_camera& fly, transform& t, const fly_camera_input& input, float delta_time )` — Moves one camera by control amounts (also usable for non-entity cameras, such as the editor's viewpoint). true if position or orientation changed
 - `void update_fly_cameras( entt::registry& registry, const fly_camera_input& input, float delta_time )` — Moves cameras with fly_camera by control amounts (move_fly_camera()) and patches transform only for those that changed
 - `using camera_obstruction = std::function<float( const glm::vec3& from, const glm::vec3& to, float radius, entt::entity ignore )>` — When moving a sphere of radius radius from the center (from) to the camera location (to), the fraction it can advance (0–1; 1 if nothing). Does not hit ignore (the followed object). Built from a physics sphere cast (app::physics_module::camera_obstruction()). scene does not know physics, so it is received as a function
@@ -445,18 +455,33 @@ Lightmap allocation (written by baking). Mesh lightmap UV → page UV is uv * sc
 - `u32 page = 0` — Page index
 - `glm::vec4 scale_offset = glm::vec4( 1.0f, 1.0f, 0.0f, 0.0f )` — Mesh lightmap UV → page UV scale (xy) and offset (zw)
 
-### `ne::scene::light_probe_volume`(struct)
+### `ne::scene::ddgi_volume`(struct)
 
 ```cpp
-struct light_probe_volume
+struct ddgi_volume
 ```
 
-Light probe volume (diffuse indirect lighting; ne/render/light_probes.h). The volume is [-size/2, size/2] in the entity's local space. Probe spacing is automatic (one value chosen across all volumes to use the GPU buffer to the full). Rendering uses up to max_light_probe_volumes. probes is the index (.nprobes; obtained with render::light_probe_assets). If empty, or if the volume's placement, size or count differ from the file, it is baked on the GPU at run time (ne.light_probes). After that, only surroundings are redrawn when static objects are added, removed or moved. Large volumes load and use only the bricks (4³ probes) near the camera. mode is in ne/scene/light_probe_mode.h
+DDGI volume (diffuse indirect lighting; ne/render/ddgi.h). The volume is [-size/2, size/2] in the entity's local space. Probe spacing is automatic (one value chosen across all volumes to use the GPU buffer to the full). Rendering uses up to max_ddgi_volumes. probes is the index (.nddgi; obtained with render::ddgi_assets). If empty, or if the volume's placement, size or count differ from the file, it is baked on the GPU at run time (ne.ddgi). After that, only surroundings are redrawn when static objects are added, removed or moved. Large volumes load and use only the bricks (4³ probes) near the camera. mode is in ne/scene/ddgi_mode.h
 
 - `glm::vec3 size = glm::vec3( 8.0f, 4.0f, 8.0f )` — Volume size (m; local)
-- `light_probe_mode mode = light_probe_mode::baked` — Update mode
-- `asset::asset<render::light_probe_data> probes` — Bake result
+- `ddgi_mode mode = ddgi_mode::baked` — Update mode
+- `asset::asset<render::ddgi_data> probes` — Bake result
 - `bool enabled = true` — Use it
+
+### `ne::scene::irradiance_volume`(struct)
+
+```cpp
+struct irradiance_volume
+```
+
+Irradiance volume (diffuse indirect light; ne/render/irradiance_volume.h). In scenes where the light does not change, it works with lightmaps to light dynamic objects and objects without lightmaps. The volume is the entity's local [-size/2, size/2]. Probes start at coarse_spacing at level 0 and are refined down to fine_spacing within surface_distance of static objects. data is the baked data (.nirvol)
+
+- `glm::vec3 size = glm::vec3( 16.0f, 8.0f, 16.0f )` — Volume size (meters)
+- `float coarse_spacing = 8.0f` — Level-0 probe spacing (meters)
+- `float fine_spacing = 1.0f` — Finest probe spacing (meters)
+- `float surface_distance = 2.0f` — Refine within this distance (meters) of static objects
+- `asset::asset<render::irradiance_volume_data> data` — Baked data (.nirvol)
+- `bool enabled = true` — Whether to use it
 
 ### `ne::scene::particle_color_key`(struct)
 
@@ -524,13 +549,30 @@ Emits GPU particles (app::particle_module; ne/render/particles.h). The emission 
 - `bool flipbook_random_start = false` — For fps: randomizes the starting frame per particle
 - `particle_blend blend = particle_blend::additive` — Blend mode (additive or alpha)
 - `float soft_distance = 0.2f` — Width of the fade near the surface behind (m; 0 means no fade)
-- `bool lit = false` — Receives light (sun, shadows, light probes or ambient). The color becomes the scattering fraction
+- `bool lit = false` — Receives light (sun, shadows, DDGI probes or ambient). The color becomes the scattering fraction
 - `float scattering = 0.0f` — When lit: bias of light scattering (−0.9–0.9; positive is brighter against the light)
 - `float emission = 0.0f` — When lit: brightness emitted regardless of light (multiplied by color)
 
 ### Functions, constants, type aliases and macros
 
 - `transform interpolate( const transform& a, const transform& b, float alpha )` — The transform advanced alpha (0–1) from a to b (position and scale linear, rotation slerp along the shorter path). Used to build the drawn state from the two states around a fixed timestep (scene::simulation)
+
+<a id="ne-scene-ddgi_mode-h"></a>
+
+## `ne/scene/ddgi_mode.h`
+
+How a DDGI volume is updated (ddgi_mode). scene and render share the type.
+
+### `ne::scene::ddgi_mode`(enum)
+
+```cpp
+enum class ddgi_mode : u8
+```
+
+How a DDGI volume is updated (scene::ddgi_volume::mode; rendering uses the same type as render::ddgi_mode)
+
+- `baked` — For scenes where the sun does not move: bake and save, re-bake only when lighting or static objects change
+- `dynamic` — For scenes where the sun moves: while lighting changes, keep re-capturing probes near the camera a little at a time and blending with previous values
 
 <a id="ne-scene-debug_draw-h"></a>
 
@@ -824,23 +866,6 @@ World-space matrix (parent matrix × local matrix). Written by scene::update_wor
 - `transform world_pose( const entt::registry& registry, entt::entity entity )` — World-space transform (computed by walking parents)
 - `glm::mat4 parent_world_matrix( const entt::registry& registry, entt::entity entity )` — Parent's world matrix (identity if no parent)
 
-<a id="ne-scene-light_probe_mode-h"></a>
-
-## `ne/scene/light_probe_mode.h`
-
-How a light probe volume is updated (light_probe_mode). scene and render share the type.
-
-### `ne::scene::light_probe_mode`(enum)
-
-```cpp
-enum class light_probe_mode : u8
-```
-
-How a light probe volume is updated (scene::light_probe_volume::mode; rendering uses the same type as render::light_probe_mode)
-
-- `baked` — For scenes where the sun does not move: bake and save, re-bake only when lighting or static objects change
-- `dynamic` — For scenes where the sun moves: while lighting changes, keep re-capturing probes near the camera a little at a time and blending with previous values
-
 <a id="ne-scene-particle_types-h"></a>
 
 ## `ne/scene/particle_types.h`
@@ -1057,7 +1082,7 @@ Render-relevant changes (deltas sent to the GPU scene)
 - `asset::asset<render::gpu_mesh> mesh` — Mesh
 - `std::vector<asset::asset<render::gpu_material>> materials` — Per-submesh replacement (mesh_renderer::materials)
 - `bool cast_shadows = true` — Casts shadows
-- `bool static_object = false` — Static object (included in lightmap and light probe bakes)
+- `bool static_object = false` — Static object (included in lightmap and DDGI bakes)
 - `std::optional<lightmap_instance> lightmap` — Lightmap allocation (for those with scene::lightmap_instance)
 
 ### `ne::scene::skin_update`(struct)

@@ -26,14 +26,16 @@
 - [`ne/asset/asset_references.h`](#ne-asset-asset_references-h) — コードの中のアセットの名前を探す
 - [`ne/asset/brdf_lut_format.h`](#ne-asset-brdf_lut_format-h) — 環境光の BRDF の表の形式
 - [`ne/asset/chunk_file.h`](#ne-asset-chunk_file-h) — チャンクで構成するファイルの共通の形
+- [`ne/asset/ddgi_file.h`](#ne-asset-ddgi_file-h) — .nddgi と .nddgibrick の読み書き
+- [`ne/asset/ddgi_format.h`](#ne-asset-ddgi_format-h) — DDGI の形式
 - [`ne/asset/environment_file.h`](#ne-asset-environment_file-h) — .nibl を読むビュー
 - [`ne/asset/environment_format.h`](#ne-asset-environment_format-h) — 環境(.nibl)の形式
 - [`ne/asset/extensions.h`](#ne-asset-extensions-h) — ne のファイルの拡張子
 - [`ne/asset/file_assets.h`](#ne-asset-file_assets-h) — ファイルを読むだけで使えるアセットのストレージ
 - [`ne/asset/font_format.h`](#ne-asset-font_format-h) — フォント(.nfont)の形式
 - [`ne/asset/gltf_references.h`](#ne-asset-gltf_references-h) — .gltf が参照するファイルと URI の書き換え
-- [`ne/asset/light_probe_file.h`](#ne-asset-light_probe_file-h) — .nprobes と .nbrick の読み書き
-- [`ne/asset/light_probe_format.h`](#ne-asset-light_probe_format-h) — ライトプローブの形式
+- [`ne/asset/irradiance_volume_file.h`](#ne-asset-irradiance_volume_file-h) — .nirvol の読み書き
+- [`ne/asset/irradiance_volume_format.h`](#ne-asset-irradiance_volume_format-h) — 照度のボリューム(.nirvol)の形式
 - [`ne/asset/lightmap_file.h`](#ne-asset-lightmap_file-h) — .nlmap の読み書き
 - [`ne/asset/lightmap_format.h`](#ne-asset-lightmap_format-h) — ライトマップ(.nlmap)の形式
 - [`ne/asset/material_file.h`](#ne-asset-material_file-h) — マテリアルのファイル(.nmat)
@@ -389,7 +391,7 @@ struct asset_reference
 split-sum の BRDF の表(環境光のスペキュラ。Karis 2013)。GGX と Smith の高さ相関の可視項(ne/brdf.hlsli)だけで決まり、環境に依らないので、エンジンの共通のデータとして 1 つだけ持つ。
 
 - 元: engine/data/brdf_lut.bin(ne_cook_cli --brdf-lut <出力> で GPU で作り直せる)。ビルドで <シェーダーのフォルダ>/ne.brdf_lut.bin にコピーする
-- 中身: size × size の R16G16_FLOAT を行ごとに詰めたもの(ヘッダー無し)。画素 (x, y) の中心は n·v = ( x + 0.5 ) ÷ size、粗さ(見た目の roughness。α = r²)= ( y + 0.5 ) ÷ size。R = F0 の係数、G = F90 の係数(スペキュラ = F0 × R + F90 × G。F90 は反射率を下げた面ほど下がる: saturate( 50 × F0 )。ne_surface_f90())
+- 中身: size × size の R16G16_FLOAT を行ごとに詰めたもの(ヘッダー無し)。画素 (x, y) の中心は n·v = ( x + 0.5 ) ÷ size、粗さ(見た目の roughness。α = r²)= ( y + 0.5 ) ÷ size。R = F0 の係数、G = F90 の係数(ne_surface_f90。反射率の低い面ほど下がる)
 - シェーダーは ne_environment_brdf_lut()(shaders/ne/environment.hlsli)で読む
 
 ### 関数・定数・型の別名・マクロ
@@ -474,6 +476,203 @@ class writer
 
 - `constexpr u32 make_fourcc( char a, char b, char c, char d ) noexcept` — 4 文字から 32bit の値を作る
 - `inline constexpr u32 alignment = 16` — チャンクの揃え(バイト)
+
+<a id="ne-asset-ddgi_file-h"></a>
+
+## `ne/asset/ddgi_file.h`
+
+.nddgi(ボリュームのインデックス)と .nddgibrick(ブリック)の読み書き。形式は ne/asset/ddgi_format.h
+
+### `ne::asset::ddgi_file_view`(クラス)
+
+```cpp
+class ddgi_file_view
+```
+
+ボリュームのインデックスをコピーせずに参照するビュー。open() でチャンクの大きさと並びを確認する
+
+- `static result<ddgi_file_view> open( std::span<const std::byte> data )` — バイト列を検証してビューを作る
+- `guid asset_guid() const noexcept` — アセットの GUID
+- `const ddgi_format::volume_info& info() const noexcept` — ボリュームの情報
+- `bool is_inline() const noexcept` — ブリックの中身をインデックスの中に持つ(元ファイル)
+- `u64 total_bricks() const noexcept` — ブリックの数
+- `std::span<const ddgi_format::brick_entry> bricks() const noexcept` — ブリックの一覧
+- `std::span<const std::byte> probes() const noexcept` — 元ファイルだけ: ブリックの順に brick_bytes ずつ
+- `std::span<const std::byte> probes_of( std::size_t brick ) const noexcept` — ブリックのプローブ(inline のときだけ)
+- `std::span<const ddgi_format::static_signature> statics() const noexcept` — 静的な物のハッシュ
+- `std::span<const ddgi_format::static_signature> statics_of( std::size_t brick ) const noexcept` — ブリックに効く静的な物
+- `std::optional<ddgi_format::lighting_info> lighting_of( std::size_t brick ) const noexcept` — ブリックをベイクしたときの太陽と環境(無ければ nullopt)
+
+### `ne::asset::ddgi_brick_view`(クラス)
+
+```cpp
+class ddgi_brick_view
+```
+
+ブリックのファイル(.nddgibrick)のビュー
+
+- `static result<ddgi_brick_view> open( std::span<const std::byte> data )` — バイト列を検証してビューを作る
+- `guid asset_guid() const noexcept` — アセットの GUID
+- `const ddgi_format::brick_info& info() const noexcept` — ブリックの情報
+- `std::span<const std::byte> probes() const noexcept` — プローブ
+- `std::span<const ddgi_format::static_signature> statics() const noexcept` — ブリックに効く静的な物
+- `std::optional<ddgi_format::lighting_info> lighting() const noexcept` — ベイクしたときの太陽と環境(無ければ nullopt)
+
+### `ne::asset::ddgi_brick_contents`(構造体)
+
+```cpp
+struct ddgi_brick_contents
+```
+
+1 つのブリックの中身(ファイルに書くとき)
+
+- `u32 index = 0` — ブリックの番号
+- `std::span<const std::byte> probes` — プローブのデータ(brick_bytes バイト)
+- `std::span<const ddgi_format::static_signature> statics` — ブリックに効く静的な物
+- `std::optional<ddgi_format::lighting_info> lighting` — ベイクしたときの太陽と環境
+
+### `ne::asset::ddgi_file_contents`(構造体)
+
+```cpp
+struct ddgi_file_contents
+```
+
+インデックスに書く中身。inline なら bricks と contents が同じ数・同じ順(元ファイル)、そうでなければ bricks の GUID だけ(変換後)
+
+- `ddgi_format::volume_info info = {}` — ボリュームの情報(brick_count と flags は書くときに直す)
+- `std::span<const ddgi_format::brick_entry> bricks` — index の小さい順。static_first / static_count・brick_lighting は直す
+- `std::span<const ddgi_brick_contents> contents` — ブリックの中身(inline のときだけ)
+- `bool inline_bricks = false` — ブリックの中身をインデックスの中に持つ
+
+### 関数・定数・型の別名・マクロ
+
+- `inline std::vector<std::byte> write_ddgi_file( const ddgi_file_contents& contents, const guid& id )` — インデックスのバイト列を作る
+- `inline std::vector<std::byte> write_ddgi_brick( const ddgi_brick_contents& contents, const guid& id )` — ブリックのバイト列を作る
+- `inline ddgi_brick_contents brick_contents_of( const ddgi_file_view& view, std::size_t brick )` — 元ファイル(inline)の、1 つのブリックの中身を取り出す
+
+<a id="ne-asset-ddgi_format-h"></a>
+
+## `ne/asset/ddgi_format.h`
+
+DDGI の形式。ボリュームのプローブは brick_size³(4³ = 64 個)のブリックに分け、ブリックを単位に読み込み・GPU に置く。
+
+ボリュームのインデックス(.nddgi。種類 "ddgi"): エンジン(エディタ)がベイクの結果を書き出し(元ファイル)、ne_cook がブリックごとの子アセット(.nddgibrick。種類 "ddgi_brick"。GUID はインデックスの GUID とブリックの番号から決める)に分け、インデックスにはその GUID だけを残す(変換後)。元ファイルは volume_inline で、ブリックの中身をインデックスの中に持つ。
+
+インデックスのチャンク(ne/asset/chunk_file.h):
+
+```cpp
+LINF  volume_info
+LBRK  brick_entry × brick_count(値のあるブリック。番号の小さい順)
+元ファイル(volume_inline)だけ:
+LPRB  brick_bytes × brick_count(LBRK と同じ順。GPU のプローブのバッファと同じ並び(DDGI)。並びは ne/interop/ddgi.h)
+LSTA  static_signature(ブリックごとの範囲は brick_entry::static_first / static_count)
+LLIT  lighting_info × brick_count(brick_lighting のマークのあるものだけが意味を持つ)
+```
+
+ブリックのチャンク:
+
+```
+LBIN  brick_info
+LPRB  brick_bytes
+LSTA  static_signature × static_count
+LLIT  lighting_info(任意)
+```
+
+プローブはボリューム(ローカルの [-size/2, size/2])を counts で等分したセルの中心に並ぶ。セル ( x, y, z ) はブリック( x, y, z ) / brick_size の、ブリックの中の ( x, y, z ) % brick_size(番号は x が最も速く、次に y、z)。ブリックの番号も同じ順。ボリュームの端のブリックは counts を超える所を使わない(値は 0)。ボリュームの配置(world)・大きさ・数がシーンのボリュームと違えば、読み込んだ値は使わずにベイクし直す。静的な物(境界球と、配置・メッシュ・マテリアル・テクスチャ・影を落とすかのハッシュ)は、実行中に静的な物が足された・消された・動いた・回った・中身が変わったことを見分けるのに使う(同じなら描き直さない)。太陽・環境がブリックの LLIT と違えば、そのブリックをベイクし直す。brick_entry::ambient は、ブリックを読み込んでいない間に使う粗い代わり(ブリックのプローブの 6 軸の照度 ÷ π の平均)。
+
+### `ne::asset::ddgi_format::volume_info`(構造体)
+
+```cpp
+struct volume_info
+```
+
+INFO チャンクの中身(ボリュームの配置・大きさ・数)
+
+- `u32 counts[ 3 ]` — 各軸のプローブの数
+- `u32 brick_count` — ブリックの数(LBRK の要素の数)
+- `float size[ 3 ]` — ボリュームの大きさ(ローカル。メートル)
+- `u32 flags` — フラグ(volume_inline)
+- `float world[ 16 ]` — ボリュームのローカルからワールドへの変換(列優先)
+- `float spacing` — ベイクしたときのプローブの間隔(メートル。情報として持つだけ)
+- `u32 reserved[ 3 ]` — 予備
+
+### `ne::asset::ddgi_format::brick_entry`(構造体)
+
+```cpp
+struct brick_entry
+```
+
+ブリックの一覧の 1 つ(GUID か位置・静的な物の数・粗い代わりの値)
+
+- `u32 index` — ブリックの番号(x + bx × ( y + by × z )。bx, by は各軸のブリックの数)
+- `u32 flags` — brick_lighting | brick_ambient
+- `u32 static_first` — 元ファイルのとき: 効く静的な物の LSTA の中の範囲の始まり
+- `u32 static_count` — 効く静的な物の数
+- `guid brick` — 変換後のとき: ブリックのアセットの GUID(元ファイルでは空)
+- `u16 ambient[ 6 ][ 4 ]` — 6 軸(+X, −X, +Y, −Y, +Z, −Z)の照度 ÷ π(half。rgb、a は 0)
+
+### `ne::asset::ddgi_format::brick_info`(構造体)
+
+```cpp
+struct brick_info
+```
+
+ブリックのファイルの INFO チャンクの中身
+
+- `u32 index` — ブリックの番号
+- `u32 static_count` — 効く静的な物の数
+- `u32 reserved[ 2 ]` — 予備
+
+### `ne::asset::ddgi_format::static_signature`(構造体)
+
+```cpp
+struct static_signature
+```
+
+静的な物: 境界球を 1 mm 単位の整数にしたもの(近いかを調べる)と、中身のハッシュ(render::ddgi_static_hash()。実行のたびに同じ値になり、比べられる)
+
+- `i32 center[ 3 ]` — 境界球の中心(mm)
+- `i32 radius` — 境界球の半径(mm)
+- `u64 hash` — 中身のハッシュ
+
+### `ne::asset::ddgi_format::lighting_info`(構造体)
+
+```cpp
+struct lighting_info
+```
+
+ベイクしたときの光(太陽と環境光。変わったら焼き直す判定に使う)
+
+- `float sun_direction[ 3 ]` — 太陽の光が進む向き
+- `float sun_illuminance[ 3 ]` — 太陽の照度(RGB)
+- `float sky_ambient[ 3 ]` — 空の環境光(RGB。環境マップが無いときの半球の色)
+- `float ground_ambient[ 3 ]` — 地面の環境光(RGB)
+- `guid environment` — 環境マップのアセットの GUID(無ければ空)
+- `float environment_intensity` — 環境マップの強さ
+- `float environment_rotation` — 環境マップの回転(ラジアン)
+- `u32 reserved[ 2 ]` — 予備
+
+### 関数・定数・型の別名・マクロ
+
+- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'P' )` — インデックスのファイルの先頭のマーク
+- `inline constexpr u32 brick_magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'B' )` — ブリックのファイルの先頭のマーク
+- `inline constexpr u32 version = 1` — 形式のバージョン
+- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'L', 'I', 'N', 'F' )` — LINF チャンクの id(中身は volume_info が 1 つ)
+- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'L', 'B', 'R', 'K' )` — LBRK チャンクの id(中身はブリックの一覧。brick_entry が brick_count 個)
+- `inline constexpr u32 chunk_brick_info = chunk_file::make_fourcc( 'L', 'B', 'I', 'N' )` — LBIN チャンクの id(中身は brick_info が 1 つ。ブリックのファイル)
+- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'L', 'P', 'R', 'B' )` — LPRB チャンクの id(中身はプローブのデータ)
+- `inline constexpr u32 chunk_static = chunk_file::make_fourcc( 'L', 'S', 'T', 'A' )` — LSTA チャンクの id(中身は効く静的な物。static_signature の並び)
+- `inline constexpr u32 chunk_lighting = chunk_file::make_fourcc( 'L', 'L', 'I', 'T' )` — LLIT チャンクの id(中身は lighting_info が 1 つ)
+- `inline constexpr u32 probe_bytes = 1088` — 1 つのプローブ(shader::ddgi_stride と同じ)
+- `inline constexpr u32 brick_size = 4` — ブリックの一辺のプローブの数(shader::ddgi_brick_size)
+- `inline constexpr u32 brick_probes = brick_size * brick_size * brick_size` — 1 つのブリックのプローブの数(4 × 4 × 4 = 64)
+- `inline constexpr u32 brick_bytes = brick_probes * probe_bytes` — 1 つのブリックのバイト数(69632)
+- `inline constexpr u32 max_axis_probes = 1u << 14` — 1 つの軸のプローブの数の上限
+- `inline constexpr u32 max_bricks = 1u << 20` — 1 つのボリュームのブリックの数の上限
+- `inline constexpr u32 volume_inline = 1u` — volume_info::flags: ブリックの中身をインデックスが持つ(元ファイル)
+- `inline constexpr u32 brick_lighting = 1u` — brick_entry::flags: LLIT の値がある
+- `inline constexpr u32 brick_ambient = 2u` — brick_entry::flags: ambient がある(使えるプローブがあった)
+- `inline constexpr u32 bricks_along( u32 probes ) noexcept` — プローブの数から、各軸のブリックの数を求める
 
 <a id="ne-asset-environment_file-h"></a>
 
@@ -581,8 +780,9 @@ ne のファイルの拡張子(どれも .n で始まる小文字)。拡張子�
 
 - `inline constexpr std::string_view meta = ".nmeta"` — 元ファイル(assets/ に置き、ne_cook が変換する。テキストのものは変換しても同じ拡張子)
 - `inline constexpr std::string_view scene = ".nscene"` — シーン・プレハブ
-- `inline constexpr std::string_view light_probes = ".nprobes"` — ライトプローブのインデックス
+- `inline constexpr std::string_view ddgi = ".nddgi"` — DDGI のインデックス
 - `inline constexpr std::string_view lightmaps = ".nlmap"` — ライトマップ
+- `inline constexpr std::string_view irradiance_volume = ".nirvol"`
 - `inline constexpr std::string_view navmesh = ".nnav"` — NavMesh
 - `inline constexpr std::string_view ui = ".nui"` — UI の要素の木
 - `inline constexpr std::string_view style = ".nss"` — UI のスタイルシート
@@ -598,7 +798,7 @@ ne のファイルの拡張子(どれも .n で始まる小文字)。拡張子�
 - `inline constexpr std::string_view font = ".nfont"` — フォント(変換済み)
 - `inline constexpr std::string_view texture = ".ntex"` — テクスチャ(変換済み)
 - `inline constexpr std::string_view environment = ".nibl"` — 環境光(変換済み)
-- `inline constexpr std::string_view light_probe_brick = ".nbrick"` — ライトプローブのブリック(変換済み)
+- `inline constexpr std::string_view ddgi_brick = ".nddgibrick"` — DDGI のブリック(変換済み)
 
 <a id="ne-asset-file_assets-h"></a>
 
@@ -673,202 +873,117 @@ INFO チャンクの中身
 - `bool is_inside_relative( std::string_view uri ) noexcept` — .gltf のフォルダの中を指す相対パス(.. ・絶対パス・スキーム・\ ・空の区切りが無い)
 - `std::optional<std::string> set_gltf_image_uris( std::string_view json, std::span<const std::string> uris )` — images[ i ] の URI を uris[ i ](相対パス。% にして書く)にする(空なら変えない)。bufferView・mimeType は消す(外のファイルを読む)。ほかはそのまま(書き方は整える)。読めない JSON は nullopt
 
-<a id="ne-asset-light_probe_file-h"></a>
+<a id="ne-asset-irradiance_volume_file-h"></a>
 
-## `ne/asset/light_probe_file.h`
+## `ne/asset/irradiance_volume_file.h`
 
-.nprobes(ボリュームのインデックス)と .nbrick(ブリック)の読み書き。形式は ne/asset/light_probe_format.h
+.nirvol の読み書き。形式は ne/asset/irradiance_volume_format.h
 
-### `ne::asset::light_probe_file_view`(クラス)
+### `ne::asset::irradiance_volume_file_contents`(構造体)
 
 ```cpp
-class light_probe_file_view
+struct irradiance_volume_file_contents
 ```
 
-ボリュームのインデックスをコピーせずに参照するビュー。open() でチャンクの大きさと並びを確認する
+ファイルの中身(書くときに渡す。読むときは irradiance_volume_file_view が同じ形で返す)
 
-- `static result<light_probe_file_view> open( std::span<const std::byte> data )` — バイト列を検証してビューを作る
+- `irradiance_volume_format::volume_info info = {}` — ボリュームの情報
+- `std::span<const u32> top` — レベル 0 のブリックごとの参照(top_counts の x・y・z の積)
+- `std::span<const u32> nodes` — ノードごとの 8 つの子の参照(node_count × 8)
+- `std::span<const irradiance_volume_format::brick_info> bricks` — 葉のブリック(brick_count)
+- `std::span<const irradiance_volume_format::probe> probes` — プローブの値(葉のブリックの順に brick_probe_count 個ずつ)
+
+### `ne::asset::irradiance_volume_file_view`(クラス)
+
+```cpp
+class irradiance_volume_file_view
+```
+
+照度のボリュームをコピーせずに参照するビュー。open() で大きさと参照の範囲を確かめる
+
+- `static result<irradiance_volume_file_view> open( std::span<const std::byte> data )` — バイト列を検証してビューを作る(チャンクの大きさ、参照の範囲)
+- `const irradiance_volume_file_contents& contents() const noexcept` — 中身(元のバイト列を指す)
 - `guid asset_guid() const noexcept` — アセットの GUID
-- `const light_probe_format::volume_info& info() const noexcept` — ボリュームの情報
-- `bool is_inline() const noexcept` — ブリックの中身をインデックスの中に持つ(元ファイル)
-- `u64 total_bricks() const noexcept` — ブリックの数
-- `std::span<const light_probe_format::brick_entry> bricks() const noexcept` — ブリックの一覧
-- `std::span<const std::byte> probes() const noexcept` — 元ファイルだけ: ブリックの順に brick_bytes ずつ
-- `std::span<const std::byte> probes_of( std::size_t brick ) const noexcept` — ブリックのプローブ(inline のときだけ)
-- `std::span<const light_probe_format::static_signature> statics() const noexcept` — 静的な物のハッシュ
-- `std::span<const light_probe_format::static_signature> statics_of( std::size_t brick ) const noexcept` — ブリックに効く静的な物
-- `std::optional<light_probe_format::lighting_info> lighting_of( std::size_t brick ) const noexcept` — ブリックをベイクしたときの太陽と環境(無ければ nullopt)
-
-### `ne::asset::light_probe_brick_view`(クラス)
-
-```cpp
-class light_probe_brick_view
-```
-
-ブリックのファイル(.nbrick)のビュー
-
-- `static result<light_probe_brick_view> open( std::span<const std::byte> data )` — バイト列を検証してビューを作る
-- `guid asset_guid() const noexcept` — アセットの GUID
-- `const light_probe_format::brick_info& info() const noexcept` — ブリックの情報
-- `std::span<const std::byte> probes() const noexcept` — プローブ
-- `std::span<const light_probe_format::static_signature> statics() const noexcept` — ブリックに効く静的な物
-- `std::optional<light_probe_format::lighting_info> lighting() const noexcept` — ベイクしたときの太陽と環境(無ければ nullopt)
-
-### `ne::asset::light_probe_brick_contents`(構造体)
-
-```cpp
-struct light_probe_brick_contents
-```
-
-1 つのブリックの中身(ファイルに書くとき)
-
-- `u32 index = 0` — ブリックの番号
-- `std::span<const std::byte> probes` — プローブのデータ(brick_bytes バイト)
-- `std::span<const light_probe_format::static_signature> statics` — ブリックに効く静的な物
-- `std::optional<light_probe_format::lighting_info> lighting` — ベイクしたときの太陽と環境
-
-### `ne::asset::light_probe_file_contents`(構造体)
-
-```cpp
-struct light_probe_file_contents
-```
-
-インデックスに書く中身。inline なら bricks と contents が同じ数・同じ順(元ファイル)、そうでなければ bricks の GUID だけ(変換後)
-
-- `light_probe_format::volume_info info = {}` — ボリュームの情報(brick_count と flags は書くときに直す)
-- `std::span<const light_probe_format::brick_entry> bricks` — index の小さい順。static_first / static_count・brick_lighting は直す
-- `std::span<const light_probe_brick_contents> contents` — ブリックの中身(inline のときだけ)
-- `bool inline_bricks = false` — ブリックの中身をインデックスの中に持つ
 
 ### 関数・定数・型の別名・マクロ
 
-- `inline std::vector<std::byte> write_light_probe_file( const light_probe_file_contents& contents, const guid& id )` — インデックスのバイト列を作る
-- `inline std::vector<std::byte> write_light_probe_brick( const light_probe_brick_contents& contents, const guid& id )` — ブリックのバイト列を作る
-- `inline light_probe_brick_contents brick_contents_of( const light_probe_file_view& view, std::size_t brick )` — 元ファイル(inline)の、1 つのブリックの中身を取り出す
+- `inline std::vector<std::byte> write_irradiance_volume_file( const irradiance_volume_file_contents& contents, const guid& id )` — 中身からファイルを作る(info の brick_count・node_count・top_counts に各並びの大きさを合わせること)
 
-<a id="ne-asset-light_probe_format-h"></a>
+<a id="ne-asset-irradiance_volume_format-h"></a>
 
-## `ne/asset/light_probe_format.h`
+## `ne/asset/irradiance_volume_format.h`
 
-ライトプローブの形式。ボリュームのプローブは brick_size³(4³ = 64 個)のブリックに分け、ブリックを単位に読み込み・GPU に置く。
+照度のボリュームの形式(.nirvol。種類 "irradiance_volume")。エディタがライトマップと一緒にベイクして書き出す。
 
-ボリュームのインデックス(.nprobes。種類 "light_probes"): エンジン(エディタ)がベイクの結果を書き出し(元ファイル)、ne_cook がブリックごとの子アセット(.nbrick。種類 "light_probe_brick"。GUID はインデックスの GUID とブリックの番号から決める)に分け、インデックスにはその GUID だけを残す(変換後)。元ファイルは volume_inline で、ブリックの中身をインデックスの中に持つ。
+プローブは疎な階層のブリックに並ぶ(並びと参照の決まりは ne/interop/irradiance_volume.h)。レベル 0 のブリックは、ボリューム(ローカルの [-size/2, size/2])の −size/2 の角から一辺 brick_cells × coarse_spacing の格子に並び、レベルが 1 つ増えるごとにプローブの間隔が半分になる(子は 8 つ)。値を持つのは葉のブリックだけ。
 
-インデックスのチャンク(ne/asset/chunk_file.h):
+チャンク(ne/asset/chunk_file.h):
 
 ```cpp
-LINF  volume_info
-LBRK  brick_entry × brick_count(値のあるブリック。番号の小さい順)
-元ファイル(volume_inline)だけ:
-LPRB  brick_bytes × brick_count(LBRK と同じ順。GPU のプローブのバッファと同じ並び(DDGI)。並びは ne/interop/light_probes.h)
-LSTA  static_signature(ブリックごとの範囲は brick_entry::static_first / static_count)
-LLIT  lighting_info × brick_count(brick_lighting のマークのあるものだけが意味を持つ)
+VINF  volume_info
+VTOP  u32 × top_counts の積(レベル 0 のブリックごとの参照。番号は x が最も速く、次に y、z)
+VNOD  u32 × 8 × node_count(ノードごとの 8 つの子の参照)
+VBRK  brick_info × brick_count(葉のブリックのレベルと位置)
+VPRB  probe × brick_probe_count × brick_count(VBRK と同じ順。ブリックの中はプローブの番号の順)
 ```
 
-ブリックのチャンク:
-
-```
-LBIN  brick_info
-LPRB  brick_bytes
-LSTA  static_signature × static_count
-LLIT  lighting_info(任意)
-```
-
-プローブはボリューム(ローカルの [-size/2, size/2])を counts で等分したセルの中心に並ぶ。セル ( x, y, z ) はブリック( x, y, z ) / brick_size の、ブリックの中の ( x, y, z ) % brick_size(番号は x が最も速く、次に y、z)。ブリックの番号も同じ順。ボリュームの端のブリックは counts を超える所を使わない(値は 0)。ボリュームの配置(world)・大きさ・数がシーンのボリュームと違えば、読み込んだ値は使わずにベイクし直す。静的な物(境界球と、配置・メッシュ・マテリアル・テクスチャ・影を落とすかのハッシュ)は、実行中に静的な物が足された・消された・動いた・回った・中身が変わったことを見分けるのに使う(同じなら描き直さない)。太陽・環境がブリックの LLIT と違えば、そのブリックをベイクし直す。brick_entry::ambient は、ブリックを読み込んでいない間に使う粗い代わり(ブリックのプローブの 6 軸の照度 ÷ π の平均)。
-
-### `ne::asset::light_probe_format::volume_info`(構造体)
+### `ne::asset::irradiance_volume_format::volume_info`(構造体)
 
 ```cpp
 struct volume_info
 ```
 
-INFO チャンクの中身(ボリュームの配置・大きさ・数)
+ボリュームの情報
 
-- `u32 counts[ 3 ]` — 各軸のプローブの数
-- `u32 brick_count` — ブリックの数(LBRK の要素の数)
 - `float size[ 3 ]` — ボリュームの大きさ(ローカル。メートル)
-- `u32 flags` — フラグ(volume_inline)
+- `u32 levels` — レベルの数(1〜max_levels)
 - `float world[ 16 ]` — ボリュームのローカルからワールドへの変換(列優先)
-- `float spacing` — ベイクしたときのプローブの間隔(メートル。情報として持つだけ)
-- `u32 reserved[ 3 ]` — 予備
+- `float coarse_spacing` — レベル 0 のプローブの間隔(メートル)
+- `u32 top_counts[ 3 ]` — レベル 0 の各軸のブリックの数
+- `u32 brick_count` — 葉のブリックの数
+- `u32 node_count` — ノードの数
+- `u32 reserved[ 2 ]` — 予約(0)
 
-### `ne::asset::light_probe_format::brick_entry`(構造体)
-
-```cpp
-struct brick_entry
-```
-
-ブリックの一覧の 1 つ(GUID か位置・静的な物の数・粗い代わりの値)
-
-- `u32 index` — ブリックの番号(x + bx × ( y + by × z )。bx, by は各軸のブリックの数)
-- `u32 flags` — brick_lighting | brick_ambient
-- `u32 static_first` — 元ファイルのとき: 効く静的な物の LSTA の中の範囲の始まり
-- `u32 static_count` — 効く静的な物の数
-- `guid brick` — 変換後のとき: ブリックのアセットの GUID(元ファイルでは空)
-- `u16 ambient[ 6 ][ 4 ]` — 6 軸(+X, −X, +Y, −Y, +Z, −Z)の照度 ÷ π(half。rgb、a は 0)
-
-### `ne::asset::light_probe_format::brick_info`(構造体)
+### `ne::asset::irradiance_volume_format::brick_info`(構造体)
 
 ```cpp
 struct brick_info
 ```
 
-ブリックのファイルの INFO チャンクの中身
+葉のブリック
 
-- `u32 index` — ブリックの番号
-- `u32 static_count` — 効く静的な物の数
-- `u32 reserved[ 2 ]` — 予備
+- `u32 level` — レベル
+- `u32 coord[ 3 ]` — レベル level のブリックの格子の位置
 
-### `ne::asset::light_probe_format::static_signature`(構造体)
-
-```cpp
-struct static_signature
-```
-
-静的な物: 境界球を 1 mm 単位の整数にしたもの(近いかを調べる)と、中身のハッシュ(render::light_probe_static_hash()。実行のたびに同じ値になり、比べられる)
-
-- `i32 center[ 3 ]` — 境界球の中心(mm)
-- `i32 radius` — 境界球の半径(mm)
-- `u64 hash` — 中身のハッシュ
-
-### `ne::asset::light_probe_format::lighting_info`(構造体)
+### `ne::asset::irradiance_volume_format::probe`(構造体)
 
 ```cpp
-struct lighting_info
+struct probe
 ```
 
-ベイクしたときの光(太陽と環境光。変わったら焼き直す判定に使う)
+1 つのプローブ: GPU の 3 枚のテクセル(t0・t1・t2)の RGBA の順の half
 
-- `float sun_direction[ 3 ]` — 太陽の光が進む向き
-- `float sun_illuminance[ 3 ]` — 太陽の照度(RGB)
-- `float sky_ambient[ 3 ]` — 空の環境光(RGB。環境マップが無いときの半球の色)
-- `float ground_ambient[ 3 ]` — 地面の環境光(RGB)
-- `guid environment` — 環境マップのアセットの GUID(無ければ空)
-- `float environment_intensity` — 環境マップの強さ
-- `float environment_rotation` — 環境マップの回転(ラジアン)
-- `u32 reserved[ 2 ]` — 予備
+- `u16 values[ 12 ]` — SH L1 の RGB(half。r0 g0 b0 r1 g1 b1 r2 g2 b2 r3 g3 b3)
 
 ### 関数・定数・型の別名・マクロ
 
-- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'P' )` — インデックスのファイルの先頭のマーク
-- `inline constexpr u32 brick_magic = chunk_file::make_fourcc( 'N', 'E', 'L', 'B' )` — ブリックのファイルの先頭のマーク
-- `inline constexpr u32 version = 1` — 形式のバージョン
-- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'L', 'I', 'N', 'F' )` — LINF チャンクの id(中身は volume_info が 1 つ)
-- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'L', 'B', 'R', 'K' )` — LBRK チャンクの id(中身はブリックの一覧。brick_entry が brick_count 個)
-- `inline constexpr u32 chunk_brick_info = chunk_file::make_fourcc( 'L', 'B', 'I', 'N' )` — LBIN チャンクの id(中身は brick_info が 1 つ。ブリックのファイル)
-- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'L', 'P', 'R', 'B' )` — LPRB チャンクの id(中身はプローブのデータ)
-- `inline constexpr u32 chunk_static = chunk_file::make_fourcc( 'L', 'S', 'T', 'A' )` — LSTA チャンクの id(中身は効く静的な物。static_signature の並び)
-- `inline constexpr u32 chunk_lighting = chunk_file::make_fourcc( 'L', 'L', 'I', 'T' )` — LLIT チャンクの id(中身は lighting_info が 1 つ)
-- `inline constexpr u32 probe_bytes = 1088` — 1 つのプローブ(shader::light_probe_stride と同じ)
-- `inline constexpr u32 brick_size = 4` — ブリックの一辺のプローブの数(shader::light_probe_brick_size)
-- `inline constexpr u32 brick_probes = brick_size * brick_size * brick_size` — 1 つのブリックのプローブの数(4 × 4 × 4 = 64)
-- `inline constexpr u32 brick_bytes = brick_probes * probe_bytes` — 1 つのブリックのバイト数(69632)
-- `inline constexpr u32 max_axis_probes = 1u << 14` — 1 つの軸のプローブの数の上限
-- `inline constexpr u32 max_bricks = 1u << 20` — 1 つのボリュームのブリックの数の上限
-- `inline constexpr u32 volume_inline = 1u` — volume_info::flags: ブリックの中身をインデックスが持つ(元ファイル)
-- `inline constexpr u32 brick_lighting = 1u` — brick_entry::flags: LLIT の値がある
-- `inline constexpr u32 brick_ambient = 2u` — brick_entry::flags: ambient がある(使えるプローブがあった)
-- `inline constexpr u32 bricks_along( u32 probes ) noexcept` — プローブの数から、各軸のブリックの数を求める
+- `inline constexpr u32 magic = chunk_file::make_fourcc( 'N', 'E', 'I', 'V' )` — ファイルの種類の値
+- `inline constexpr u32 version = 1` — 形式の版
+- `inline constexpr u32 chunk_info = chunk_file::make_fourcc( 'V', 'I', 'N', 'F' )` — チャンク: ボリュームの情報(volume_info)
+- `inline constexpr u32 chunk_top = chunk_file::make_fourcc( 'V', 'T', 'O', 'P' )` — チャンク: レベル 0 のブリックごとの参照(u32)
+- `inline constexpr u32 chunk_nodes = chunk_file::make_fourcc( 'V', 'N', 'O', 'D' )` — チャンク: ノードごとの 8 つの子の参照(u32 × 8)
+- `inline constexpr u32 chunk_bricks = chunk_file::make_fourcc( 'V', 'B', 'R', 'K' )` — チャンク: 葉のブリック(brick_info)
+- `inline constexpr u32 chunk_probes = chunk_file::make_fourcc( 'V', 'P', 'R', 'B' )` — チャンク: プローブの値(probe)
+- `inline constexpr u32 brick_cells = 4` — ブリックの一辺のセルの数(shader::irradiance_brick_cells)
+- `inline constexpr u32 brick_probes = brick_cells + 1` — ブリックの一辺のプローブの数
+- `inline constexpr u32 brick_probe_count = brick_probes * brick_probes * brick_probes` — 1 つのブリックのプローブの数(125)
+- `inline constexpr u32 max_levels = 5` — レベルの数の上限(shader::irradiance_max_levels)
+- `inline constexpr u32 max_top_axis = 4096` — レベル 0 の 1 つの軸のブリックの数の上限
+- `inline constexpr u32 max_bricks = 1u << 18` — 葉のブリックの数の上限
+- `inline constexpr u32 max_nodes = 1u << 18` — ノードの数の上限
+- `inline constexpr u32 entry_empty = 0xFFFFFFFFu` — 値が無い
+- `inline constexpr u32 entry_node = 0x80000000u` — 下の 31 ビットがノードの番号
+- `inline constexpr u32 brick_bytes = brick_probe_count * static_cast<u32>( sizeof( probe ) )` — 1 つのブリックのバイト数(3000)
 
 <a id="ne-asset-lightmap_file-h"></a>
 
@@ -1680,7 +1795,7 @@ struct source_type
 
 ### 関数・定数・型の別名・マクロ
 
-- `std::span<const source_type> source_types() noexcept` — 全部(拡張子の重なりは無い)。モデル、音、フォント、環境、テクスチャ(画像。.gltf が使う画像は変換で飛ばす)、UI、スタイルシート、シーン、ライトプローブ、レンダーパイプライン、入力の割り当て、マテリアル
+- `std::span<const source_type> source_types() noexcept` — 全部(拡張子の重なりは無い)。モデル、音、フォント、環境、テクスチャ(画像。.gltf が使う画像は変換で飛ばす)、UI、スタイルシート、シーン、DDGI、レンダーパイプライン、入力の割り当て、マテリアル
 - `std::string lower_extension( const std::filesystem::path& path )` — 拡張子を ASCII の小文字で(".GLTF" → ".gltf"。".gltf" だけの名前・フォルダの区切りで終わる名前は拡張子なし)
 - `std::optional<std::string_view> source_type_of( const std::filesystem::path& path )` — path(元ファイル)のアセットの種類(変換できない拡張子なら無し)
 - `bool is_source_file( const std::filesystem::path& path )` — 変換できる元ファイル
