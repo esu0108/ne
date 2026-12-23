@@ -28,7 +28,6 @@ void environment_background_cs( uint3 id : SV_DispatchThreadID )
         return;
     }
     const float2 uv = ( float2( id.xy ) + 0.5f ) / float2( g_background.width, g_background.height );
-    const float4 near_point = mul( ne_view.inverse_view_projection, float4( ne_uv_to_ndc( uv ), 1.0f, 1.0f ) );
-    const float3 direction = ne_environment_direction( normalize( near_point.xyz / near_point.w - ne_view.camera_position ), g_frame.rotation );
+    const float3 direction = ne_environment_direction( normalize( ne_view_ray( uv ) ), g_frame.rotation );
     g_out[ pixel ] = float4( ne_prefiltered_radiance( g_cube_textures[ g_frame.cube ], g_linear_clamp, direction, 0.0f, 0.0f ) * g_frame.intensity, base.a );
 }

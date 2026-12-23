@@ -142,14 +142,13 @@ void atmosphere_apply_cs( uint3 id : SV_DispatchThreadID )
     const int2 pixel = int2( id.xy );
     const float4 base = g_textures[ g_atmosphere.color ].Load( int3( pixel, 0 ) );
     const float depth = g_textures[ g_atmosphere.depth ].Load( int3( pixel, 0 ) ).r;
-    const float2 ndc = ne_uv_to_ndc( ( float2( id.xy ) + 0.5f ) / float2( g_atmosphere.width, g_atmosphere.height ) );
+    const float2 screen = ( float2( id.xy ) + 0.5f ) / float2( g_atmosphere.width, g_atmosphere.height );
     const float3 up = normalize( g_frame.camera_atmosphere );
     const float3 sun = g_frame.sun_direction;
 
     if( depth <= 0.0f )   // 何も描かれていない(reversed-Z の遠方): 空と太陽の円盤
     {
-        const float4 near_point = mul( ne_view.inverse_view_projection, float4( ndc, 1.0f, 1.0f ) );
-        const float3 direction = normalize( near_point.xyz / near_point.w - ne_view.camera_position );
+        const float3 direction = normalize( ne_view_ray( screen ) );
         const ne::shader::atmosphere::sky_angles angles = ne::shader::atmosphere::view_angles( up, sun, direction );
         // 地面に当たるかは表を作った高さの地平線で決める(表の上半分・下半分の境と同じ)
         const bool ground = ne::shader::atmosphere::hits_ground( a, g_frame.lut_view_height, angles.view_zenith_cos );
@@ -168,8 +167,7 @@ void atmosphere_apply_cs( uint3 id : SV_DispatchThreadID )
         g_out[ pixel ] = base;
         return;
     }
-    const float4 world = mul( ne_view.inverse_view_projection, float4( ndc, depth, 1.0f ) );
-    const float3 to_point = world.xyz / world.w - ne_view.camera_position;
+    const float3 to_point = ne_view_ray( screen ) * ( ne_view.near_plane / depth );
     const float distance = length( to_point );
     const ne::shader::atmosphere::sky_angles angles = ne::shader::atmosphere::view_angles( up, sun, to_point / max( distance, 1e-6f ) );
     const float4 aerial = aerial_perspective( ne::shader::atmosphere::aerial_uv( angles.view_zenith_cos, angles.light_view_cos ), distance * 0.001f );

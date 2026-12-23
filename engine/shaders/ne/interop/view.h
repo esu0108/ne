@@ -35,7 +35,8 @@ namespace ne
             float    delta_time;                           // 前のフレームからの時間(秒)
             float    padding;
             // ピクセルへの向き(ジッターあり): NDC(x, y)の向き = ray_center + x·ray_right + y·ray_up。camera_forward の成分が 1 なので、
-            // 位置 = camera_position + 向き × カメラの前方向の距離(行列を使わずに深度から位置を戻す。view_ray())
+            // 位置 = camera_position + 向き × カメラの前方向の距離(行列を使わずに深度から位置を戻す。view_ray())。
+            // 向きが要るときは必ずこれを使う(逆行列で戻した点からカメラの位置を引くと、原点から遠い所で float の刻みの分ずれる)
             float3   ray_center;
             float    padding1;
             float3   ray_right;
@@ -55,6 +56,12 @@ namespace ne
         NE_VIEW_FN float3 view_ray( view_constants v, float2 ndc )
         {
             return v.ray_center + v.ray_right * ndc.x + v.ray_up * ndc.y;
+        }
+
+        // ジッターなしの NDC(x, y)のピクセルへの向き(camera_forward の成分が 1)
+        NE_VIEW_FN float3 unjittered_view_ray( view_constants v, float2 ndc )
+        {
+            return view_ray( v, ndc + float2( 2.0f, -2.0f ) * v.jitter / v.viewport_size );   // NDC の y は上向き
         }
 
 #undef NE_VIEW_FN

@@ -18,12 +18,11 @@ void debug_raytrace_cs( uint3 id : SV_DispatchThreadID )
     {
         return;
     }
-    const float2 ndc = ne_uv_to_ndc( ( float2( id.xy ) + 0.5f ) / float2( g_constants.width, g_constants.height ) );
-    const float4 near_point = mul( ne_view.inverse_unjittered_view_projection, float4( ndc, 1.0f, 1.0f ) );   // reversed-Z: 近い面は 1
+    const float2 uv = ( float2( id.xy ) + 0.5f ) / float2( g_constants.width, g_constants.height );
 
     RayDesc ray;
     ray.Origin = ne_view.camera_position;
-    ray.Direction = normalize( near_point.xyz / near_point.w - ne_view.camera_position );
+    ray.Direction = normalize( ne_unjittered_view_ray( uv ) );
     ray.TMin = 0.0f;
     ray.TMax = 1e30f;
 

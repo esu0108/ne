@@ -259,3 +259,37 @@ TEST_CASE( "make_view_constants: ピクセルへの向き(ray_*)で戻した位�
         CHECK( glm::length( got - expected ) <= 1e-4f * std::max( view_depth, 1.0f ) );
     }
 }
+
+TEST_CASE( "make_view_constants: 原点から数 km 離れても、ピクセルへの向きは 1 ピクセルの 1/100 までしかずれない(ジッターなしの向きも)" )
+{
+    // 近い面(0.5 m)の点からカメラの位置を引いて求めると、float の刻みで横へ数ピクセルずれ、わずかに動くたびにずれ方が変わる
+    constexpr u32 width = 2560;
+    constexpr u32 height = 1369;
+    const glm::vec2 half_size = glm::vec2( width, height ) * 0.5f;
+    float worst = 0.0f;
+    float worst_unjittered = 0.0f;
+    for( u32 frame = 0; frame < 64; ++frame )
+    {
+        const glm::vec3 eye = glm::vec3( 1216.3f, 92.0f, 4834.7f ) + glm::vec3( 0.0007f, 0.0003f, 0.0005f ) * float( frame );
+        const glm::mat4 view_matrix = glm::lookAt( eye, eye + glm::vec3( 0.86f, -0.43f, -0.27f ), glm::vec3( 0, 1, 0 ) );
+        render_view view;
+        view.camera = render_camera::from( view_matrix, math::perspective_reversed_z( glm::radians( 50.0f ), float( width ) / float( height ), 0.5f ) );
+        view.camera.set_jitter( { 0.37f, -0.21f }, width, height );
+        view.width = width;
+        view.height = height;
+        const shader::view_constants v = make_view_constants( view );
+        const auto error = [ & ]( const glm::vec3& direction, const glm::mat4& projection, const glm::vec2& ndc ) {
+            const glm::vec3 local = glm::mat3( view_matrix ) * direction;   // 回転だけ
+            const glm::vec4 clip = projection * glm::vec4( local, 1.0f );
+            return glm::length( ( glm::vec2( clip ) / clip.w - ndc ) * half_size );
+        };
+        for( const glm::vec2 ndc : { glm::vec2( 0.0f ), glm::vec2( -0.8f, 0.6f ), glm::vec2( 0.9f, -0.95f ) } )
+        {
+            worst = std::max( worst, error( shader::view_ray( v, ndc ), view.camera.projection, ndc ) );
+            worst_unjittered = std::max( worst_unjittered, error( shader::unjittered_view_ray( v, ndc ), view.camera.unjittered_projection, ndc ) );
+        }
+    }
+    MESSAGE( "向きのずれ(ピクセル): " << worst << "、ジッターなし " << worst_unjittered );
+    CHECK( worst < 0.01f );
+    CHECK( worst_unjittered < 0.01f );
+}

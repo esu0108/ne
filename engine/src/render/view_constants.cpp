@@ -35,11 +35,13 @@ namespace ne::render
         constants.jitter = camera.jitter;
         constants.projection_scale = glm::vec2( camera.unjittered_projection[ 0 ][ 0 ], camera.unjittered_projection[ 1 ][ 1 ] );
         constants.delta_time = view.delta_time;
-        // ピクセルへの向き: 近い面(reversed-Z の深度 1)の点は NDC について 1 次なので、3 点から中心と傾きを求める
+        // ピクセルへの向き: ビュー空間の近い面(reversed-Z の深度 1)の点を、前方向の成分を 1 にして、カメラの回転だけで回す。
+        // NDC について 1 次なので、3 点から中心と傾きを求める。ワールドの点からカメラの位置を引いてはいけない: 近い面はカメラの
+        // すぐ前なので、原点から数 km 離れると float の刻みで 1 ピクセル以上ずれ、カメラがわずかに動くたびにずれ方が変わる(像が揺れる)
+        const glm::mat4 inverse_projection = glm::inverse( camera.projection );
         const auto ray = [ & ]( float x, float y ) {
-            const glm::vec4 p = inverse_view_projection * glm::vec4( x, y, 1.0f, 1.0f );
-            const glm::vec3 d = glm::vec3( p ) / p.w - camera.position;
-            return d / glm::dot( d, constants.camera_forward );
+            const glm::vec4 p = inverse_projection * glm::vec4( x, y, 1.0f, 1.0f );
+            return glm::mat3( inverse_view ) * ( glm::vec3( p ) / -p.z );
         };
         constants.ray_center = ray( 0.0f, 0.0f );
         constants.ray_right = ray( 1.0f, 0.0f ) - constants.ray_center;
