@@ -18,7 +18,10 @@
 #include "ne/bindless.hlsli"
 #include "ne/common.hlsli"
 
+#include "ne/interop/nine_slice.h"
 #include "ne/interop/ui.h"
+#include "ne/interop/ui_gradient.h"
+#include "ne/interop/ui_shapes.h"
 
 ConstantBuffer<ne::shader::ui_constants> g_ui : register( b0, space0 );
 
@@ -63,13 +66,13 @@ struct vs_output
 
 ne::shader::ui_transform load_transform( ByteAddressBuffer buffer, uint index )
 {
-    return buffer.Load<ne::shader::ui_transform>( g_ui.transform_offset + index * 48 );
+    return buffer.Load<ne::shader::ui_transform>( g_ui.transform_offset + index * sizeof( ne::shader::ui_transform ) );
 }
 
 vs_output ui_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID )
 {
     const ByteAddressBuffer buffer = g_buffers[ g_ui.buffer ];
-    const ne::shader::ui_primitive p = buffer.Load<ne::shader::ui_primitive>( g_ui.primitive_offset + instance_id * 80 );
+    const ne::shader::ui_primitive p = buffer.Load<ne::shader::ui_primitive>( g_ui.primitive_offset + instance_id * sizeof( ne::shader::ui_primitive ) );
     const bool on_panel = g_ui.panel != ne::shader::ui_no_panel;
     ne::shader::ui_panel panel = (ne::shader::ui_panel)0;
     if( on_panel )
@@ -89,9 +92,16 @@ vs_output ui_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID 
 
     // 境界を滑らかにする 1 ピクセル(板なら画面の 1 ピクセル分。影はぼかしの広がり 3σ も)だけ広げる
     const float aa_margin = on_panel ? max( panel.margin, 1.0f ) : 1.0f;
-    const float margin = ( p.kind == ne::shader::ui_kind_shadow ? ceil( 3.0f * p.border_width ) : 0.0f ) + aa_margin * to_local;
-    float2 lo = p.rect.xy - margin;
-    float2 hi = p.rect.zw + margin;
+    float4 bounds = p.rect;
+    float margin = aa_margin * to_local;
+    if( p.kind == ne::shader::ui_kind_shadow )
+    {
+        const ne::shader::ui_shadow shadow = ne::shader::ui_shadow_of( p );
+        bounds = ne::shader::ui_shape_of( shadow, false ).rect;
+        margin += ne::shader::ui_shadow_reach( shadow );
+    }
+    float2 lo = bounds.xy - margin;
+    float2 hi = bounds.zw + margin;
 
     vs_output output;
     output.has_clip = clip_index != 0 ? 1u : 0u;
@@ -104,7 +114,7 @@ vs_output ui_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID 
     output.clip_inverse_offset = float2( 0.0f, 0.0f );
     if( clip_index != 0 )
     {
-        const ne::shader::ui_clip clip = buffer.Load<ne::shader::ui_clip>( g_ui.clip_offset + clip_index * 64 );
+        const ne::shader::ui_clip clip = buffer.Load<ne::shader::ui_clip>( g_ui.clip_offset + clip_index * sizeof( ne::shader::ui_clip ) );
         output.clip_rect = clip.rect;
         output.clip_radii = clip.radii;
         output.clip_bounds = clip.bounds;
@@ -146,6 +156,24 @@ vs_output ui_vs( uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID 
     output.kind = p.kind;
     output.reserved = p.reserved;
     return output;
+}
+
+// ピクセルシェーダーに渡した図形(ui_shapes.h の関数で種類ごとの値を取り出す。切り抜きの番号は渡さない)
+ne::shader::ui_primitive primitive_of( vs_output input )
+{
+    ne::shader::ui_primitive p;
+    p.rect = input.rect;
+    p.radii = input.radii;
+    p.extra = input.extra;
+    p.color = input.colors.x;
+    p.color2 = input.colors.y;
+    p.border_color = input.colors.z;
+    p.texture = input.colors.w;
+    p.border_width = input.border_width;
+    p.clip = 0u;
+    p.kind = input.kind;
+    p.reserved = input.reserved;
+    return p;
 }
 
 float4 unpack_color( uint c )
@@ -313,13 +341,13 @@ float2 safe_direction( float2 v, float2 fallback )
 // ベジェ曲線(2次の1本)の色(不透明度を掛けたもの)。端は端の形か、隣の曲線とのつなぎ目(ui_cap_joint)
 float4 bezier_color( vs_output input, float aa )
 {
-    const float2 a = input.extra.xy;
-    const float2 b = input.radii.xy;
-    const float2 c = input.extra.zw;
-    const float half_width = input.border_width;
-    const uint start_cap = input.colors.w & 0xFFu;
-    const uint end_cap = ( input.colors.w >> 8 ) & 0xFFu;
-    const uint dash_cap = ( input.colors.w >> 16 ) & 0xFFu;
+    const ne::shader::ui_bezier curve = ne::shader::ui_bezier_of( primitive_of( input ) );
+    const float2 a = curve.from;
+    const float2 b = curve.control;
+    const float2 c = curve.to;
+    const float half_width = curve.half_width;
+    const uint start_cap = curve.start_cap;
+    const uint end_cap = curve.end_cap;
     const float2 hit = quadratic_closest( input.pixel, a, b, c );
     const float t = hit.y;
     float distance = hit.x - half_width;
@@ -347,16 +375,16 @@ float4 bezier_color( vs_output input, float aa )
         const float2 q = input.pixel - c;
         distance = cap_distance( dot( q, dir ), abs( dot( q, float2( -dir.y, dir.x ) ) ), half_width, end_cap );
     }
-    const float dash = input.radii.z;
-    const float gap = input.radii.w;
+    const float dash = curve.dash;
+    const float gap = curve.gap;
     if( gap > 0.0f )
     {
         // 点線: 曲線の上の位置は t × 長さ(1 本の中はパラメータで進める)
         const float period = dash + gap;
-        const float s = asfloat( input.colors.y ) + t * asfloat( input.reserved );
+        const float s = curve.phase + t * curve.arc;
         const float local = s - floor( s / period ) * period;
         const float along = local <= dash ? max( -local, local - dash ) : min( local - dash, period - local );
-        distance = max( distance, cap_distance( along, hit.x, half_width, dash_cap ) );
+        distance = max( distance, cap_distance( along, hit.x, half_width, curve.dash_cap ) );
     }
     const float4 color = lerp( premultiply( unpack_color( input.colors.x ) ), premultiply( unpack_color( input.colors.z ) ), t );
     return color * coverage( distance, aa );
@@ -373,7 +401,7 @@ float segment_distance( float2 p, float2 a, float2 b )
 // グラフの1列(上端の y、下端の y、左端での y、右端での y)。上端 > 下端なら空
 float4 plot_column( uint index )
 {
-    return asfloat( g_buffers[ g_ui.buffer ].Load4( g_ui.plot_offset + index * 16 ) );
+    return asfloat( g_buffers[ g_ui.buffer ].Load4( g_ui.plot_offset + index * sizeof( float4 ) ) );
 }
 
 // 列の中に、両端より外へ出る山・谷があるか(点の多い列)
@@ -488,8 +516,9 @@ float field_texel( uint base, uint2 size, int2 p )
 // 字の縁取りと光彩(不透明度を掛けた色)。距離の表を補間して、輪郭からの距離(ピクセル。内側が負)を求める
 float4 glyph_effect_color( vs_output input, float aa )
 {
-    const uint2 size = uint2( input.colors.y & 0xFFFFu, input.colors.y >> 16 );
-    const uint base = input.colors.w * 8u;
+    const ne::shader::ui_glyph_effect effect = ne::shader::ui_glyph_effect_of( primitive_of( input ) );
+    const uint2 size = uint2( effect.size & 0xFFFFu, effect.size >> 16 );
+    const uint base = effect.field * 8u;
     const float2 uv = ( input.pixel - input.rect.xy ) / max( input.rect.zw - input.rect.xy, 1e-6f );
     const float2 t = uv * float2( size ) - 0.5f;
     const int2 i = int2( floor( t ) );
@@ -497,15 +526,15 @@ float4 glyph_effect_color( vs_output input, float aa )
     const float v = lerp( lerp( field_texel( base, size, i ), field_texel( base, size, i + int2( 1, 0 ) ), f.x ),
                           lerp( field_texel( base, size, i + int2( 0, 1 ) ), field_texel( base, size, i + int2( 1, 1 ) ), f.x ), f.y );
     const float texels = ( v - 128.0f ) / 127.0f * float( ne::shader::ui_distance_field_spread );
-    const float distance = texels * input.radii.y;   // ピクセル(内側が負)
+    const float distance = texels * effect.texel;   // ピクセル(内側が負)
 
     const float4 outline_color = premultiply( unpack_color( input.colors.x ) );
     const float4 glow_color = premultiply( unpack_color( input.colors.z ) );
-    const float outline = outline_color.a > 0.0f ? coverage( distance - input.border_width, aa ) : 0.0f;
+    const float outline = outline_color.a > 0.0f ? coverage( distance - effect.outline_width, aa ) : 0.0f;
     float glow = 0.0f;
-    if( glow_color.a > 0.0f && input.radii.x > 0.0f )
+    if( glow_color.a > 0.0f && effect.glow_radius > 0.0f )
     {
-        const float k = saturate( 1.0f - max( distance - input.border_width, 0.0f ) / input.radii.x );
+        const float k = saturate( 1.0f - max( distance - effect.outline_width, 0.0f ) / effect.glow_radius );
         glow = k * k;   // 外へ滑らかに薄くする
     }
     return outline_color * outline + glow_color * glow * ( 1.0f - outline );
@@ -515,7 +544,7 @@ float4 glyph_effect_color( vs_output input, float aa )
 // 縮める)、枠線の色は一番近い辺の色(太さで割った距離で比べるので、角では外側の角と内側の角を結ぶ線で分かれる。太さ 0 の辺は選ばない)
 float4 border_sides_color( float4 fill, float2 p, float2 half_size, float4 radii, uint index, float aa )
 {
-    const ne::shader::ui_border b = g_buffers[ g_ui.buffer ].Load<ne::shader::ui_border>( g_ui.border_offset + index * 32 );
+    const ne::shader::ui_border b = g_buffers[ g_ui.buffer ].Load<ne::shader::ui_border>( g_ui.border_offset + index * sizeof( ne::shader::ui_border ) );
     const float top = b.widths.x;
     const float right = b.widths.y;
     const float bottom = b.widths.z;
@@ -543,6 +572,111 @@ float4 border_sides_color( float4 fill, float2 p, float2 half_size, float4 radii
     }
     const float4 edge = premultiply( unpack_color( b.colors[ side ] ) );
     return fill * inner + edge * max( outer - inner, 0.0f );
+}
+
+// 画像の 1 点(不透明度を掛けた sRGB)に tint を掛けた色
+float4 tinted_texel( float4 texel, uint tint )
+{
+    texel.rgb = ne_linear_to_srgb( saturate( texel.rgb ) );
+    return premultiply( texel * unpack_color( tint ) );
+}
+
+// 画像の枠(9 分割)。画像の座標とその微分は、縦と横で別々に求める(部分の境目で座標が飛んでも、mip は正しく選ばれる)
+float4 nine_slice_color( vs_output input, float2 p, float2 half_size, float2 pixel_dx, float2 pixel_dy, float aa )
+{
+    Texture2D image = g_textures[ input.colors.w ];
+    float2 dimensions;
+    image.GetDimensions( dimensions.x, dimensions.y );
+    const ne::shader::ui_nine_slice slice = ne::shader::ui_nine_slice_of( primitive_of( input ) );
+    const float4 widths = slice.widths;   // 左・上・右・下
+    const float4 source = slice.source;
+    const float2 tiles = slice.tiles;
+    const ne::shader::nine_slice::axis across = { half_size.x * 2.0f, widths.x, widths.z, source.x, source.z, tiles.x, 1.0f / dimensions.x };
+    const ne::shader::nine_slice::axis down = { half_size.y * 2.0f, widths.y, widths.w, source.y, source.w, tiles.y, 1.0f / dimensions.y };
+    const float2 x = ne::shader::nine_slice::sample_at( across, p.x + half_size.x );
+    const float2 y = ne::shader::nine_slice::sample_at( down, p.y + half_size.y );
+    const float2 rate = float2( x.y, y.y );
+    const float4 color = tinted_texel( image.SampleGrad( g_linear_clamp, float2( x.x, y.x ), pixel_dx * rate, pixel_dy * rate ), input.colors.x );
+    float covered = coverage( rounded_rect_distance( p, half_size, float4( 0.0f, 0.0f, 0.0f, 0.0f ) ), aa );
+    if( slice.fill == 0 )
+    {
+        const float2 inner_half = max( half_size - ( widths.xy + widths.zw ) * 0.5f, 0.0f );
+        const float2 inner_center = ( widths.xy - widths.zw ) * 0.5f;
+        if( inner_half.x > 0.0f && inner_half.y > 0.0f )
+        {
+            covered = max( covered - coverage( rounded_rect_distance( p - inner_center, inner_half, float4( 0.0f, 0.0f, 0.0f, 0.0f ) ), aa ), 0.0f );
+        }
+    }
+    return color * covered;
+}
+
+// 角丸の四角の影。p と half_size は影を落とす四角のもの。
+// - 外側の影: 四角の中には描かない(半透明の背景から透けて見えないように。CSS と同じ)。ただし縁の 1 ピクセルは残す
+//   (四角の縁の滑らかにしたピクセルから、影の無い背景が明るい線になって見えないように)
+// - 内側の影(inset): 四角の中で、ぼかした穴の外側を塗る
+float4 shadow_color( vs_output input, float2 p, float2 half_size, bool inset, float aa )
+{
+    const ne::shader::ui_shadow shadow = ne::shader::ui_shadow_of( primitive_of( input ) );
+    const ne::shader::ui_shadow_shape shape = ne::shader::ui_shape_of( shadow, inset );
+    const float2 center = ( shape.rect.xy + shape.rect.zw ) * 0.5f;
+    const float2 shape_half = ( shape.rect.zw - shape.rect.xy ) * 0.5f;
+    const float blurred = rounded_rect_shadow( input.pixel - center, shape_half, shape.radii, shadow.sigma, aa );
+    const float box = rounded_rect_distance( p, half_size, shadow.radii );
+    const float covered = inset ? coverage( box, aa ) * saturate( 1.0f - blurred ) : blurred * ( 1.0f - coverage( box + aa, aa ) );
+    return premultiply( unpack_color( input.colors.x ) ) * covered;
+}
+
+// 後ろをぼかした色(ne.ui が図形の前までの画面をぼかしたもの)。明るさと彩度は CSS と同じく sRGB の値のまま変える
+float4 backdrop_color( vs_output input, float2 p, float2 half_size, float aa )
+{
+    const ne::shader::ui_backdrop backdrop = ne::shader::ui_backdrop_of( primitive_of( input ) );
+    const float2 texels = float2( backdrop.texels );
+    if( g_ui.backdrop == ne::shader::invalid_index || texels.x == 0.0f )
+    {
+        return 0.0f;
+    }
+    Texture2D blurred = g_textures[ g_ui.backdrop ];
+    float2 dimensions;
+    blurred.GetDimensions( dimensions.x, dimensions.y );
+    const float2 at = clamp( ( input.position.xy - float2( backdrop.origin ) ) * backdrop.scale, 0.5f, texels - 0.5f );
+    float3 color = blurred.SampleLevel( g_linear_clamp, at / dimensions, 0.0f ).rgb;
+    color = lerp( ne_luminance( color ).xxx, color, backdrop.saturation ) * backdrop.brightness;
+    return float4( saturate( color ), 1.0f ) * unpack_color( input.colors.x ).a * coverage( rounded_rect_distance( p, half_size, input.radii ), aa );
+}
+
+// グラデーションの色(不透明度を掛けた値で混ぜる。CSS と同じ)
+float4 gradient_color( vs_output input, float aa )
+{
+    const ByteAddressBuffer buffer = g_buffers[ g_ui.buffer ];
+    const uint base = g_ui.gradient_offset + input.colors.w * 8;
+    const uint count = input.colors.y & ne::shader::ui_gradient_count_mask;
+    const uint shape = ( input.colors.y >> ne::shader::ui_gradient_shape_shift ) & 0xFFu;
+    const bool repeats = ( input.colors.y & ne::shader::ui_gradient_repeats ) != 0;
+    const ne::shader::ui_gradient_stop first = buffer.Load<ne::shader::ui_gradient_stop>( base );
+    const ne::shader::ui_gradient_stop last = buffer.Load<ne::shader::ui_gradient_stop>( base + ( count - 1 ) * sizeof( ne::shader::ui_gradient_stop ) );
+    const float2 at = ne::shader::gradient::parameter( shape, input.pixel, input.extra );
+    const float width = at.y * aa;
+    const float start = repeats ? first.position : 0.0f;
+    const float period = repeats ? last.position - first.position : 1.0f;
+    const float t = repeats ? ne::shader::gradient::wrap( at.x, start, period ) : at.x;
+
+    const float4 first_color = premultiply( unpack_color( first.color ) );
+    float4 color = first_color;
+    float before = first.position;
+    for( uint i = 1; i < count; ++i )
+    {
+        const ne::shader::ui_gradient_stop s = buffer.Load<ne::shader::ui_gradient_stop>( base + i * sizeof( ne::shader::ui_gradient_stop ) );
+        color = lerp( color, premultiply( unpack_color( s.color ) ), ne::shader::gradient::blend( t, before, s.position, width ) );
+        before = s.position;
+    }
+    if( repeats || shape == ne::shader::gradient::shape_conic )
+    {
+        // 1 周・1 回の終わりと始まりの継ぎ目
+        const float4 last_color = premultiply( unpack_color( last.color ) );
+        color = lerp( last_color, color, ne::shader::gradient::blend( t, start, start, width ) );
+        color = lerp( color, first_color, ne::shader::gradient::blend( t, start + period, start + period, width ) );
+    }
+    return color;
 }
 
 // 3D 空間の板: 物の陰なら消す・薄くする割合(1 は陰でない)
@@ -596,8 +730,8 @@ float4 ui_ps( vs_output input ) : SV_Target0
     }
     else if( input.kind == ne::shader::ui_kind_line )
     {
-        const float d = line_distance( input.pixel, input.extra.xy, input.extra.zw, input.border_width, uint( input.radii.x ), uint( input.radii.y ),
-                                       input.radii.z, input.radii.w, asfloat( input.colors.y ) );
+        const ne::shader::ui_line l = ne::shader::ui_line_of( primitive_of( input ) );
+        const float d = line_distance( input.pixel, l.from, l.to, l.half_width, l.start_cap, l.end_cap, l.dash, l.gap, l.phase );
         color = premultiply( unpack_color( input.colors.x ) ) * coverage( d, aa );
     }
     else if( input.kind == ne::shader::ui_kind_plot )
@@ -608,25 +742,47 @@ float4 ui_ps( vs_output input ) : SV_Target0
     {
         color = bezier_color( input, aa );
     }
+    else if( input.kind == ne::shader::ui_kind_nine_slice )
+    {
+        color = nine_slice_color( input, p, half_size, pixel_dx, pixel_dy, aa );
+    }
     else if( input.kind == ne::shader::ui_kind_shadow )
     {
-        color = premultiply( unpack_color( input.colors.x ) ) * rounded_rect_shadow( p, half_size, input.radii, input.border_width, aa );
+        color = shadow_color( input, p, half_size, false, aa );
+    }
+    else if( input.kind == ne::shader::ui_kind_inset_shadow )
+    {
+        color = shadow_color( input, p, half_size, true, aa );
+    }
+    else if( input.kind == ne::shader::ui_kind_backdrop )
+    {
+        color = backdrop_color( input, p, half_size, aa );
     }
     else
     {
         float4 fill = premultiply( unpack_color( input.colors.x ) );
         if( input.kind == ne::shader::ui_kind_gradient )
         {
-            const float2 axis = input.extra.zw - input.extra.xy;
-            const float t = saturate( dot( input.pixel - input.extra.xy, axis ) / max( dot( axis, axis ), 1e-6f ) );
-            fill = lerp( fill, premultiply( unpack_color( input.colors.y ) ), t );   // 不透明度を掛けた値で補間する(CSS と同じ)
+            fill = gradient_color( input, aa );
         }
         else if( input.kind == ne::shader::ui_kind_image )
         {
-            float4 texel = g_textures[ input.colors.w ].SampleGrad( g_linear_clamp, uv, uv_dx, uv_dy );
-            texel.rgb = ne_linear_to_srgb( saturate( texel.rgb ) );
-            const float4 tint = unpack_color( input.colors.x );
-            fill = premultiply( texel * tint );
+            Texture2D image = g_textures[ input.colors.w ];
+            const uint repeats = input.colors.y;
+            if( repeats == 0 )
+            {
+                fill = tinted_texel( image.SampleGrad( g_linear_clamp, uv, uv_dx, uv_dy ), input.colors.x );
+            }
+            else
+            {
+                // 繰り返さない向きは、反対の端の色が混ざらないように端の半分の点で止める
+                float2 dimensions;
+                image.GetDimensions( dimensions.x, dimensions.y );
+                const float2 half_texel = 0.5f / dimensions;
+                const float2 inside = clamp( uv, half_texel, 1.0f - half_texel );
+                const float2 at = float2( ( repeats & ne::shader::ui_repeat_x ) != 0 ? uv.x : inside.x, ( repeats & ne::shader::ui_repeat_y ) != 0 ? uv.y : inside.y );
+                fill = tinted_texel( image.SampleGrad( g_linear_wrap, at, uv_dx, uv_dy ), input.colors.x );
+            }
         }
 
         const float outer = coverage( rounded_rect_distance( p, half_size, input.radii ), aa );

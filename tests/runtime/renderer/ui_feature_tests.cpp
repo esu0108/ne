@@ -64,6 +64,43 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: UI を出力の後に1回のイン�
     CHECK( found );
 }
 
+TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: 後ろをぼかす図形の前で区切り、そこまでのバックバッファを読んでぼかしてから続きを描く" )
+{
+    const auto pipeline = create_pipeline( std::string( default_pipeline ) + "after_output ui ne.ui\ncompose compose ne.compose\n" );
+    ui::draw_list list;
+    const ui::box_style white{ .fill = ui::color::white() };
+    list.add_box( ui::rect::from_size( glm::vec2( 0 ), glm::vec2( 300, 20 ) ), white );
+    list.add_box( ui::rect::from_size( glm::vec2( 0, 30 ), glm::vec2( 300, 20 ) ), white );
+    list.add_backdrop( ui::rect::from_size( glm::vec2( 10 ), glm::vec2( 100, 40 ) ), { .blur = 8.0f } );   // 1/4 に縮める
+    list.add_box( ui::rect::from_size( glm::vec2( 10 ), glm::vec2( 100, 40 ) ), white );
+    list.add_backdrop( ui::rect::from_size( glm::vec2( 150, 10 ), glm::vec2( 100, 40 ) ), { .brightness = 0.5f } );   // ぼかさない
+    list.add_box( ui::rect::from_size( glm::vec2( 150, 10 ), glm::vec2( 100, 40 ) ), white );
+    list.add_box( ui::rect::from_size( glm::vec2( 160, 10 ), glm::vec2( 10, 10 ) ), white );
+    render( *pipeline, glm::vec3( 0, 5, 10 ), nullptr, &list );
+    INFO( fake.dump() );
+    CHECK( fake.has( "barrier BB rt->srv" ) );
+    CHECK( fake.has( "barrier BB srv->rt" ) );
+    CHECK( fake.has( "draw 4 x 3" ) );
+    CHECK( fake.count( "begin BB(load)(raw)" ) == 2 );
+    CHECK( fake.count( "draw 4 x 2" ) == 2 );   // 前の 2 つ、1 枚目の窓
+    // 2 つの窓は 1 回の区切りで: 縮小 2 つ(25x10 と 100x40)、ぼかし(横・縦)は 1 つ目だけ
+    CHECK( fake.find( "draw 4 x 2" ) < fake.find( "barrier BB rt->srv" ) );
+    CHECK( fake.count( "dispatch 4 2 1" ) == 3 );
+    CHECK( fake.count( "dispatch 13 5 1" ) == 1 );
+    CHECK( fake.find( "dispatch 13 5 1" ) < fake.find( "draw 4 x 3" ) );
+    CHECK( fake.errors.empty() );
+
+    // HDR10: バックバッファは読まず、シーンと ui_overlay から
+    rhi::swap_chain::impl& chain = swap_chain->internal();
+    chain.hdr = true;
+    chain.view_format = rhi::format::r10g10b10a2_unorm;
+    render( *pipeline, glm::vec3( 0, 5, 10 ), nullptr, &list );
+    INFO( fake.dump() );
+    CHECK_FALSE( fake.has( "barrier BB rt->srv" ) );
+    CHECK( fake.count( "dispatch 4 2 1" ) == 3 );
+    CHECK( fake.errors.empty() );
+}
+
 TEST_CASE_FIXTURE( renderer_fixture, "HDR10: UI は透明な ui_overlay に描き、ne.compose がシーンと合わせてバックバッファに書く" )
 {
     const auto pipeline = create_pipeline( std::string( default_pipeline ) + "after_output ui ne.ui\ncompose compose ne.compose\n" );
@@ -195,7 +232,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: 3D 空間の板は画面の UI よ�
     CHECK( fake.count( "draw 4" ) == 2 );
 }
 
-TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: グラフの列の表は、図形と切り抜きの表の続き(16 バイト境界)に書く" )
+TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: draw_list の表を draw_table の順に続けて(どれも 16 バイト境界から)書く" )
 {
     const auto pipeline = create_pipeline( std::string( default_pipeline ) + "after_output ui ne.ui\n" );
     ui::draw_list list;
@@ -209,14 +246,26 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: グラフの列の表は、図形�
     render( *pipeline, glm::vec3( 0, 5, 10 ), nullptr, &list );
     CHECK( fake.count( "draw 4" ) == 1 );   // 図形1つ
 
-    // 図形 80 バイト、切り抜き 64 バイト(0 番だけ)→ 列の表は 144 バイト目から
+    u64 size = 0;
+    for( const std::span<const std::byte> table : list.tables() )
+    {
+        size = ( size + table.size() + 15 ) / 16 * 16;
+    }
     bool found = false;
     for( const auto& [ handle, buffer ] : fake.buffers )
     {
-        if( buffer.name == "ne.ui.upload" && buffer.data.size() >= 144 + list.plot_columns().size_bytes() )
+        if( buffer.name != "ne.ui.upload" || buffer.data.size() < size )
         {
-            found |= std::memcmp( buffer.data.data() + 144, list.plot_columns().data(), list.plot_columns().size_bytes() ) == 0;
+            continue;
         }
+        bool same = true;
+        u64 offset = 0;
+        for( const std::span<const std::byte> table : list.tables() )
+        {
+            same = same && std::memcmp( buffer.data.data() + offset, table.data(), table.size() ) == 0;
+            offset = ( offset + table.size() + 15 ) / 16 * 16;
+        }
+        found |= same;
     }
     CHECK( found );
 }
@@ -345,7 +394,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: テクスチャ(sRGB)の描く先�
     REQUIRE_MESSAGE( drawn, ( drawn ? std::string() : drawn.error().message ) );
     INFO( fake.dump() );
     CHECK( fake.has( "draw 4" ) );            // 図形 1 つ
-    CHECK_FALSE( fake.has( "(raw)" ) );       // 変換しないビューを使わない(使うとグラフの構築に失敗していた)
+    CHECK_FALSE( fake.has( "(raw)" ) );       // 変換しないビューを使わない(使うとグラフの構築に失敗する)
     const auto ui_constants = [ & ] {
         const auto found = fake.last_constants.find( "ne.ui" );
         REQUIRE( found != fake.last_constants.end() );

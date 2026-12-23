@@ -1,10 +1,10 @@
 #pragma once
 
-// UI の文字の翻訳: .nui に "@キー" と書いた文字の要素を、表(text_lookup)の今の言語の文字にする。
+// UI の文字の翻訳: .nui に "@キー" と書いた文字の要素とツールチップ(tooltip 属性)を、表(text_lookup)の今の言語の文字にする。
 //
 //   ui::string_table strings;   // または editor::text_catalog(ツールのテキスト)
 //   ui::document_localizer localizer( doc, strings );
-//   localizer.apply( instance.root() );   // 作った要素のうち "@" で始まる文字の要素を覚えて訳す
+//   localizer.apply( instance.root() );   // 作った要素のうち "@" で始まる文字とツールチップを覚えて訳す
 //   localizer.refresh();                  // 毎フレーム: 表の version() が変わったら書き直す
 //
 // - "@@" で始まる文字は、先頭の "@" を 1 つ外してそのまま出す("@" そのものを出す)
@@ -39,7 +39,7 @@ namespace ne::ui
     public:
         document_localizer( document& doc, const text_lookup& texts ) : m_doc( doc ), m_texts( texts ) {}
 
-        // root と子孫の文字の要素のうち、"@" で始まるもの(.nui に書いたまま)を覚え、訳す。消えた要素は忘れる
+        // root と子孫の文字の要素とツールチップのうち、"@" で始まるもの(.nui に書いたまま)を覚え、訳す。消えた要素は忘れる
         void apply( node root );
         // 表が変わっていれば(text_lookup::version())、覚えた要素を書き直す。毎フレーム呼んでよい
         void refresh();
@@ -48,16 +48,27 @@ namespace ne::ui
         std::size_t size() const noexcept { return m_entries.size(); }
         // 表に無いキー(要素とキー。apply() / refresh() の時点)
         std::vector<std::pair<node, std::string>> missing() const;
-        std::optional<std::string_view> key_of( node n ) const noexcept;   // 覚えた要素のキー(無ければ無し)
+        std::optional<std::string_view> key_of( node n ) const noexcept;   // 覚えた文字の要素のキー(無ければ無し。ツールチップのキーは含まない)
 
     private:
+        // 要素のうち訳す所
+        enum class part : u8
+        {
+            text,
+            tooltip,
+        };
         struct entry
         {
             node target;
+            part where = part::text;
             std::string key;
             bool found = false;
         };
         void collect( node n );
+        void collect( node n, part where );
+        const std::string& written( node n, part where ) const noexcept;
+        void replace( node n, part where, std::string_view text );
+        const entry* find( node n, part where ) const noexcept;
         void write( entry& e );
 
         document& m_doc;

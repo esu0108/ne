@@ -419,7 +419,7 @@ TEST_CASE_FIXTURE( field_fixture, "world_ui: 板の入力フィールドは光�
     CHECK( field_view.field->text() == "abcXY" );
 }
 
-TEST_CASE_FIXTURE( field_fixture, "world_ui::text_input_area: キャレットを画面へコピーした四角(正面・斜めの板)" )
+TEST_CASE_FIXTURE( field_fixture, "world_ui::text_input_area: キャレットを画面に投影した四角(正面・斜めの板)" )
 {
     float angle = 0.0f;
     SUBCASE( "正面" ) {}

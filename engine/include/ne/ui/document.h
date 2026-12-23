@@ -7,13 +7,13 @@
 // - 文字の要素は ui::text_system で並べ、幅が変わったときだけ並べ直す(中身の大きさを求めるときと、最後の幅の2つを覚える)。
 //   シェーピングは要素ごとに覚え(ui::shaped_text)、幅だけ変わったときは折り返しだけやり直す。
 // - 状態・クラスが変わると、スタイルシートの規則がそれに依る範囲(自分・子・子孫。style_dependencies)だけスタイルを計算し直す。
-// - paint() は木を順にたどって draw_list に図形を足す(要素の順 = 描く順。overflow が hidden / scroll なら切り抜く)。
+// - paint() は木を順にたどって draw_list に図形を足す(要素の順 = 描く順。z-index で兄弟の中の順を変えられる。overflow が hidden / scroll なら切り抜く)。
 //   前の paint() の命令を覚えておき、描く中身も置かれ方も変わらない部分木はその命令をコピーする(何も変わらなければすべてコピーする)。
 //   切り抜き・変形の中の draw_list へは使い回さずに描く。
 //
 // スレッド: ゲームスレッドで使う。描画スレッドへは paint() した draw_list を渡す。
 // レイアウトは CSS の Flexbox(逆向き・折り返し・align-content を含む)と Grid(grid_template_columns / rows のトラック)。
-// 対象外: order、aspect-ratio、文字の向き。
+// 対象外: order、文字の向き。
 
 #include "ne/core/math.h"
 #include "ne/core/types.h"
@@ -101,6 +101,7 @@ namespace ne::ui
     //   menu_bar・context_menu: ui_root のレイヤーに自分で載るので、interaction でなく ui_root(とレイヤー)を受け取り、そのレイヤーの interaction から読む
     //     (どの interaction かは ui_root が決める。process() に引数が無いのは同じ)。
     //   title_bar: 自分の document と interaction を持つコンテナなので、入力そのものを begin_frame() に渡す(中のウィジェットは input() で作る)。
+    //   tooltip: document に 1 つで、ルートに出すので parent を受け取らない。progress_bar: 見せるだけなので interaction も process() も無い。
     //   virtual_list・virtual_grid: 入力を読まず並べるだけなので interaction を持たない。update( focus ) にフォーカスの要素だけを渡す。
     //
     // document の更新に加わるウィジェット(text_field、virtual_list、context_menu など)。document::add_component() で登録し、
@@ -198,6 +199,9 @@ namespace ne::ui
 
         // 状態(ui::state_bit)。hover / pressed / focus / focus_visible は ui::interaction が付ける
         void set_state( node n, state_flags flags, bool on );
+        // 使えるか(state_bit::disabled = .nss の :disabled が付いていない)
+        bool enabled( node n ) const noexcept { return ( state( n ) & state_bit::disabled ) == 0; }
+        void set_enabled( node n, bool on ) { set_state( n, state_bit::disabled, !on ); }
         // 次のスタイルの計算ではトランジションせず、すぐに行き先の値にする(途中のものも止める)。
         // 要素を別の物として使い回すとき(ui::virtual_grid のセルなど)、前の物の色から動き出さないように
         void skip_transitions( node n );
@@ -213,15 +217,19 @@ namespace ne::ui
         // リッチテキスト(ne/ui/rich_text.h)。範囲のスタイルは、要素のスタイルに、<span class> の規則(span を文字の要素の子とみなして
         // 合わせる。状態は文字の要素のもの)、タグのスタイルの順に重ねる。読めないタグはログに出してそのまま文字にする
         void set_rich_text( node n, std::string_view markup );
+        // .nui のタグの間に書いたままの文字(空白・改行と &lt; などを含む)にする。空白と改行の扱いは white-space が決める(markup が使う)
+        void set_markup_text( node n, std::string_view raw, bool rich );
         const std::string& text( node n ) const noexcept;   // 要素の文字列(タグを除いたもの)
-        // 文の中の画像(<img=名前>)。size は論理ピクセル(0 なら字の大きさの正方形)。登録の無い名前は場所だけ空ける
+        // 名前で使う画像を登録する: 文の中の画像(<img=名前>)、.nui の <image>、.nss の url( 名前 )(背景の画像・枠の画像)。
+        // size は論理ピクセル(文の中では、0 なら字の大きさの正方形)。登録の無い名前は、文の中では場所だけ空け、背景・枠では描かない
         void set_inline_image( std::string_view name, u32 texture, glm::vec2 size = glm::vec2( 0.0f ) );
         struct inline_image
         {
-            std::string name;
+            image_name name;
             u32 texture = shader::invalid_index;
             glm::vec2 size = glm::vec2( 0.0f );
         };
+        const inline_image* find_inline_image( image_name name ) const noexcept;
         const inline_image* find_inline_image( std::string_view name ) const noexcept;   // 名前の画像(登録が無ければ nullptr)
         void set_text_content( node n, const text_content& content );
         // 文字の要素のスタイル(スタイルシートを重ねた後。直前の update() の結果)。文字の要素でなければ nullptr
@@ -235,6 +243,11 @@ namespace ne::ui
         void set_language( node n, std::string_view tag );
         const std::string& language( node n ) const noexcept;   // 要素に付けた言語(先祖のものは含まない)
         std::string_view effective_language( node n ) const noexcept;   // 文字を並べるときに使うもの(先祖から受け継いだものを含む)
+
+        // 要素の説明(.nui の tooltip 属性)。出すのは ui::tooltip(ne/ui/tooltip.h)で、document は文字を持つだけ。空なら無し。
+        // 当たり判定の無い要素には出ない(文字の要素は visual_style::hit_testable を true にする)
+        void set_tooltip( node n, std::string_view text );
+        const std::string& tooltip( node n ) const noexcept;   // 要素に付けたもの(先祖のものは含まない)
 
         // overflow::scroll の要素の中身をずらす量(論理ピクセル。0 〜 中身の大きさ - 内側の大きさ に収める)
         void set_scroll( node n, glm::vec2 offset );
@@ -315,6 +328,12 @@ namespace ne::ui
         void unlink( u32 index );
         void destroy_subtree( u32 index );
         void mark_dirty( u32 index );   // 並べ直す(先祖も)
+        // 文字の中身を替えて、変わったら並べ直す(markup に書いたままの文字は変えない)
+        void replace_text( u32 index, std::string_view content );
+        void replace_rich_text( u32 index, std::string_view markup );
+        void show_markup_text( u32 index, white_space_collapse collapse );
+        template <class F>
+        void visit_children( const node_data& n, bool front_first, F&& visit ) const;   // 子を描く順に(document_nodes.h)
         void touch_paint( u32 index ) noexcept;   // 描く中身が変わった(先祖も。次の paint() で前の命令を使わない)
         void layout_pass( glm::vec2 viewport, float factor );   // スタイル・トランジション・アニメーションを進めて並べる(update() の1回分)
 
@@ -336,6 +355,7 @@ namespace ne::ui
         void restyle_from_top( u32 index );   // マークの付いた先祖から順に
         void restyle_node( u32 index );
         computed_style cascade( u32 index ) const;
+        glm::vec2 logical_viewport() const noexcept { return m_scale > 0.0f ? m_viewport / m_scale : glm::vec2( 0.0f ); }   // vw・vh の基準
         bool styles_cascade() const noexcept { return !m_sheets.empty() || m_inline_styles; }   // 規則か直接書いた宣言がある
         bool apply_text_content( u32 index, const text_content& content );
         void resolve_span_formats( u32 index, const text_content& content );
@@ -353,8 +373,10 @@ namespace ne::ui
         void relayout_texts_in( u32 index );   // index と子孫の文字の要素を並べ直す
 
         // 動き(document_motion.cpp)
-        void start_transitions( u32 index, const visual_style& to_visual, std::span<const transition_spec> specs );
-        void hold_transitioning_values( u32 index, visual_style& paint_style );
+        void start_transitions( u32 index, const layout_style& to_layout, const visual_style& to_visual, std::span<const transition_spec> specs );
+        void hold_transitioning_values( u32 index, layout_style& box_style, visual_style& paint_style );
+        void mark_appearing( u32 index );   // 見えるようになった要素の子孫のうち、この後計算し直すものに付ける
+        void measure_transition_targets();   // 大きさのトランジションの行き先を、並べて求める
         void advance_transitions();
         void update_animations( u32 index, std::span<const animation_spec> specs );
         void advance_animations();
@@ -380,9 +402,11 @@ namespace ne::ui
         std::vector<u32> m_restyle;          // スタイルを計算し直す要素
         std::vector<u32> m_class_scratch;    // set_classes() の作業用(毎回確保しない)
         std::vector<u32> m_restyle_chain;    // restyle_from_top() の作業用
+        bool m_viewport_styles = false;      // vw・vh を使った要素がある(画面の大きさが変わったら計算し直す)
         bool m_inline_styles = false;        // set_inline_style() を使った
         bool m_parent_dependents = false;    // 受け継がない項目を inherit で書いた要素がある(親が変わったら子を計算し直す)
 
+        bool m_unmeasured_transitions = false;   // 行き先の大きさをまだ求めていないトランジションがある
         std::vector<u32> m_animating;        // トランジションの途中の要素
         std::vector<u32> m_keyframed;        // キーフレームのアニメーションを持つ要素
         bool m_running_animations = false;   // 終わっていないアニメーションがある

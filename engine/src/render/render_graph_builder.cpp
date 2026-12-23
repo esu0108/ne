@@ -35,6 +35,11 @@ namespace ne::render
 
     u32 rg_context::bindless( rg_texture graph_texture ) const noexcept
     {
+        const bool known = m_graph.m_impl->valid( render_graph::impl::resource_kind::texture, graph_texture.index );
+        if( const rhi::swap_chain* back_buffer = known ? m_graph.m_impl->m_resources[ graph_texture.index ].back_buffer : nullptr )
+        {
+            return back_buffer->bindless_index();
+        }
         const rhi::texture_handle handle = this->texture( graph_texture );
         return handle ? m_device.bindless_index( handle ) : rhi::invalid_bindless_index;
     }

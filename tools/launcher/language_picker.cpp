@@ -121,8 +121,8 @@ namespace launcher
         const bool above = room_below < preferred_room && room_above > room_below;
         const float max_height = above ? room_above : room_below;
         // 上に置くときは下端をボタンに合わせる(一覧の高さによらないので、開いたフレームから正しい位置に出る)
-        const ui::edges inset = above ? ui::edges{ left, 0.0f, 0.0f, screen.y - ( button.min.y / scale - popup_gap ) }
-                                      : ui::edges{ left, button.max.y / scale + popup_gap, 0.0f, 0.0f };
+        const ui::offset_edges inset = above ? ui::offset_edges{ left, 0.0f, 0.0f, screen.y - ( button.min.y / scale - popup_gap ) }
+                                             : ui::offset_edges{ left, button.max.y / scale + popup_gap, 0.0f, 0.0f };
 
         const ui::layout_style& now = m_popup_doc.layout( m_popup );
         if( now.inset != inset || now.inset_specified.bottom != above || now.width != ui::length::px( width ) || now.max_height != ui::length::px( max_height ) )

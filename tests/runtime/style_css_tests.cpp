@@ -233,14 +233,20 @@ TEST_CASE_FIXTURE( css_fixture, "知らせ: CSS では書けるが nss では対
         CHECK( mentions( r, unsupported_prefix ) );
     };
     check_unsupported( ".a { padding: 1.5ex; }", "ex" );
-    check_unsupported( ".a { width: 50vw; }", "vw" );
+    check_unsupported( ".a { width: 50dvw; }", "dvw" );
+    check_unsupported( "@keyframes k { from { translate: 50vw 0; } }", "画面の大きさ" );
     check_unsupported( ".a { margin: 10%; }", "%" );
     check_unsupported( ".a { padding: revert; }", "revert" );
     check_unsupported( ".a { display: block; }", "flex か grid" );
     check_unsupported( ".a { position: fixed; }", "fixed" );
-    check_unsupported( ".a { width: calc( 100% - 4px ); }", "calc" );
+    check_unsupported( ".a { width: calc( 100% -4px ); }", "calc" );        // 符号の後に空白が無い
+    check_unsupported( ".a { width: min( 50%, 100% - 20px ); }", "min" );    // 割合を含むものどうし
+    check_unsupported( ".a { left: min( 50%, 20px ); }", "min" );
+    check_unsupported( ".a { padding: calc( 10% + 2px ); }", "calc" );
+    check_unsupported( ".a { width: round( 10px, 3px ); }", "round" );
+    check_unsupported( ".a { min-width: max-content; }", "max-content" );
     check_unsupported( ".a { color: currentColor; }", "currentColor" );
-    check_unsupported( ".a { z-index: 2; }", "z-index" );
+    check_unsupported( ".a { word-spacing: 2px; }", "word-spacing" );
     check_unsupported( ".a { --gap: 4px; }", "$名前" );
     check_unsupported( ".a::before { opacity: 1; }", "::before" );
     check_unsupported( ".a:first-child { opacity: 1; }", ":first-child" );
@@ -300,11 +306,11 @@ TEST_CASE_FIXTURE( css_fixture, "transition: 順不同、時間は 1 つ目が�
 
 TEST_CASE_FIXTURE( css_fixture, "transition: 動かせない・知らない項目の組はその組だけ捨て、残りを使う(CSS と同じ)" )
 {
-    style_parse_result r = load( ".a { transition: width 0.2s, opacity 0.3s; }" );
+    style_parse_result r = load( ".a { transition: font-size 0.2s, opacity 0.3s; }" );
     REQUIRE( sheet.at( 0 ).patch.transitions().size() == 1 );
     CHECK( sheet.at( 0 ).patch.transitions()[ 0 ].property == style_property::opacity );
     CHECK( r.unsupported == 1 );
-    CHECK( mentions( r, "width のトランジション" ) );
+    CHECK( mentions( r, "font-size のトランジション" ) );
 
     r = load( ".a { transition: opacty 1s, transform 1s; }" );
     REQUIRE( sheet.at( 0 ).patch.transitions().size() == 1 );
@@ -383,7 +389,7 @@ TEST_CASE_FIXTURE( css_fixture, "font: [太さ] 大きさ[/行の高さ] 系統�
     CHECK( c->line_height == 1.5f );
     CHECK( c->family == "Noto Sans" );
 
-    const style_parse_result r = load( ".x { line-height: 2; font-weight: 300; font: italic 1rem title; }" );
+    const style_parse_result r = load( ".x { line-height: 2; font-weight: 300; font: small-caps 1rem title; }" );
     update();
     c = doc.text_settings( t );
     CHECK( c->size == 16.0f );
@@ -391,7 +397,7 @@ TEST_CASE_FIXTURE( css_fixture, "font: [太さ] 大きさ[/行の高さ] 系統�
     CHECK( c->line_height == text_content{}.line_height );
     CHECK( c->family == "title" );
     CHECK( r.unsupported == 1 );
-    CHECK( mentions( r, "italic" ) );
+    CHECK( mentions( r, "small-caps" ) );
 
     CHECK( load( ".x { font: small serif; }" ).unsupported == 1 );
 }
@@ -488,57 +494,133 @@ TEST_CASE( "色: 名前の色・hsl()・rgb() の空白区切りと / の不透�
 
 // --- 7. 影とグラデーション ---
 
-TEST_CASE_FIXTURE( css_fixture, "box-shadow: ぼかしの省略・色を先に。inset と 2 つ目からは対応していないと知らせる" )
+TEST_CASE_FIXTURE( css_fixture, "box-shadow: ぼかしの省略・色を先に・inset・複数" )
 {
     const node a = styled( "box-shadow: 0 2px #000;" );
     CHECK( last.messages.empty() );
-    REQUIRE( doc.visual( a ).shadow );
-    CHECK( doc.visual( a ).shadow->offset == glm::vec2( 0.0f, 2.0f ) );
-    CHECK( doc.visual( a ).shadow->blur == 0.0f );
+    REQUIRE( doc.visual( a ).shadows.size() == 1 );
+    CHECK( doc.visual( a ).shadows[ 0 ].offset == glm::vec2( 0.0f, 2.0f ) );
+    CHECK( doc.visual( a ).shadows[ 0 ].blur == 0.0f );
+    CHECK_FALSE( doc.visual( a ).shadows[ 0 ].inset );
 
     const node b = styled( "box-shadow: #ff0000 1px 2px 3px 4px;" );
     CHECK( last.messages.empty() );
-    REQUIRE( doc.visual( b ).shadow );
-    CHECK( doc.visual( b ).shadow->shadow == color::rgb( 0xff0000 ) );
-    CHECK( doc.visual( b ).shadow->spread == 4.0f );
+    REQUIRE( doc.visual( b ).shadows.size() == 1 );
+    CHECK( doc.visual( b ).shadows[ 0 ].shadow == color::rgb( 0xff0000 ) );
+    CHECK( doc.visual( b ).shadows[ 0 ].spread == 4.0f );
 
-    const node c = styled( "box-shadow: inset 0 1px red;" );
-    CHECK( last.unsupported == 1 );
-    CHECK_FALSE( doc.visual( c ).shadow );
+    const node c = styled( "box-shadow: inset 0 1px red, 0 4px 8px rgba( 0, 0, 255, 0.5 ), 1px 2px blue inset;" );
+    CHECK( last.messages.empty() );
+    REQUIRE( doc.visual( c ).shadows.size() == 3 );
+    CHECK( doc.visual( c ).shadows[ 0 ].inset );
+    CHECK_FALSE( doc.visual( c ).shadows[ 1 ].inset );
+    CHECK( doc.visual( c ).shadows[ 1 ].blur == 8.0f );
+    CHECK( doc.visual( c ).shadows[ 2 ].inset );
+    CHECK( doc.visual( c ).shadows[ 2 ].shadow == color::rgb( 0x0000ff ) );
 
-    const node d = styled( "box-shadow: 0 1px red, 0 4px 8px blue;" );
-    CHECK( last.unsupported == 1 );
-    REQUIRE( doc.visual( d ).shadow );
-    CHECK( doc.visual( d ).shadow->shadow == color::rgb( 0xff0000 ) );   // 最初の 1 つ
-
+    CHECK( doc.visual( styled( "box-shadow: 0 1px red; box-shadow: none;" ) ).shadows.empty() );
     styled( "box-shadow: 0 2px 4px;" );
     CHECK( last.unsupported == 1 );
     CHECK( mentions( last, "currentColor" ) );
-    styled( "box-shadow: 0 2px 4px 1px 3px red;" );
-    CHECK( last.unsupported == 0 );
-    CHECK( last.errors == 1 );
+    for( const char* wrong : { "0 2px 4px 1px 3px red", "0 red 2px", "0 2px -1px red", "inset inset 0 1px red", "0 1px red, none", "0 1px red," } )
+    {
+        CAPTURE( wrong );
+        styled( std::string( "box-shadow: " ) + wrong + ";" );
+        CHECK( last.unsupported == 0 );
+        CHECK( last.errors == 1 );
+    }
 }
 
-TEST_CASE_FIXTURE( css_fixture, "linear-gradient: to 辺・角度の単位・向きの省略(上から下)。3 色以上は対応していない" )
+TEST_CASE_FIXTURE( css_fixture, "linear-gradient: to 辺・角度の単位・向きの省略(上から下)・色の位置" )
 {
-    const auto angle_of = [ & ]( std::string_view value ) {
-        const node n = styled( std::string( "background: linear-gradient( " ) + std::string( value ) + " );" );
+    const auto gradient = [ & ]( std::string_view value ) {
+        const node n = styled( std::string( "background: " ) + std::string( value ) + ";" );
+        CAPTURE( value );
         CHECK( last.messages.empty() );
-        return doc.visual( n ).background.gradient ? doc.visual( n ).background.gradient->angle : -1.0f;
+        REQUIRE( doc.visual( n ).background.gradient );
+        return *doc.visual( n ).background.gradient;
     };
+    const auto angle_of = [ & ]( std::string_view value ) { return gradient( std::string( "linear-gradient( " ) + std::string( value ) + " )" ).angle; };
     CHECK( angle_of( "to right, red, blue" ) == doctest::Approx( 90.0f ) );
     CHECK( angle_of( "to top, red, blue" ) == doctest::Approx( 0.0f ) );
     CHECK( angle_of( "to bottom left, red, blue" ) == doctest::Approx( 225.0f ) );
     CHECK( angle_of( "0.25turn, red, blue" ) == doctest::Approx( 90.0f ) );
     CHECK( angle_of( "45deg, red, blue" ) == doctest::Approx( 45.0f ) );
     CHECK( angle_of( "red, blue" ) == doctest::Approx( 180.0f ) );
+    CHECK( gradient( "linear-gradient( to bottom left, red, blue )" ).corner == glm::vec2( -1.0f, 1.0f ) );
+    CHECK( gradient( "linear-gradient( to left, red, blue )" ).corner == glm::vec2( 0.0f ) );
 
-    styled( "background: linear-gradient( red, green, blue );" );
-    CHECK( last.unsupported == 1 );
-    styled( "background: radial-gradient( red, blue );" );
-    CHECK( last.unsupported == 1 );
+    const gradient_style g = gradient( "repeating-linear-gradient( 45deg, red 0 10px, 25% blue, green 20px 50% )" );
+    CHECK( g.repeating );
+    REQUIRE( g.stops.size() == 5 );
+    CHECK( g.stops[ 0 ].fill == color::rgb( 0xff0000 ) );
+    CHECK( g.stops[ 0 ].position == offset_length( 0.0f ) );
+    CHECK( g.stops[ 1 ].fill == color::rgb( 0xff0000 ) );
+    CHECK( g.stops[ 1 ].position == offset_length( 10.0f ) );
+    CHECK( g.stops[ 2 ].position == offset_length::percent( 25.0f ) );
+    CHECK( g.stops[ 4 ].position == offset_length::percent( 50.0f ) );
+    CHECK_FALSE( gradient( "linear-gradient( red, blue, green )" ).stops[ 1 ].position );
+
     const node cleared = styled( "background: red; background: none;" );
     CHECK( doc.visual( cleared ).background.fill == color::transparent() );
+}
+
+TEST_CASE_FIXTURE( css_fixture, "radial-gradient・conic-gradient: 形・大きさ・位置・始まりの向き。読めない書き方は知らせる" )
+{
+    using shape = gradient_style::shape;
+    using extent = gradient_style::extent;
+    const auto gradient = [ & ]( std::string_view value ) {
+        const node n = styled( std::string( "background-image: " ) + std::string( value ) + ";" );
+        CAPTURE( value );
+        CHECK( last.messages.empty() );
+        REQUIRE( doc.visual( n ).background.gradient );
+        return *doc.visual( n ).background.gradient;
+    };
+    gradient_style g = gradient( "radial-gradient( red, blue )" );
+    CHECK( g.kind == shape::radial );
+    CHECK_FALSE( g.circle );
+    CHECK( g.size == extent::farthest_corner );
+    CHECK( g.center == offset_2d( offset_length::percent( 50.0f ), offset_length::percent( 50.0f ) ) );
+
+    g = gradient( "radial-gradient( closest-side circle at left 20px, red, blue )" );
+    CHECK( g.circle );
+    CHECK( g.size == extent::closest_side );
+    CHECK( g.center == offset_2d( offset_length::percent( 0.0f ), offset_length( 20.0f ) ) );
+
+    g = gradient( "radial-gradient( 40px at top, red, blue )" );
+    CHECK( g.circle );
+    CHECK( g.size == extent::lengths );
+    CHECK( g.radius.x == offset_length( 40.0f ) );
+    CHECK( g.center.y == offset_length::percent( 0.0f ) );
+
+    g = gradient( "radial-gradient( ellipse 40px 50%, red, blue )" );
+    CHECK_FALSE( g.circle );
+    CHECK( g.radius == offset_2d( offset_length( 40.0f ), offset_length::percent( 50.0f ) ) );
+
+    g = gradient( "repeating-conic-gradient( from 90deg at 25% 75%, red 0deg 45deg, blue 25% )" );
+    CHECK( g.kind == shape::conic );
+    CHECK( g.repeating );
+    CHECK( g.angle == doctest::Approx( 90.0f ) );
+    CHECK( g.center.x == offset_length::percent( 25.0f ) );
+    REQUIRE( g.stops.size() == 3 );
+    CHECK( g.stops[ 1 ].position->ratio == doctest::Approx( 12.5f ) );
+    CHECK( g.stops[ 2 ].position->ratio == doctest::Approx( 25.0f ) );
+    CHECK( gradient( "conic-gradient( red, blue )" ).angle == 0.0f );
+
+    for( const char* wrong : { "radial-gradient( red )", "radial-gradient( circle 10px 20px, red, blue )", "radial-gradient( 50%, red, blue )",
+                               "radial-gradient( ellipse 10px, red, blue )", "radial-gradient( -5px, red, blue )", "conic-gradient( 90deg, red, blue )",
+                               "conic-gradient( red 10px, blue )", "linear-gradient( to left right, red, blue )", "linear-gradient( to top top, red, blue )",
+                               "linear-gradient( red 1px 2px 3px, blue )", "linear-gradient( 45deg )", "gradient( red, blue )" } )
+    {
+        CAPTURE( wrong );
+        const node n = styled( std::string( "background: " ) + wrong + ";" );
+        CHECK( last.errors + last.unsupported == 1 );
+        CHECK_FALSE( doc.visual( n ).background.gradient );
+    }
+    styled( "background: linear-gradient( red, 30%, blue );" );
+    CHECK( last.unsupported == 1 );
+    styled( "background: linear-gradient( in oklab, red, blue );" );
+    CHECK( last.unsupported == 1 );
 }
 
 // --- 8. !important・initial・rem・:not()・:enabled・@font-face・セレクターの並び ---
@@ -658,4 +740,42 @@ TEST_CASE_FIXTURE( css_fixture, "@font-face: src は url( … ) と format() も
     CHECK( r.unsupported == 2 );
     REQUIRE( sheet.font_faces().size() == 1 );
     CHECK( sheet.font_faces()[ 0 ].source == "fonts/A.ttf" );
+}
+
+TEST_CASE_FIXTURE( css_fixture, "transition の名前: 動かせる項目はどれも宣言の名前で指せ、動かせない項目は指せない。省略形は書く項目すべて" )
+{
+    style_property_set reached;
+    for( const style_property_info& info : style_properties() )
+    {
+        load( ".a { transition: " + std::string( info.name ) + " 1s; }" );
+        if( sheet.size() != 0 )
+        {
+            for( const transition_spec& t : sheet.at( 0 ).patch.transitions() )
+            {
+                reached.insert( t.property );
+            }
+        }
+    }
+    for( u32 p = 0; p < style_property_count; ++p )
+    {
+        const auto property = static_cast<style_property>( p );
+        CAPTURE( style_property_name( property ) );
+        CHECK( reached.contains( property ) == is_animatable( property ) );
+    }
+    load( ".a { transition: border 1s; }" );
+    CHECK( sheet.at( 0 ).patch.transitions().size() == 8 );   // 4 辺の太さと色
+}
+
+TEST_CASE_FIXTURE( css_fixture, "padding・margin・inset は辺ごとの項目を書く: !important も辺ごとに勝つ" )
+{
+    const node n = styled( "padding: 4px !important; padding-left: 20px; inset: 1px 2px !important; left: 9px;" );
+    CHECK( last.messages.empty() );
+    CHECK( doc.layout( n ).padding == edges::all( 4.0f ) );
+    CHECK( doc.layout( n ).inset.left == offset_length( 2.0f ) );
+}
+
+TEST_CASE_FIXTURE( css_fixture, "割合を書ける項目では、ほかの書き間違いを「割合は対応していない」と知らせない" )
+{
+    CHECK_FALSE( mentions( load( ".a { font-size: 50% wrong; }" ), "の割合" ) );
+    CHECK( mentions( load( ".a { padding: 10%; }" ), "の割合" ) );
 }

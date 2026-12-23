@@ -91,6 +91,11 @@ namespace ne::ui::detail
     std::optional<float> parse_number( std::string_view s ) noexcept
     {
         s = trim( s );
+        if( is_math( s ) )
+        {
+            const auto m = parse_math( s );
+            return m && m->number ? std::optional<float>( m->value.value ) : std::nullopt;
+        }
         if( s.empty() )
         {
             return std::nullopt;
@@ -108,43 +113,77 @@ namespace ne::ui::detail
         return value;
     }
 
-    // --- 字の大きさに依る長さの基準 ---
+    // --- 字の大きさ・画面の大きさに依る長さの基準 ---
 
     namespace
     {
-        thread_local const font_lengths* t_font_lengths = nullptr;   // font_length_scope で置いたもの
-        thread_local bool t_font_relative = false;                   // scope の外で字の大きさに依る値を読んだ
+        thread_local const length_bases* t_length_bases = nullptr;   // length_base_scope で置いたもの
+        thread_local context_use t_context_relative;                 // scope の外で基準に依る値を読んだ
     }
 
-    font_length_scope::font_length_scope( const font_lengths& lengths ) noexcept : m_previous( t_font_lengths ), m_lengths( lengths )
+    length_base_scope::length_base_scope( const length_bases& lengths ) noexcept : m_previous( t_length_bases ), m_lengths( lengths )
     {
-        t_font_lengths = &m_lengths;
+        t_length_bases = &m_lengths;
     }
 
-    font_length_scope::~font_length_scope()
+    length_base_scope::~length_base_scope()
     {
-        t_font_lengths = m_previous;
+        t_length_bases = m_previous;
     }
 
-    font_lengths current_font_lengths() noexcept
+    length_bases current_length_bases( bool viewport ) noexcept
     {
-        if( t_font_lengths )
+        if( t_length_bases )
         {
-            return *t_font_lengths;
+            return *t_length_bases;
         }
-        t_font_relative = true;
+        t_context_relative = { .any = true, .viewport = t_context_relative.viewport || viewport };
         return {};
     }
 
-    bool take_font_relative() noexcept
+    context_use take_context_relative() noexcept
     {
-        return std::exchange( t_font_relative, false );
+        return std::exchange( t_context_relative, {} );
     }
 
-    // 数と単位(px は省略可。em・rem は current_font_lengths() の倍)
+    namespace
+    {
+        // 画面の大きさに依る単位(vw・vh・vmin・vmax)。その単位でなければ空、数が読めなければ中が空
+        std::optional<std::optional<float>> parse_viewport_length( std::string_view s ) noexcept
+        {
+            constexpr std::string_view units[] = { "vw", "vh", "vmin", "vmax" };
+            for( std::size_t i = 0; i < std::size( units ); ++i )
+            {
+                if( !iends_with( s, units[ i ] ) )
+                {
+                    continue;
+                }
+                const auto v = parse_number( s.substr( 0, s.size() - units[ i ].size() ) );
+                if( !v )
+                {
+                    return std::optional<float>();
+                }
+                const glm::vec2 viewport = current_length_bases( true ).viewport;
+                const float base = i == 0 ? viewport.x : i == 1 ? viewport.y : i == 2 ? std::min( viewport.x, viewport.y ) : std::max( viewport.x, viewport.y );
+                return std::optional<float>( *v * base * 0.01f );
+            }
+            return std::nullopt;
+        }
+    }
+
+    // 数と単位(px は省略可。em・rem・vw・vh などは current_length_bases() の倍)
     std::optional<float> parse_pixels( std::string_view s ) noexcept
     {
         s = trim( s );
+        if( is_math( s ) )
+        {
+            const auto m = parse_math( s );
+            return m && m->value.kind == length::unit::pixels ? std::optional<float>( m->value.value ) : std::nullopt;
+        }
+        if( const auto v = parse_viewport_length( s ) )
+        {
+            return *v;
+        }
         if( iends_with( s, "rem" ) || iends_with( s, "em" ) )
         {
             const bool root = iends_with( s, "rem" );
@@ -153,7 +192,7 @@ namespace ne::ui::detail
             {
                 return std::nullopt;
             }
-            const font_lengths lengths = current_font_lengths();
+            const length_bases lengths = current_length_bases();
             return *v * ( root ? lengths.rem : lengths.em );
         }
         if( iends_with( s, "px" ) )
@@ -170,6 +209,11 @@ namespace ne::ui::detail
         {
             return length::automatic();
         }
+        if( is_math( s ) )
+        {
+            const auto m = parse_math( s );
+            return m ? std::optional<length>( m->value ) : std::nullopt;
+        }
         if( s.ends_with( '%' ) )
         {
             const auto v = parse_number( s.substr( 0, s.size() - 1 ) );
@@ -177,6 +221,325 @@ namespace ne::ui::detail
         }
         const auto v = parse_pixels( s );
         return v ? std::optional<length>( length::px( *v ) ) : std::nullopt;
+    }
+
+    std::optional<length> parse_size( std::string_view s ) noexcept
+    {
+        constexpr std::pair<std::string_view, length> words[] = { { "fit-content", length::fit_content() },
+                                                                 { "min-content", length::min_content() },
+                                                                 { "max-content", length::max_content() } };
+        for( const auto& [ word, size ] : words )
+        {
+            if( iequals( trim( s ), word ) )
+            {
+                return size;
+            }
+        }
+        return parse_length( s );
+    }
+
+    // 位置は和(割合 + ピクセル)だけで、下限・上限は持てない
+    std::optional<offset_length> parse_offset( std::string_view s ) noexcept
+    {
+        const auto v = parse_length( s );
+        if( !v || v->is_auto() )
+        {
+            return std::nullopt;
+        }
+        if( v->kind != length::unit::percent )
+        {
+            return offset_length( v->value );
+        }
+        return v->low == -length::no_limit && v->high == length::no_limit ? std::optional<offset_length>( offset_length( v->offset, v->value ) ) : std::nullopt;
+    }
+
+    // --- 式 ---
+
+    namespace
+    {
+        constexpr std::string_view math_functions[] = { "calc", "min", "max", "clamp" };
+
+        // 式を読む。値は math_value(数・ピクセル・割合 + ピクセルを範囲に収めたもの)で、これで表せない組み合わせは読めない
+        class math_parser
+        {
+        public:
+            explicit math_parser( std::string_view s ) noexcept : m_text( s ) {}
+
+            std::optional<math_value> read_all()
+            {
+                const auto v = read_value();
+                skip_spaces();
+                return m_at == m_text.size() ? v : std::nullopt;
+            }
+
+        private:
+            static bool relative( const math_value& v ) noexcept { return v.value.kind == length::unit::percent; }
+            static bool bounded( const math_value& v ) noexcept { return v.value.low != -length::no_limit || v.value.high != length::no_limit; }
+
+            // 数とほかの長さを混ぜたら、数は px とみなす(nss では px を省ける)
+            static void unify( math_value& a, math_value& b ) noexcept
+            {
+                a.number = b.number = a.number && b.number;
+            }
+
+            static math_value scaled( math_value v, float k ) noexcept
+            {
+                length& l = v.value;
+                l.value *= k;
+                l.offset *= k;
+                const float low = l.low;
+                const float high = l.high;
+                l.low = k > 0.0f ? low * k : k < 0.0f ? high * k : -length::no_limit;
+                l.high = k > 0.0f ? high * k : k < 0.0f ? low * k : length::no_limit;
+                return v;
+            }
+
+            static std::optional<math_value> sum( math_value a, math_value b ) noexcept
+            {
+                unify( a, b );
+                if( !relative( a ) && relative( b ) )
+                {
+                    std::swap( a, b );
+                }
+                if( !relative( a ) )
+                {
+                    a.value.value += b.value.value;
+                    return a;
+                }
+                if( relative( b ) )
+                {
+                    if( bounded( a ) || bounded( b ) )
+                    {
+                        return std::nullopt;
+                    }
+                    a.value.value += b.value.value;
+                    a.value.offset += b.value.offset;
+                    return a;
+                }
+                const float pixels = b.value.value;
+                a.value.offset += pixels;
+                a.value.low += pixels;
+                a.value.high += pixels;
+                return a;
+            }
+
+            static std::optional<math_value> product( const math_value& a, const math_value& b ) noexcept
+            {
+                if( !a.number && !b.number )
+                {
+                    return std::nullopt;   // 長さ × 長さ
+                }
+                return a.number ? scaled( b, a.value.value ) : scaled( a, b.value.value );
+            }
+
+            // min( a, b )(larger なら max)。割合を含むのは片方だけ
+            static std::optional<math_value> extreme( math_value a, math_value b, bool larger ) noexcept
+            {
+                unify( a, b );
+                if( !relative( a ) && relative( b ) )
+                {
+                    std::swap( a, b );
+                }
+                if( relative( b ) )
+                {
+                    return std::nullopt;
+                }
+                const float limit = b.value.value;
+                const auto pick = [ & ]( float v ) { return larger ? std::max( v, limit ) : std::min( v, limit ); };
+                if( !relative( a ) )
+                {
+                    a.value.value = pick( a.value.value );
+                    return a;
+                }
+                // max( min( x, high ), low ) の形のまま: 上限の min は high と low の両方に、下限の max は low だけに効く
+                a.value.low = pick( a.value.low );
+                a.value.high = larger ? a.value.high : pick( a.value.high );
+                return a;
+            }
+
+            void skip_spaces() noexcept
+            {
+                while( m_at < m_text.size() && is_space( m_text[ m_at ] ) )
+                {
+                    ++m_at;
+                }
+            }
+            static bool is_space( char c ) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+            // 空白を飛ばして c があれば読む。無ければ空白も飛ばさない(続く + と - の前の空白を見るため)
+            bool take( char c ) noexcept
+            {
+                const std::size_t before = m_at;
+                skip_spaces();
+                if( m_at < m_text.size() && m_text[ m_at ] == c )
+                {
+                    ++m_at;
+                    return true;
+                }
+                m_at = before;
+                return false;
+            }
+
+            // + と - は、両側に空白が要る(CSS と同じ。10px -5px のような書き方を符号と間違えない)
+            std::optional<char> take_sign() noexcept
+            {
+                const std::size_t before = m_at;
+                skip_spaces();
+                if( m_at > before && m_at + 1 < m_text.size() && ( m_text[ m_at ] == '+' || m_text[ m_at ] == '-' ) && is_space( m_text[ m_at + 1 ] ) )
+                {
+                    return m_text[ m_at++ ];
+                }
+                m_at = before;
+                return std::nullopt;
+            }
+
+            std::optional<math_value> read_sum()
+            {
+                auto left = read_product();
+                while( left )
+                {
+                    const std::optional<char> sign = take_sign();
+                    if( !sign )
+                    {
+                        break;
+                    }
+                    const auto right = read_product();
+                    left = right ? sum( *left, *sign == '-' ? scaled( *right, -1.0f ) : *right ) : std::nullopt;
+                }
+                return left;
+            }
+
+            std::optional<math_value> read_product()
+            {
+                auto left = read_value();
+                while( left )
+                {
+                    const bool times = take( '*' );
+                    if( !times && !take( '/' ) )
+                    {
+                        break;
+                    }
+                    const auto right = read_value();
+                    if( !right )
+                    {
+                        return std::nullopt;
+                    }
+                    if( times )
+                    {
+                        left = product( *left, *right );
+                    }
+                    else
+                    {
+                        left = right->number && right->value.value != 0.0f ? std::optional( scaled( *left, 1.0f / right->value.value ) ) : std::nullopt;
+                    }
+                }
+                return left;
+            }
+
+            // 括弧・関数・数(と単位)
+            std::optional<math_value> read_value()
+            {
+                if( take( '(' ) )
+                {
+                    const auto v = read_nested();
+                    return v && take( ')' ) ? v : std::nullopt;
+                }
+                skip_spaces();
+                const std::size_t begin = m_at;
+                while( m_at < m_text.size() && !is_space( m_text[ m_at ] ) && std::string_view( "()*/," ).find( m_text[ m_at ] ) == std::string_view::npos )
+                {
+                    ++m_at;
+                }
+                const std::string_view word = m_text.substr( begin, m_at - begin );
+                if( m_at < m_text.size() && m_text[ m_at ] == '(' )
+                {
+                    ++m_at;
+                    return read_function( word );
+                }
+                if( word.ends_with( '%' ) )
+                {
+                    const auto v = parse_number( word.substr( 0, word.size() - 1 ) );
+                    return v ? std::optional( math_value{ .value = length::percent( *v ) } ) : std::nullopt;
+                }
+                if( const auto v = parse_number( word ) )
+                {
+                    return math_value{ .value = length::px( *v ), .number = true };
+                }
+                const auto v = parse_pixels( word );
+                return v ? std::optional( math_value{ .value = length::px( *v ) } ) : std::nullopt;
+            }
+
+            // 入れ子の深さを限る(壊れた長い入力で呼び出しが深くなりすぎないように)
+            std::optional<math_value> read_nested()
+            {
+                constexpr int max_depth = 32;
+                if( m_depth >= max_depth )
+                {
+                    return std::nullopt;
+                }
+                ++m_depth;
+                const auto v = read_sum();
+                --m_depth;
+                return v;
+            }
+
+            std::optional<math_value> read_function( std::string_view name )
+            {
+                std::vector<math_value> args;
+                do
+                {
+                    const auto v = read_nested();
+                    if( !v )
+                    {
+                        return std::nullopt;
+                    }
+                    args.push_back( *v );
+                } while( take( ',' ) );
+                if( !take( ')' ) )
+                {
+                    return std::nullopt;
+                }
+                if( iequals( name, "calc" ) )
+                {
+                    return args.size() == 1 ? std::optional( args[ 0 ] ) : std::nullopt;
+                }
+                if( iequals( name, "clamp" ) )   // clamp( 下限, 値, 上限 ) = max( 下限, min( 値, 上限 ) )
+                {
+                    const auto below = args.size() == 3 ? extreme( args[ 1 ], args[ 2 ], false ) : std::nullopt;
+                    return below ? extreme( *below, args[ 0 ], true ) : std::nullopt;
+                }
+                const bool larger = iequals( name, "max" );
+                if( !larger && !iequals( name, "min" ) )
+                {
+                    return std::nullopt;
+                }
+                std::optional<math_value> out = args[ 0 ];
+                for( std::size_t i = 1; i < args.size() && out; ++i )
+                {
+                    out = extreme( *out, args[ i ], larger );
+                }
+                return out;
+            }
+
+            std::string_view m_text;
+            std::size_t m_at = 0;
+            int m_depth = 0;
+        };
+    }
+
+    bool is_math( std::string_view s ) noexcept
+    {
+        s = trim( s );
+        if( !s.ends_with( ')' ) )
+        {
+            return false;
+        }
+        const std::string_view name = s.substr( 0, s.find( '(' ) );
+        return std::ranges::any_of( math_functions, [ & ]( std::string_view f ) { return iequals( f, name ); } );
+    }
+
+    std::optional<math_value> parse_math( std::string_view s ) noexcept
+    {
+        return math_parser( trim( s ) ).read_all();
     }
 
     std::optional<float> parse_seconds( std::string_view s ) noexcept
@@ -208,6 +571,27 @@ namespace ne::ui::detail
             return std::nullopt;
         }
         return split( s.substr( 1, s.size() - 2 ), ',' );
+    }
+
+    std::string unquote( std::string_view s )
+    {
+        s = trim( s );
+        if( s.size() >= 2 && ( s.front() == '"' || s.front() == '\'' ) && s.back() == s.front() )
+        {
+            s = s.substr( 1, s.size() - 2 );
+        }
+        return std::string( s );
+    }
+
+    std::optional<std::string> parse_url( std::string_view s )
+    {
+        const auto args = function_arguments( s, "url" );
+        if( !args || args->size() != 1 )
+        {
+            return std::nullopt;
+        }
+        std::string path = unquote( ( *args )[ 0 ] );
+        return path.empty() ? std::nullopt : std::optional<std::string>( std::move( path ) );
     }
 
     namespace
@@ -462,21 +846,9 @@ namespace ne::ui::detail
             }
             v[ i ] = *p;
         }
-        // 上 右 下 左 の番号
-        std::size_t top = 0, right = 0, bottom = 0, left = 0;
-        if( parts.size() >= 2 )
-        {
-            right = left = 1;
-        }
-        if( parts.size() >= 3 )
-        {
-            bottom = 2;
-        }
-        if( parts.size() == 4 )
-        {
-            left = 3;
-        }
-        return edges_value{ edges{ v[ left ], v[ top ], v[ right ], v[ bottom ] }, edge_flags{ a[ left ], a[ top ], a[ right ], a[ bottom ] } };
+        const edge_indices at = edge_indices::of( parts.size() );
+        return edges_value{ edges{ v[ at.left ], v[ at.top ], v[ at.right ], v[ at.bottom ] },
+                            edge_flags{ a[ at.left ], a[ at.top ], a[ at.right ], a[ at.bottom ] } };
     }
 
     std::optional<edges> parse_edges( std::string_view s ) noexcept
@@ -515,6 +887,17 @@ namespace ne::ui::detail
             return easing::cubic_bezier( v[ 0 ], v[ 1 ], v[ 2 ], v[ 3 ] );
         }
         return std::nullopt;
+    }
+
+    std::optional<float> parse_fraction( std::string_view s ) noexcept
+    {
+        s = trim( s );
+        if( s.ends_with( '%' ) )
+        {
+            const auto v = parse_number( s.substr( 0, s.size() - 1 ) );
+            return v ? std::optional<float>( *v / 100.0f ) : std::nullopt;
+        }
+        return parse_number( s );
     }
 
     std::optional<bool> parse_bool( std::string_view s ) noexcept

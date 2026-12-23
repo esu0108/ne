@@ -13,7 +13,7 @@ namespace ne
     {
         // 図形の種類(ui_primitive::kind)
         static const uint ui_kind_box = 0;        // 角丸の四角(単色。枠線つきも)
-        static const uint ui_kind_gradient = 1;   // 角丸の四角(2色の線形グラデーション)
+        static const uint ui_kind_gradient = 1;   // 角丸の四角(グラデーション。ne/interop/ui_gradient.h)
         static const uint ui_kind_image = 2;      // 角丸の四角に画像を貼る(color を掛ける)
         static const uint ui_kind_shadow = 3;     // 角丸の四角をぼかした影
         static const uint ui_kind_glyph = 4;      // 字(輪郭のデータを Slug の方法で塗る。color を掛ける)
@@ -22,9 +22,22 @@ namespace ne
         static const uint ui_kind_plot = 6;       // グラフ(列ごとの最小・最大と両端の表。線は color、基準線までの塗りは border_color)
         static const uint ui_kind_bezier = 8;     // 2次のベジェ曲線(太さと端の形。始点の色 color から終点の色 border_color へ)
 
-        // 線の端の形(ui_kind_line の radii.x = 始点、radii.y = 終点)。
-        // 点線: radii.z = 線の長さ、radii.w = 隙間(0 なら実線)、color2 = 始点での模様の位置(float のビット)。
-        // 点線の線・隙間の端にも同じ端の形を使う(round で線の長さ 0 なら丸い点)
+        static const uint ui_kind_nine_slice = 9; // 画像の枠(9 分割。ne/interop/nine_slice.h。color を掛ける)
+
+        static const uint ui_kind_inset_shadow = 10;   // 角丸の四角の内側の影(縁から内へぼかす)
+
+        static const uint ui_kind_backdrop = 11;       // 角丸の四角の後ろをぼかした色(CSS の backdrop-filter。画面の UI だけ)
+
+        // ui_kind_gradient の color2: 下位 16 bit = 色の数、16〜23 bit = 形(gradient::shape_*)、24 bit = 並びを繰り返す
+        static const uint ui_gradient_count_mask = 0xFFFFu;
+        static const uint ui_gradient_shape_shift = 16;
+        static const uint ui_gradient_repeats = 1u << 24;
+
+        // ui_kind_image の color2: UV が 0〜1 の外へ出たら画像を繰り返す向き(どちらも無ければ端の色を伸ばす)
+        static const uint ui_repeat_x = 1;
+        static const uint ui_repeat_y = 2;
+
+        // 線の端の形(点線の線・隙間の端にも同じ端の形を使う。round で線の長さ 0 なら丸い点)
         static const uint ui_cap_butt = 0;     // 端で切る
         static const uint ui_cap_round = 1;    // 半円
         static const uint ui_cap_square = 2;   // 太さの半分だけ延ばして切る
@@ -36,29 +49,23 @@ namespace ne
         // 図形1つ(インスタンス1つ。4頂点の三角形ストリップ)
         struct ui_primitive
         {
-            float4 rect;     // min.x, min.y, max.x, max.y。影なら影の形(ずらし・広げた後)
+            // 種類ごとの値の入れ方は ne/interop/ui_shapes.h(影・線分・曲線・画像の枠・字の縁取り・後ろのぼかし)。下はそれ以外の種類の意味
+            float4 rect;     // min.x, min.y, max.x, max.y(描く範囲。影なら影を落とす四角)
             float4 radii;    // 角の半径: 左上、右上、右下、左下(辺の長さに収まるように縮めてある)
-            float4 extra;    // image: UV の min.xy, max.xy / gradient: 始点 xy、終点 xy(ピクセル)
+            float4 extra;    // image: UV の min.xy, max.xy / gradient: gradient::parameter() の geometry(ピクセル)
                              // glyph: rect の左上・右下に当たるフォントの単位の座標(x0, y_top, x1, y_bottom。y は上が正)
-                             // line: 始点 xy、終点 xy(ピクセル)
                              // plot: x = 表の 0 番の列の左端(ピクセル、整数)、y = 基準線の y(ピクセル)
-                             // glyph_effect: radii.x = 光彩の半径(ピクセル)、radii.y = 距離の表の 1 点のピクセル、
-                             //   color2 = 表の幅 | 高さ << 16、texture = 表の位置(glyph の texel の番号)、border_width = 縁取りの太さ
-                             // bezier: extra = 始点 xy・終点 xy、radii.xy = 制御点、radii.zw = 点線の線の長さと隙間、
-                             //   color2 = 始点での模様の位置(float のビット)、texture = 始点の端の形 | 終点の端の形 << 8 | 点線の端の形 << 16、
-                             //   reserved = 曲線の長さ(float のビット。点線の模様を t から求める)、border_width = 太さの半分
-            uint color;          // 塗り(image は掛ける色、gradient は始点の色、shadow は影の色)
-            uint color2;         // gradient の終点の色 / plot: 表の列の数
+            uint color;          // 塗り(image は掛ける色、shadow は影の色。gradient は使わない)
+            uint color2;         // gradient: 色の数・形・繰り返し(ui_gradient_*)/ plot: 表の列の数 / image: ui_repeat_x | ui_repeat_y
             uint border_color;
-            uint texture;        // image: Texture2D のバインドレス番号 / glyph: 輪郭のデータの位置(glyph の texel の番号)
+            uint texture;        // image: Texture2D のバインドレス番号 / glyph: 輪郭のデータの位置(glyph の texel の番号)/ gradient: 最初の色(ui_gradient_stop の番号)
                                  // plot: 表の先頭(列の番号。1 列は float4 = 上端の y、下端の y、左端での y、右端での y)
-            float border_width;  // 枠線の太さ(内側に描く)。shadow はぼかしの σ、line / plot は線の太さの半分
+            float border_width;  // 枠線の太さ(内側に描く)。plot は線の太さの半分
             uint clip;           // 下位 16 bit: 切り抜きの番号(ui_clip の添字。0 は切り抜きなし)。
                                  // 上位 16 bit: 変形の番号(ui_transform の添字。0 は変形なし)。0 でなければ、rect などの座標は
                                  // 変形の前の座標(自分の座標)で、頂点シェーダーが行列で移す(回転。ピクセルシェーダーは自分の座標で形を求める)
             uint kind;           // ui_kind_*
             uint reserved;       // box / gradient / image: 辺ごとの枠線(ui_border の添字。0 なら border_width と border_color の 4 辺同じ枠線)
-                                 // bezier: 曲線の長さ(上の extra の説明)
         };
         NE_SHADER_SIZE( ui_primitive, 80 );
 
@@ -70,6 +77,14 @@ namespace ne
             uint4 colors;    // 上、右、下、左
         };
         NE_SHADER_SIZE( ui_border, 32 );
+
+        // グラデーションの色 1 つ
+        struct ui_gradient_stop
+        {
+            uint color;
+            float position;   // 並びの中の位置(始まりが 0、終わりが 1。前の色より小さくない)
+        };
+        NE_SHADER_SIZE( ui_gradient_stop, 8 );
 
         static const uint ui_clip_mask = 0xFFFFu;   // ui_primitive::clip の切り抜きの番号
         static const uint ui_transform_shift = 16;  // ui_primitive::clip の変形の番号の位置
@@ -131,8 +146,12 @@ namespace ne
             uint transform_offset;   // 変形の表(ui_transform)の先頭(buffer の中のバイト)
             uint linear_output;      // 1 なら sRGB の RTV(ハードウェアが符号化する)に書く: 出す色を線形に直す(バックバッファでない sRGB の描く先)
             uint border_offset;      // 辺ごとの枠線の表(ui_border)の先頭(buffer の中のバイト)
+            uint gradient_offset;    // グラデーションの色の表(ui_gradient_stop)の先頭(buffer の中のバイト)
+            uint backdrop;           // 後ろをぼかしたテクスチャ(ui_kind_backdrop が読む。無ければ invalid_index)
+            uint reserved0;
+            uint reserved1;
         };
-        NE_SHADER_SIZE( ui_constants, 48 );
+        NE_SHADER_SIZE( ui_constants, 64 );
     }
 }
 

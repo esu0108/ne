@@ -6,20 +6,24 @@
 
 namespace ne::ui
 {
-    const text_layout& document::layout_engine::text_at( node_data& n, float width )
+    // 文字を幅 width で並べた結果。arrange なら描くものにする。測るだけのときは、描くものを残してもう 1 つの場所に並べる
+    // (大きさが同じなら並べ直しを飛ばすので、測っただけの幅の並びを描いてはいけない)
+    const text_layout& document::layout_engine::text_at( node_data& n, float width, bool arrange )
     {
         text_node& t = *n.text;
         const u32 drawn = t.final_entry;
         const u32 index = static_cast<u32>( &n - m_doc.m_nodes.data() );
         const auto use_entry = [ & ]( u32 i ) {
-            t.final_entry = i;
-            if( i != drawn )
+            if( arrange && i != drawn )
             {
+                t.final_entry = i;
                 m_doc.touch_paint( index );   // 描く並びが替わる
             }
         };
-        const bool wraps = n.text_format.wrap && defined( width ) && width != unbounded;
-        const float key = wraps || ( n.text_format.align != text_align::start && defined( width ) && width != unbounded ) ? std::max( width, 0.0f ) : unbounded;
+        // 幅が並びに効くのは、折り返す・揃える・終わりを「…」にする(CSS と同じく、折り返さず切り抜くときだけ)とき
+        const bool ellipsis = n.text_format.ellipsis && !n.text_format.wrap && n.layout.overflow.clips();
+        const bool uses_width = n.text_format.wrap || n.text_format.align != text_align::start || ellipsis;
+        const float key = uses_width && defined( width ) && width != unbounded ? std::max( width, 0.0f ) : unbounded;
         for( u32 i = 0; i < t.entries.size(); ++i )
         {
             if( t.entries[ i ].version == n.version && t.entries[ i ].width == key && t.entries[ i ].scale == m_scale )
@@ -28,10 +32,12 @@ namespace ne::ui
                 return t.entries[ i ].layout;
             }
         }
-        text_node::entry& e = t.entries[ t.next_entry ];
-        use_entry( t.next_entry );
-        m_doc.touch_paint( index );   // 同じ場所に並べ直す
-        t.next_entry = ( t.next_entry + 1 ) % static_cast<u32>( t.entries.size() );
+        const u32 slot = arrange ? drawn : ( drawn + 1 ) % static_cast<u32>( t.entries.size() );
+        text_node::entry& e = t.entries[ slot ];
+        if( arrange )
+        {
+            m_doc.touch_paint( index );   // 描く並びを並べ直す
+        }
         e.width = key;
         e.scale = m_scale;
         e.version = n.version;
@@ -45,6 +51,8 @@ namespace ne::ui
                                  .end = t.rich[ k ].end,
                                  .scale = n.text_format.size > 0.0f ? f.size / n.text_format.size : 1.0f,
                                  .weight = f.weight,
+                                 .italic = f.italic,
+                                 .letter_spacing = f.letter_spacing * m_scale,
                                  .style = static_cast<u32>( k + 1 ),
                                  .fonts = f.family.empty() ? std::span<const font* const>() : m_doc.fonts_for_family( f.family, language ),
                                  .object = f.object ? glm::max( f.object_size * m_scale, glm::vec2( 0.001f ) ) : glm::vec2( 0.0f ) } );
@@ -55,7 +63,11 @@ namespace ne::ui
                                .max_width = key == unbounded ? 0.0f : std::max( key, 1.0f ),
                                .align = n.text_format.align,
                                .wrap = n.text_format.wrap,
+                               .ellipsis = ellipsis,
                                .weight = n.text_format.weight,
+                               .italic = n.text_format.italic,
+                               .letter_spacing = n.text_format.letter_spacing * m_scale,
+                               .max_lines = n.text_format.line_clamp,
                                .distance_field = t.effects,   // 縁取り・光彩を描くときだけ距離の表を作る
                                .spans = t.spans } );
         ++m_doc.m_statistics.text_layouts;
@@ -71,7 +83,7 @@ namespace ne::ui
             return { cache->size, cache->natural };
         }
         const box_limits limits = limits_of( n, input );
-        const glm::vec2 known = known_size( n.layout, input, limits );
+        const glm::vec2 known = known_size( n, input, limits );
         result r;
         if( arrange && ( !defined( known.x ) || !defined( known.y ) ) )
         {
@@ -135,9 +147,31 @@ namespace ne::ui
                  .max = { resolve_max( s.max_width, input.available.x ), resolve_max( s.max_height, input.available.y ) } };
     }
 
-    // 指定された大きさ(決まらない軸は undefined)
-    glm::vec2 document::layout_engine::known_size( const layout_style& s, const layout_input& input, const box_limits& limits ) const noexcept
+    // 中身が入る一番小さい大きさ。幅は折り返せる所ですべて折り返した幅、高さは known の幅での高さ
+    float document::layout_engine::content_minimum( node_data& n, glm::vec2 known, glm::vec2 available, const edges& inset, int axis )
     {
+        known[ axis ] = undefined;
+        available[ axis ] = 0.0f;
+        return measure_content( n, { known, available }, inset, false )[ axis ] + inset_size( inset )[ axis ];
+    }
+
+    // もう一方の軸の大きさから比で求める。min が auto で切り抜かない要素は、中身が入る大きさまで広げる(CSS と同じ。画像は中身の
+    // 大きさを持たないので広げない)
+    float document::layout_engine::size_from_ratio( node_data& n, glm::vec2 known, glm::vec2 available, const box_limits& limits, int axis )
+    {
+        const layout_style& s = n.layout;
+        float size = axis == 0 ? known.y * s.aspect_ratio : known.x / s.aspect_ratio;
+        if( !n.image && !s.overflow.clips() && ( axis == 0 ? s.min_width : s.min_height ).is_auto() )
+        {
+            size = std::max( size, content_minimum( n, known, available, limits.inset, axis ) );
+        }
+        return std::max( clamp( size, limits.min[ axis ], limits.max[ axis ] ), limits.inset_total[ axis ] );
+    }
+
+    // 指定された大きさと、aspect-ratio で決まる大きさ(決まらない軸は undefined)
+    glm::vec2 document::layout_engine::known_size( node_data& n, const layout_input& input, const box_limits& limits )
+    {
+        const layout_style& s = n.layout;
         glm::vec2 known = input.known;
         if( !defined( known.x ) )
         {
@@ -153,6 +187,18 @@ namespace ne::ui
             {
                 known[ axis ] = std::max( clamp( known[ axis ], limits.min[ axis ], limits.max[ axis ] ), limits.inset_total[ axis ] );
             }
+        }
+        // min-content・max-content の幅は、使える幅に依らず中身から決まる(fit-content は auto と同じ測り方で、引き伸ばさないだけ)
+        if( !defined( known.x ) && ( s.width.kind == length::unit::min_content || s.width.kind == length::unit::max_content ) )
+        {
+            const float room = s.width.kind == length::unit::max_content ? unbounded : 0.0f;
+            const float content = measure_content( n, { known, { room, input.available.y } }, limits.inset, false ).x + limits.inset_total.x;
+            known.x = std::max( clamp( content, limits.min.x, limits.max.x ), limits.inset_total.x );
+        }
+        if( s.aspect_ratio > 0.0f && defined( known.x ) != defined( known.y ) )
+        {
+            const int axis = defined( known.x ) ? 1 : 0;
+            known[ axis ] = size_from_ratio( n, known, input.available, limits, axis );
         }
         return known;
     }
@@ -177,13 +223,26 @@ namespace ne::ui
             r.natural[ axis ] = defined( known ) ? known : content[ axis ] + limits.inset_total[ axis ];
             r.size[ axis ] = defined( known ) ? known : std::max( clamp( r.natural[ axis ], limits.min[ axis ], limits.max[ axis ] ), limits.inset_total[ axis ] );
         }
+        if( n.layout.aspect_ratio <= 0.0f && !defined( input.known.x ) && !defined( input.known.y ) && r.size.x != r.natural.x )
+        {
+            // min / max で幅が変わったら、高さはその幅で求め直す(文字は折り返し、画像は縦横比を保つ。CSS と同じ)
+            const float height = measure_content( n, { { r.size.x, undefined }, input.available }, limits.inset, false ).y + limits.inset_total.y;
+            r.natural.y = height;
+            r.size.y = std::max( clamp( height, limits.min.y, limits.max.y ), limits.inset_total.y );
+        }
+        if( n.layout.aspect_ratio > 0.0f && !defined( input.known.x ) && !defined( input.known.y ) )
+        {
+            // どちらも決まっていなければ、中身の幅から高さを決める
+            r.size.y = size_from_ratio( n, { r.size.x, undefined }, input.available, limits, 1 );
+            r.natural.y = r.size.y;
+        }
         if( arrange )
         {
             n.size = r.size;
             // 中身が減ったら、ずらした量を範囲へ収める(中身の外を見たままにしない)
-            if( n.layout.overflow == overflow::scroll && m_scale > 0.0f )
+            if( n.layout.overflow.scrolls() && m_scale > 0.0f && !m_measuring )
             {
-                n.scroll = glm::clamp( n.scroll, glm::vec2( 0.0f ), glm::max( n.content_extent - n.size, glm::vec2( 0.0f ) ) / m_scale );
+                n.scroll = glm::clamp( n.scroll, glm::vec2( 0.0f ), scroll_room( n.layout.overflow, n.content_extent, n.size ) / m_scale );
             }
         }
         return r;
@@ -227,9 +286,9 @@ namespace ne::ui
             if( !defined( inner_known.x ) && width <= 0.0f && n.text_format.wrap )
             {
                 // 使える幅 0 は min-content(CSS と同じく語を途中で切らない): 一番長い語の幅で折り返す
-                width = text_at( n, unbounded ).min_content_width();
+                width = text_at( n, unbounded, false ).min_content_width();
             }
-            const text_layout& layout = text_at( n, width );
+            const text_layout& layout = text_at( n, width, arrange );
             return layout.size();
         }
         if( n.image )
@@ -282,14 +341,15 @@ namespace ne::ui
         return {};
     }
 
-    glm::vec2 document::layout_engine::relative_offset( const layout_style& s ) const noexcept
+    glm::vec2 document::layout_engine::relative_offset( const layout_style& s, glm::vec2 reference ) const noexcept
     {
         if( s.position != position::relative )
         {
             return glm::vec2( 0.0f );
         }
         const edge_flags& on = s.inset_specified;
-        return glm::vec2( on.left || !on.right ? s.inset.left : -s.inset.right, on.top || !on.bottom ? s.inset.top : -s.inset.bottom ) * m_scale;
+        return glm::vec2( on.left || !on.right ? s.inset.left.resolve( reference.x, m_scale ) : -s.inset.right.resolve( reference.x, m_scale ),
+                          on.top || !on.bottom ? s.inset.top.resolve( reference.y, m_scale ) : -s.inset.bottom.resolve( reference.y, m_scale ) );
     }
 
     void document::layout_engine::place_absolute( u32 index, glm::vec2& extent )
@@ -305,7 +365,8 @@ namespace ne::ui
             {
                 continue;
             }
-            const edges e{ s.inset.left * m_scale, s.inset.top * m_scale, s.inset.right * m_scale, s.inset.bottom * m_scale };
+            const edges e{ s.inset.left.resolve( box_size.x, m_scale ), s.inset.top.resolve( box_size.y, m_scale ),
+                           s.inset.right.resolve( box_size.x, m_scale ), s.inset.bottom.resolve( box_size.y, m_scale ) };
             const edge_flags on = s.inset_specified;
             // 左右(上下)の両方を書き、大きさが auto なら間いっぱいに伸ばす(CSS と同じ)
             const glm::vec2 stretched( on.left && on.right && s.width.is_auto() ? std::max( box_size.x - e.left - e.right, 0.0f ) : undefined,
@@ -317,7 +378,7 @@ namespace ne::ui
                                       on.bottom && !on.top ? box_size.y - e.bottom - size.y : e.top );
             c.position = border_origin + position;
             extent = glm::max( extent, border_origin + position + size );
-            if( c.layout.overflow == overflow::visible )
+            if( !c.layout.overflow.clips() )
             {
                 extent = glm::max( extent, c.position + c.content_extent );
             }

@@ -18,7 +18,7 @@ namespace ne::ui::detail
         const float scale = std::max( m_doc.scale(), 1e-6f );
         for( node p = m_doc.parent( n ); p.valid(); p = m_doc.parent( p ) )
         {
-            if( m_doc.layout( p ).overflow != overflow::scroll )
+            if( !m_doc.layout( p ).overflow.scrolls() )
             {
                 continue;
             }
@@ -47,7 +47,7 @@ namespace ne::ui::detail
     {
         for( node p = target_node; p.valid(); p = m_doc.parent( p ) )
         {
-            if( m_doc.layout( p ).overflow != overflow::scroll )
+            if( !m_doc.layout( p ).overflow.scrolls() )
             {
                 continue;
             }

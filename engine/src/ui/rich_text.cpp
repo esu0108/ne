@@ -49,6 +49,10 @@ namespace ne::ui
             {
                 into.weight = f.weight;
             }
+            if( f.italic )
+            {
+                into.italic = f.italic;
+            }
             if( f.fill )
             {
                 into.fill = f.fill;
@@ -74,6 +78,10 @@ namespace ne::ui
             if( name == "b" && !has_value )
             {
                 out.weight = 700.0f;
+            }
+            else if( name == "i" && !has_value )
+            {
+                out.italic = true;
             }
             else if( name == "w" )
             {

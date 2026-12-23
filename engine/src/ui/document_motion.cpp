@@ -2,10 +2,13 @@
 
 #include "ne/ui/document.h"
 
+#include "ui/animated_value.h"
 #include "ui/document_nodes.h"
+#include "ui/layout_engine.h"
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace ne::ui
 {
@@ -13,177 +16,21 @@ namespace ne::ui
 
     namespace
     {
-        // 枠線の辺(上 0・右 1・下 2・左 3)
-        border_side& side_of( border_style& b, std::size_t i ) noexcept
+        // margin・位置の辺が auto か(数との間は動かせない)
+        bool automatic_side( const layout_style& l, style_property p ) noexcept
         {
-            return i == 0 ? b.top : i == 1 ? b.right : i == 2 ? b.bottom : b.left;
-        }
-        const border_side& side_of( const border_style& b, std::size_t i ) noexcept
-        {
-            return i == 0 ? b.top : i == 1 ? b.right : i == 2 ? b.bottom : b.left;
-        }
-        std::size_t border_side_index( style_property p ) noexcept
-        {
-            for( std::size_t i = 0; i < 4; ++i )
-            {
-                if( border_width_properties[ i ] == p || border_color_properties[ i ] == p )
-                {
-                    return i;
-                }
-            }
-            return 0;
-        }
-
-        animated_value read_value( const visual_style& v, style_property p )
-        {
-            if( is_border_width( p ) || is_border_color( p ) )
-            {
-                animated_value out;
-                const border_side& side = side_of( v.background.border, border_side_index( p ) );
-                out.f = side.width;
-                out.c = side.fill;
-                return out;
-            }
-            animated_value out;
             switch( p )
             {
-            case style_property::background: out.c = v.background.fill; break;
-            case style_property::text_color: out.optional_color = v.text_color; break;
-            case style_property::opacity: out.f = v.opacity; break;
-            case style_property::radius: out.r = v.background.radius; break;
-            case style_property::shadow: out.shadow = v.shadow; break;
-            case style_property::transform: out.t = v.transform; break;
-            // 個別の translate / scale / rotate は変形の値のその部分に入れる(ほかの部分は動かない値のまま)
-            case style_property::translate: out.t.translate = v.individual_transform.translate; break;
-            case style_property::scale: out.t.scale = v.individual_transform.scale; break;
-            case style_property::rotate: out.t.rotate = v.individual_transform.rotate; break;
-            default: break;
+            case style_property::margin_left: return l.margin_auto.left;
+            case style_property::margin_top: return l.margin_auto.top;
+            case style_property::margin_right: return l.margin_auto.right;
+            case style_property::margin_bottom: return l.margin_auto.bottom;
+            case style_property::left: return !l.inset_specified.left;
+            case style_property::top: return !l.inset_specified.top;
+            case style_property::right: return !l.inset_specified.right;
+            case style_property::bottom: return !l.inset_specified.bottom;
+            default: return false;
             }
-            return out;
-        }
-
-        void write_value( visual_style& v, style_property p, const animated_value& value )
-        {
-            if( is_border_width( p ) || is_border_color( p ) )
-            {
-                border_side& side = side_of( v.background.border, border_side_index( p ) );
-                if( is_border_width( p ) )
-                {
-                    side.width = value.f;
-                }
-                else
-                {
-                    side.fill = value.c;
-                }
-                return;
-            }
-            switch( p )
-            {
-            case style_property::background: v.background.fill = value.c; break;
-            case style_property::text_color: v.text_color = value.optional_color; break;
-            case style_property::opacity: v.opacity = value.f; break;
-            case style_property::radius: v.background.radius = value.r; break;
-            case style_property::shadow: v.shadow = value.shadow; break;
-            case style_property::transform: v.transform = value.t; break;
-            case style_property::translate: v.individual_transform.translate = value.t.translate; break;
-            case style_property::scale: v.individual_transform.scale = value.t.scale; break;
-            case style_property::rotate: v.individual_transform.rotate = value.t.rotate; break;
-            default: break;
-            }
-        }
-
-        bool same_shadow( const std::optional<shadow_style>& a, const std::optional<shadow_style>& b )
-        {
-            if( a.has_value() != b.has_value() )
-            {
-                return false;
-            }
-            return !a || ( a->shadow == b->shadow && a->offset == b->offset && a->blur == b->blur && a->spread == b->spread &&
-                           a->radius.top_left == b->radius.top_left && a->radius.top_right == b->radius.top_right &&
-                           a->radius.bottom_right == b->radius.bottom_right && a->radius.bottom_left == b->radius.bottom_left );
-        }
-
-        bool same_value( const animated_value& a, const animated_value& b, style_property p )
-        {
-            if( is_border_color( p ) )
-            {
-                return a.c == b.c;
-            }
-            if( is_border_width( p ) )
-            {
-                return a.f == b.f;
-            }
-            switch( p )
-            {
-            case style_property::background: return a.c == b.c;
-            case style_property::text_color: return a.optional_color == b.optional_color;
-            case style_property::opacity: return a.f == b.f;
-            case style_property::radius:
-                return a.r.top_left == b.r.top_left && a.r.top_right == b.r.top_right && a.r.bottom_right == b.r.bottom_right && a.r.bottom_left == b.r.bottom_left;
-            case style_property::shadow: return same_shadow( a.shadow, b.shadow );
-            case style_property::transform:
-            case style_property::translate:
-            case style_property::scale:
-            case style_property::rotate: return a.t == b.t;
-            default: return true;
-            }
-        }
-
-        animated_value mix( const animated_value& a, const animated_value& b, style_property p, float t )
-        {
-            animated_value out = b;
-            if( is_border_color( p ) )
-            {
-                out.c = mix( a.c, b.c, t );
-                return out;
-            }
-            if( is_border_width( p ) )
-            {
-                out.f = glm::mix( a.f, b.f, t );
-                return out;
-            }
-            switch( p )
-            {
-            case style_property::background: out.c = mix( a.c, b.c, t ); break;
-            case style_property::text_color:
-                out.optional_color = a.optional_color && b.optional_color ? std::optional<color>( mix( *a.optional_color, *b.optional_color, t ) ) : b.optional_color;
-                break;
-            case style_property::opacity: out.f = glm::mix( a.f, b.f, t ); break;
-            case style_property::radius:
-                out.r = { glm::mix( a.r.top_left, b.r.top_left, t ), glm::mix( a.r.top_right, b.r.top_right, t ),
-                          glm::mix( a.r.bottom_right, b.r.bottom_right, t ), glm::mix( a.r.bottom_left, b.r.bottom_left, t ) };
-                break;
-            case style_property::shadow:
-                if( a.shadow || b.shadow )
-                {
-                    // 無い方は、ある方を透明にしたものとみなす
-                    shadow_style from = a.shadow ? *a.shadow : *b.shadow;
-                    shadow_style to = b.shadow ? *b.shadow : *a.shadow;
-                    if( !a.shadow )
-                    {
-                        from.shadow = from.shadow.with_alpha( 0.0f );
-                    }
-                    if( !b.shadow )
-                    {
-                        to.shadow = to.shadow.with_alpha( 0.0f );
-                    }
-                    shadow_style m = to;
-                    m.shadow = mix( from.shadow, to.shadow, t );
-                    m.offset = glm::mix( from.offset, to.offset, t );
-                    m.blur = glm::mix( from.blur, to.blur, t );
-                    m.spread = glm::mix( from.spread, to.spread, t );
-                    out.shadow = t >= 1.0f ? b.shadow : std::optional<shadow_style>( m );
-                }
-                break;
-            case style_property::transform:
-            case style_property::translate:
-            case style_property::scale:
-            case style_property::rotate:
-                out.t = { glm::mix( a.t.translate, b.t.translate, t ), glm::mix( a.t.scale, b.t.scale, t ), a.t.rotate + ( b.t.rotate - a.t.rotate ) * t };
-                break;
-            default: break;
-            }
-            return out;
         }
 
         float progress_of( const active_transition& tr, float time )
@@ -208,31 +55,84 @@ namespace ne::ui
             }
             touch_paint( index );
             const border_style border_before = n.visual.background.border;
+            bool relayout = false;
             std::erase_if( n.transitions, [ & ]( const active_transition& tr ) {
                 const float t = progress_of( tr, m_time );
-                write_value( n.visual, tr.property, t >= 1.0f ? tr.to : mix( tr.from, tr.to, tr.property, tr.curve( t ) ) );
+                animated_value goal = tr.to;
+                if( tr.measured )
+                {
+                    goal = *tr.measured;
+                }
+                write_value( n.layout, n.visual, tr.property, t >= 1.0f ? tr.to : mix( tr.from, goal, tr.curve( t ) ) );
+                relayout = relayout || is_animatable_layout( tr.property );
                 return t >= 1.0f;
             } );
-            if( !n.visual.background.border.same_widths( border_before ) )
+            if( relayout || !n.visual.background.border.same_widths( border_before ) )
             {
-                mark_dirty( index );   // 枠線の太さはレイアウトに効く
+                mark_dirty( index );   // 大きさ・位置・枠線の太さはレイアウトに効く
             }
             n.animating = !n.transitions.empty();
             return !n.animating;
         } );
     }
 
+    // 動いている要素をすべて行き先の値にして 1 度並べ、行き先の大きさを読む(この後 advance_transitions() が今の値に戻して並べ直す)。
+    // 並べて測るので、引き伸ばし・Grid のセル・min / max・折り返しなど、どの決まり方でも着いたときの大きさと合う
+    void document::measure_transition_targets()
+    {
+        m_unmeasured_transitions = false;
+        for( const u32 index : m_animating )
+        {
+            node_data& n = m_nodes[ index ];
+            if( n.alive && !n.transitions.empty() )
+            {
+                for( const active_transition& tr : n.transitions )
+                {
+                    write_value( n.layout, n.visual, tr.property, tr.to );
+                }
+                mark_dirty( index );
+            }
+        }
+        layout_engine( *this, true ).compute( m_root.index, { m_viewport, m_viewport }, true );
+        for( const u32 index : m_animating )
+        {
+            node_data& n = m_nodes[ index ];
+            for( active_transition& tr : n.transitions )
+            {
+                if( n.alive && tr.needs_measure )
+                {
+                    tr.needs_measure = false;
+                    tr.measured = length::px( n.size[ tr.property == style_property::width ? 0 : 1 ] / m_scale );
+                }
+            }
+        }
+    }
+
+    // 親から先に計算するので、子孫のうち計算し直すマークの付いたものは、まだ計算していない
+    void document::mark_appearing( u32 index )
+    {
+        for( u32 c = m_nodes[ index ].first_child; c != no_node; c = m_nodes[ c ].next )
+        {
+            m_nodes[ c ].appearing = m_nodes[ c ].style_dirty;
+            mark_appearing( c );
+        }
+    }
+
     // トランジション: 行き先が変わった項目は、今の値(途中ならその値)から動かし始める
-    void document::start_transitions( u32 index, const visual_style& to_visual, std::span<const transition_spec> specs )
+    void document::start_transitions( u32 index, const layout_style& to_layout, const visual_style& to_visual, std::span<const transition_spec> specs )
     {
         node_data& n = m_nodes[ index ];
+        const bool appearing = std::exchange( n.appearing, false );
         if( !n.styled )
         {
             n.styled = true;   // 初めてのスタイルでは動かさない
             n.transitions.clear();
         }
-        else
+        else if( !specs.empty() || !n.transitions.empty() )
         {
+            // 見えない間は大きさが無いので、出す・隠すのと一緒には動かさない(CSS と同じ)
+            const bool laid_out = n.layout.display != display::none && to_layout.display != display::none && !appearing &&
+                                  displayed( handle( index ) ) && m_scale > 0.0f;
             for( u32 p = 0; p < style_property_count; ++p )
             {
                 const auto property = static_cast<style_property>( p );
@@ -240,11 +140,11 @@ namespace ne::ui
                 {
                     continue;
                 }
-                const animated_value to = read_value( to_visual, property );
+                const animated_value to = read_value( to_layout, to_visual, property );
                 const auto existing = std::find_if( n.transitions.begin(), n.transitions.end(),
                                                     [ & ]( const active_transition& tr ) { return tr.property == property; } );
-                const animated_value target_before = existing != n.transitions.end() ? existing->to : read_value( n.visual, property );
-                if( same_value( to, target_before, property ) )
+                const animated_value target_before = existing != n.transitions.end() ? existing->to : read_value( n.layout, n.visual, property );
+                if( to == target_before )
                 {
                     continue;   // 行き先は同じ(動いていればそのまま続ける)
                 }
@@ -256,6 +156,29 @@ namespace ne::ui
                         spec = &t;   // 後に書いたものが勝つ
                     }
                 }
+                animated_value from = read_value( n.layout, n.visual, property );
+                bool needs_measure = false;
+                if( is_animatable_layout( property ) && spec )
+                {
+                    const bool sizes_box = property == style_property::width || property == style_property::height;
+                    const length* from_length = std::get_if<length>( &from );   // 長さの項目でなければ nullptr
+                    const length* to_length = std::get_if<length>( &to );
+                    const bool interpolates = !to_length || ( interpolable( *from_length ) && interpolable( *to_length ) );
+                    if( !laid_out || automatic_side( n.layout, property ) || automatic_side( to_layout, property ) )
+                    {
+                        spec = nullptr;
+                    }
+                    else if( sizes_box && !( interpolates && from_length->kind == to_length->kind ) )
+                    {
+                        // auto や割合は、使われている大きさ(px)から・まで動かす
+                        from = length::px( n.size[ property == style_property::width ? 0 : 1 ] / m_scale );
+                        needs_measure = to_length->kind != length::unit::pixels;
+                    }
+                    else if( !interpolates )
+                    {
+                        spec = nullptr;   // max-width: none など
+                    }
+                }
                 if( !spec )
                 {
                     if( existing != n.transitions.end() )
@@ -264,8 +187,9 @@ namespace ne::ui
                     }
                     continue;
                 }
-                active_transition tr{ .property = property, .from = read_value( n.visual, property ), .to = to, .start = m_time,
+                active_transition tr{ .property = property, .from = from, .to = to, .needs_measure = needs_measure, .start = m_time,
                                       .duration = spec->duration, .delay = spec->delay, .curve = spec->curve };
+                m_unmeasured_transitions = m_unmeasured_transitions || needs_measure;
                 if( existing != n.transitions.end() )
                 {
                     *existing = tr;
@@ -279,12 +203,17 @@ namespace ne::ui
     }
 
     // 動いている項目は、行き先ではなく今の値のまま(advance_transitions が進める)。動き始めたら進める一覧に入れる
-    void document::hold_transitioning_values( u32 index, visual_style& paint_style )
+    void document::hold_transitioning_values( u32 index, layout_style& box_style, visual_style& paint_style )
     {
         node_data& n = m_nodes[ index ];
         for( const active_transition& tr : n.transitions )
         {
-            write_value( paint_style, tr.property, read_value( n.visual, tr.property ) );
+            animated_value now = read_value( n.layout, n.visual, tr.property );
+            if( is_animatable_layout( tr.property ) && tr.start == m_time )
+            {
+                now = tr.from;   // auto などから始めたら、使われている大きさ
+            }
+            write_value( box_style, paint_style, tr.property, now );
         }
         if( !n.transitions.empty() && !n.animating )
         {
@@ -393,13 +322,13 @@ namespace ne::ui
                     {
                         patch->apply( unused, v, nullptr );
                     }
-                    return read_value( v, property );
+                    return read_value( unused, v, property );
                 };
                 const animated_value a = value_of( before );
                 const animated_value b = value_of( after );
                 const float span = after_offset - before_offset;
                 const float t = span > 0.0f ? std::clamp( ( progress - before_offset ) / span, 0.0f, 1.0f ) : 1.0f;
-                write_value( shown, property, t <= 0.0f ? a : mix( a, b, property, curve( t ) ) );
+                write_value( unused, shown, property, t <= 0.0f ? a : mix( a, b, curve( t ) ) );
             }
         }
     }

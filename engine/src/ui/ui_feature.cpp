@@ -6,6 +6,8 @@
 // - 字の輪郭のデータ(ui::glyph_atlas)は、ピクセルシェーダーが何度も読むので GPU 専用のバッファにコピーして持ち続ける。
 //   増えた分だけを upload ヒープ経由でコピーする(パス "ui.glyphs")。足りなければ2倍で作り直し、全体をコピー直す。
 // - 図形すべてをインスタンス描画1回で描く(テクスチャはバインドレスなので画像が変わっても分けない)。
+//   後ろをぼかす図形(draw_list::add_backdrop())があるときだけ、その前で描くのを区切り、そこまでに描いた画面をぼかして続きを描く
+//   (src/ui/ui_backdrop.h)。バックバッファも、sRGB の変換をしない SRV で直接読む。
 // - sRGB の値のまま混ぜる: 書く先が sRGB の形式のバックバッファなら、sRGB の変換をしないビュー(raw_view)で書く。
 //   ほかの sRGB の形式(エディタのゲームのパネルのテクスチャなど)には、シェーダーで線形に直した色を書く(linear_output)。
 // - HDR10 のとき(output_mode::hdr10): final_output ではなく、透明でクリアした ui_overlay(RGBA8)に同じ値で描き、
@@ -13,7 +15,7 @@
 // - 3D 空間の板(ui::world_ui_panels)は、画面の UI より前のパス "ui.world" で、遠い板から順に板ごとに1回の
 //   インスタンス描画で描く。図形の四角の角を板の行列(ジッターの無いカメラ)でクリップ空間へ移す。物の陰は
 //   scene_depth を SRV で読んでピクセルシェーダーで比べる(深度のターゲットは使わず、深度は書かない)。
-// 読むスロット: final_output、scene_depth(任意。3D 空間の板があるとき)
+// 読むスロット: final_output、scene_depth(任意。3D 空間の板があるとき)、scene_color(任意。HDR10 で後ろをぼかすとき)
 // 書くスロット: ui_overlay(HDR10 のとき)
 
 #include "ne/ui/render_feature.h"
@@ -22,10 +24,12 @@
 #include "ne/render/render_graph.h"
 #include "ne/render/render_pipeline.h"
 #include "ne/render/slots.h"
+#include "ne/interop/ui_shapes.h"
 #include "ne/ui/draw_list.h"
 #include "ne/ui/text.h"
+#include "ui/ui_backdrop.h"
 
-#include "ne/interop/ui.h"
+#include "interop/ui_backdrop.h"
 
 #include <glm/gtc/matrix_access.hpp>
 
@@ -115,7 +119,10 @@ namespace ne::ui
         class ui_feature final : public render_feature
         {
         public:
-            ui_feature( rhi::device& device, graphics_shaders shaders ) : m_device( device ), m_shaders( std::move( shaders ) ) {}
+            ui_feature( rhi::device& device, graphics_shaders shaders, backdrop_blur blur )
+                : m_device( device ), m_shaders( std::move( shaders ) ), m_blur( std::move( blur ) )
+            {
+            }
 
             void build( render_graph& graph, rg_blackboard& blackboard, const render_view& view ) override
             {
@@ -137,7 +144,7 @@ namespace ne::ui
                 }
                 if( screen )
                 {
-                    add_screen_pass( graph, view, *target, *screen_list );
+                    add_screen_passes( graph, view, *target, *screen_list );
                 }
             }
 
@@ -152,6 +159,7 @@ namespace ne::ui
                 const ui::glyph_atlas* atlas = nullptr;   // 1 つのビューの UI は同じ glyph_atlas を使う
                 rg_buffer glyphs;
                 u32 glyph_bindless = rhi::invalid_bindless_index;
+                backdrop_source behind;                   // 後ろをぼかすときに読む画面
             };
 
             std::optional<draw_target> prepare_target( render_graph& graph, rg_blackboard& blackboard, const render_view& view,
@@ -172,6 +180,10 @@ namespace ne::ui
                 const bool raw = raw_format != format && graph.is_back_buffer( target.texture );
                 target.linear_output = raw_format != format && !raw;
                 target.color = { .load = rhi::load_op::load, .raw_view = raw };
+                target.behind = overlay ? hdr_backdrop( blackboard, view, target.texture )
+                                        : backdrop_source{ .color = target.texture,
+                                                           .encoding = target.linear_output ? shader::ui_backdrop_linear : shader::ui_backdrop_encoded };
+                target.behind.size = glm::uvec2( graph.desc( target.texture ).width, graph.desc( target.texture ).height );
                 target.pipeline = pipeline_for( graph, raw ? raw_format : format );
                 if( !target.pipeline )
                 {
@@ -188,6 +200,19 @@ namespace ne::ui
                     target.glyph_bindless = m_device.bindless_index( m_glyphs.buffer.get() );
                 }
                 return target;
+            }
+
+            // HDR10: 後ろの画面は、トーンマッピングの後の scene_color に ui_overlay を重ねたもの(ne.compose と同じ混ぜ方)。
+            // ぼかした色は ui_overlay に描くので、UI の白より明るい所は UI の白になる
+            static backdrop_source hdr_backdrop( rg_blackboard& blackboard, const render_view& view, rg_texture overlay )
+            {
+                const output_settings output = view.parameters.get<output_settings>();
+                const float paper_white = std::max( output.paper_white, 1.0f );
+                return { .color = blackboard.find( slots::scene_color ),
+                         .overlay = overlay,
+                         .encoding = shader::ui_backdrop_hdr,
+                         .scale = paper_white / std::max( output.ui_white, 1.0f ),
+                         .maximum = std::max( output.peak, paper_white ) / paper_white };
             }
 
             static const ui::glyph_atlas* find_atlas( const ui::draw_list* screen_list, std::span<const world_ui_panel> panel_list ) noexcept
@@ -219,10 +244,19 @@ namespace ne::ui
                 return a.width == b.width && a.height == b.height ? depth : rg_texture{};
             }
 
-            // 画面の UI: 図形・切り抜き・グラフの列の表
-            void add_screen_pass( render_graph& graph, const render_view& view, const draw_target& target, const ui::draw_list& list )
+            // 図形の番号の範囲 [first, last) の描画 1 回。後ろをぼかす図形から始まるなら、backdrop はそのぼかしたテクスチャ
+            struct draw_range
             {
-                const auto upload = upload_list( graph, list );
+                u32 first = 0;
+                u32 last = 0;
+                rg_texture backdrop;
+            };
+
+            // 画面の UI。後ろをぼかす図形が無ければ、パスも描画も 1 回
+            void add_screen_passes( render_graph& graph, const render_view& view, const draw_target& target, const ui::draw_list& list )
+            {
+                const backdrop_plan plan = plan_backdrops( list, target.behind.size );
+                const auto upload = upload_list( graph, list, 0, plan.regions );
                 if( !upload )
                 {
                     return;
@@ -230,25 +264,61 @@ namespace ne::ui
                 shader::ui_constants constants = make_constants( *upload, target.glyph_bindless );
                 constants.linear_output = target.linear_output ? 1u : 0u;
                 constants.pixel_to_ndc = glm::vec2( 2.0f / static_cast<float>( view.width ), -2.0f / static_cast<float>( view.height ) );
-                const u32 count = static_cast<u32>( list.primitives().size() );
 
+                const u32 count = static_cast<u32>( list.primitives().size() );
+                const u32 first_group = plan.groups.empty() ? count : plan.groups.front().primitive;
+                if( first_group > 0 )
+                {
+                    add_draw_pass( graph, target, constants, { { .first = 0, .last = first_group, .backdrop = {} } } );
+                }
+                for( std::size_t g = 0; g < plan.groups.size(); ++g )
+                {
+                    const auto regions = std::span( plan.regions ).subspan( plan.groups[ g ].first_region, plan.groups[ g ].region_count );
+                    const std::vector<rg_texture> blurred = m_blur.add_passes( graph, target.behind, regions );
+                    const u32 end = g + 1 < plan.groups.size() ? plan.groups[ g + 1 ].primitive : count;
+                    std::vector<draw_range> ranges;
+                    for( std::size_t i = 0; i < regions.size(); ++i )
+                    {
+                        ranges.push_back( { .first = regions[ i ].primitive, .last = i + 1 < regions.size() ? regions[ i + 1 ].primitive : end, .backdrop = blurred[ i ] } );
+                    }
+                    add_draw_pass( graph, target, constants, std::move( ranges ) );
+                }
+            }
+
+            void add_draw_pass( render_graph& graph, const draw_target& target, const shader::ui_constants& constants, std::vector<draw_range> ranges )
+            {
                 struct pass_data
                 {
+                    std::vector<draw_range> ranges;
                 };
                 graph.add_pass<pass_data>(
                     "ui", queue_type::graphics,
-                    [ & ]( rg_builder& builder, pass_data& ) {
+                    [ & ]( rg_builder& builder, pass_data& d ) {
                         if( target.glyphs )
                         {
                             builder.read( target.glyphs );
                         }
+                        for( const draw_range& range : ranges )
+                        {
+                            if( range.backdrop )
+                            {
+                                builder.read( range.backdrop );
+                            }
+                        }
                         builder.color_target( target.texture, target.color );
+                        d.ranges = std::move( ranges );
                     },
-                    [ pipeline = target.pipeline, constants, count ]( const pass_data&, rg_context& context ) {
+                    [ pipeline = target.pipeline, constants ]( const pass_data& d, rg_context& context ) {
                         rhi::command_context& commands = context.commands();
                         commands.set_pipeline( pipeline );
-                        commands.set_constants( constants );
-                        commands.draw( 4, count );
+                        for( const draw_range& range : d.ranges )
+                        {
+                            shader::ui_constants c = constants;
+                            c.primitive_offset += range.first * static_cast<u32>( sizeof( shader::ui_primitive ) );   // SV_InstanceID は 0 から
+                            c.backdrop = range.backdrop ? context.bindless( range.backdrop ) : shader::invalid_index;
+                            commands.set_constants( c );
+                            commands.draw( 4, range.last - range.first );
+                        }
                     } );
             }
 
@@ -282,67 +352,70 @@ namespace ne::ui
             struct uploaded_list
             {
                 u32 buffer = rhi::invalid_bindless_index;
-                u64 primitives = 0;   // バッファの中のバイト
-                u64 clips = 0;
-                u64 columns = 0;
-                u64 transforms = 0;
-                u64 borders = 0;
-                u64 extra = 0;        // 続きに取った領域(板の ui_panel)
+                std::array<u64, ui::draw_table_count> tables{};   // 表ごとの先頭(バッファの中のバイト)
+                u64 extra = 0;                                    // 続きに取った領域(板の ui_panel)
                 std::byte* extra_data = nullptr;
+
+                u32 operator[]( ui::draw_table t ) const noexcept { return static_cast<u32>( tables[ static_cast<std::size_t>( t ) ] ); }
             };
 
-            // 図形・切り抜き・グラフの列・変形・辺ごとの枠線の表(と、続きに extra_size バイト)を upload ヒープに書く
-            std::optional<uploaded_list> upload_list( render_graph& graph, const ui::draw_list& list, u64 extra_size = 0 )
+            // draw_list のすべての表(と、続きに extra_size バイト)を upload ヒープに書く。
+            // regions は後ろをぼかす図形の範囲(図形に書き足す)
+            std::optional<uploaded_list> upload_list( render_graph& graph, const ui::draw_list& list, u64 extra_size = 0, std::span<const backdrop_region> regions = {} )
             {
-                const std::span<const std::byte> primitives = std::as_bytes( list.primitives() );
-                const std::span<const std::byte> clips = std::as_bytes( list.clips() );
-                const std::span<const std::byte> columns = std::as_bytes( list.plot_columns() );
-                const std::span<const std::byte> transforms = std::as_bytes( list.transforms() );
-                const std::span<const std::byte> borders = std::as_bytes( list.borders() );
-                const u64 clip_offset = align16( primitives.size() );
-                const u64 plot_offset = align16( clip_offset + clips.size() );
-                const u64 transform_offset = align16( plot_offset + columns.size() );
-                const u64 border_offset = align16( transform_offset + transforms.size() );
-                const u64 extra_offset = align16( border_offset + borders.size() );
-                const auto upload = allocate( graph, extra_offset + extra_size );
+                const auto tables = list.tables();
+                std::array<u64, ui::draw_table_count> offsets{};
+                u64 end = 0;
+                for( std::size_t t = 0; t < tables.size(); ++t )
+                {
+                    offsets[ t ] = end;
+                    end = align16( end + tables[ t ].size() );
+                }
+                const auto upload = allocate( graph, end + extra_size );
                 if( !upload )
                 {
                     return std::nullopt;
                 }
-                std::memcpy( upload->data, primitives.data(), primitives.size() );
-                std::memcpy( upload->data + clip_offset, clips.data(), clips.size() );
-                if( !columns.empty() )
+                uploaded_list out{ .buffer = upload->bindless, .extra = upload->offset + end, .extra_data = upload->data + end };
+                for( std::size_t t = 0; t < tables.size(); ++t )
                 {
-                    std::memcpy( upload->data + plot_offset, columns.data(), columns.size() );
+                    out.tables[ t ] = upload->offset + offsets[ t ];
+                    if( !tables[ t ].empty() )
+                    {
+                        std::memcpy( upload->data + offsets[ t ], tables[ t ].data(), tables[ t ].size() );
+                    }
                 }
-                std::memcpy( upload->data + transform_offset, transforms.data(), transforms.size() );
-                if( !borders.empty() )
+                std::byte* primitives = upload->data + offsets[ static_cast<std::size_t>( ui::draw_table::primitives ) ];
+                for( const backdrop_region& region : regions )
                 {
-                    std::memcpy( upload->data + border_offset, borders.data(), borders.size() );
+                    shader::ui_primitive p = list.primitives()[ region.primitive ];
+                    shader::ui_backdrop backdrop = shader::ui_backdrop_of( p );
+                    backdrop.scale = 1.0f / static_cast<float>( region.reduction );
+                    backdrop.origin = region.origin;
+                    backdrop.texels = region.texels();
+                    p = shader::ui_pack_backdrop( p, backdrop );
+                    std::memcpy( primitives + region.primitive * sizeof( p ), &p, sizeof( p ) );
                 }
-                return uploaded_list{ .buffer = upload->bindless,
-                                      .primitives = upload->offset,
-                                      .clips = upload->offset + clip_offset,
-                                      .columns = upload->offset + plot_offset,
-                                      .transforms = upload->offset + transform_offset,
-                                      .borders = upload->offset + border_offset,
-                                      .extra = upload->offset + extra_offset,
-                                      .extra_data = upload->data + extra_offset };
+                return out;
             }
 
             static shader::ui_constants make_constants( const uploaded_list& u, u32 glyphs )
             {
                 return { .buffer = u.buffer,
-                         .primitive_offset = static_cast<u32>( u.primitives ),
-                         .clip_offset = static_cast<u32>( u.clips ),
+                         .primitive_offset = u[ ui::draw_table::primitives ],
+                         .clip_offset = u[ ui::draw_table::clips ],
                          .glyphs = glyphs,
                          .pixel_to_ndc = glm::vec2( 0.0f ),
-                         .plot_offset = static_cast<u32>( u.columns ),
+                         .plot_offset = u[ ui::draw_table::plot_columns ],
                          .panel = shader::ui_no_panel,
                          .depth = shader::invalid_index,
-                         .transform_offset = static_cast<u32>( u.transforms ),
+                         .transform_offset = u[ ui::draw_table::transforms ],
                          .linear_output = 0,
-                         .border_offset = static_cast<u32>( u.borders ) };
+                         .border_offset = u[ ui::draw_table::borders ],
+                         .gradient_offset = u[ ui::draw_table::gradient_stops ],
+                         .backdrop = shader::invalid_index,
+                         .reserved0 = 0,
+                         .reserved1 = 0 };
             }
 
             struct visible_panel
@@ -601,6 +674,7 @@ namespace ne::ui
 
             rhi::device& m_device;
             graphics_shaders m_shaders;
+            backdrop_blur m_blur;
             std::vector<std::pair<rhi::format, rhi::unique_pipeline>> m_pipelines;
             std::array<upload_slot, rhi::frames_in_flight> m_slots;
             glyph_buffer m_glyphs;
@@ -617,7 +691,12 @@ namespace ne::ui
             {
                 return shaders.error();
             }
-            return std::make_unique<ui_feature>( context.device, std::move( shaders ).value() );
+            auto blur = backdrop_blur::create( context );
+            if( !blur )
+            {
+                return blur.error();
+            }
+            return std::make_unique<ui_feature>( context.device, std::move( shaders ).value(), std::move( blur ).value() );
         }
     }
 

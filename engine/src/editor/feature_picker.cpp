@@ -105,7 +105,7 @@ namespace ne::editor
                                                                  : panel_max_height );
         box.inset = { anchor.min.x / scale, anchor.max.y / scale, 0.0f, 0.0f };
         ui::visual_style look;
-        look.opacity = 0.0f;   // 置くまで見せない(after_layout)
+        look.visible = false;   // 置くまで見せない(after_layout)
         m_panel = m_doc.create( m_layer, "fp-panel", box, look );
 
         const ui::node search_row = m_doc.create( m_panel, "fp-search", row_layout( 30.0f ) );

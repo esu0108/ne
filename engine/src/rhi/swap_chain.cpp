@@ -66,7 +66,7 @@ namespace ne::rhi
         sc.Format = strip_srgb( dxgi_view_format );   // flip モデルは sRGB を直接指定できないので RTV 側で sRGB にする
         sc.Stereo = FALSE;
         sc.SampleDesc = { 1, 0 };
-        sc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT;   // UI が後ろをぼかすときに読む
         sc.BufferCount = buffer_count;
         sc.Scaling = DXGI_SCALING_NONE;
         sc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -256,6 +256,7 @@ namespace ne::rhi
         rtvs.resize( buffer_count, cpu_descriptor_heap::invalid_index );
         const DXGI_FORMAT raw_format = strip_srgb( dxgi_view_format );
         raw_rtvs.resize( buffer_count, cpu_descriptor_heap::invalid_index );
+        srvs.resize( buffer_count, shader_visible_heap::invalid_index );
 
         for( u32 i = 0; i < buffer_count; ++i )
         {
@@ -271,6 +272,19 @@ namespace ne::rhi
                 return make_error( "RTV ディスクリプタが足りません" );
             }
             rtvs[ i ] = rtv;
+
+            const u32 srv = owner->shader_heap.allocate_persistent();
+            if( srv == shader_visible_heap::invalid_index )
+            {
+                return make_error( "SRV ディスクリプタが足りません" );
+            }
+            srvs[ i ] = srv;
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv_desc = {};
+            srv_desc.Format = raw_format;
+            srv_desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv_desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv_desc.Texture2D.MipLevels = 1;
+            owner->d3d->CreateShaderResourceView( buffers[ i ].get(), &srv_desc, owner->shader_heap.cpu( srv ) );
 
             D3D12_RENDER_TARGET_VIEW_DESC rtv_desc = {};
             rtv_desc.Format = dxgi_view_format;
@@ -311,6 +325,14 @@ namespace ne::rhi
                 owner->rtv_heap.free( rtv );
             }
         }
+        for( u32 srv : srvs )
+        {
+            if( srv != shader_visible_heap::invalid_index && owner )
+            {
+                owner->shader_heap.free_persistent( srv );   // 使ったフレームの完了は待った後
+            }
+        }
+        srvs.clear();
         raw_rtvs.clear();
         rtvs.clear();
         buffers.clear();
@@ -383,6 +405,11 @@ namespace ne::rhi
     format swap_chain::view_format() const noexcept
     {
         return m_impl->view_format;
+    }
+
+    u32 swap_chain::bindless_index() const noexcept
+    {
+        return m_impl->srvs[ m_impl->native->GetCurrentBackBufferIndex() ];
     }
 
     result<void> swap_chain::resize( u32 pixel_width, u32 pixel_height )

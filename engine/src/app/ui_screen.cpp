@@ -14,10 +14,6 @@
 
 namespace ne::app
 {
-    namespace
-    {
-    }
-
     result<std::unique_ptr<ui_screen>> ui_screen::create( ui_screen_desc desc )
     {
         const asset::asset_entry* entry = desc.assets.find_by_source( desc.source );
@@ -31,8 +27,7 @@ namespace ne::app
             return make_error( std::format( "UI のファイルを読めません: {}", screen->m_source ) );
         }
         screen->load_sheets();
-        screen->request_images();
-        screen->request_font_faces();
+        screen->request_resources();
         screen->m_instance = screen->m_markup.instantiate( screen->m_doc, screen->m_doc.root() );
         screen->localize( screen->m_doc.root() );
         return screen;
@@ -47,7 +42,7 @@ namespace ne::app
     ui_screen::ui_screen( ui_screen_desc desc, const asset::asset_entry& entry )
         : m_assets( desc.assets ), m_reloader( desc.reloader ), m_source( std::move( desc.source ) ), m_entry( entry ), m_doc( m_text ),
           m_input( m_doc, ui::interaction_settings{ .keyboard_navigation = desc.navigation, .gamepad_navigation = desc.navigation } ),
-          m_navigation( desc.navigation )
+          m_tooltip( m_doc, m_input ), m_navigation( desc.navigation )
     {
         if( desc.strings != nullptr )
         {
@@ -137,14 +132,6 @@ namespace ne::app
         (void)ui::parse_style_sheet( *text, *s.rules, s.source );   // 書き間違いはログに出し、その宣言だけ飛ばす
     }
 
-    void ui_screen::request_images()
-    {
-        if( m_images )
-        {
-            m_images->request( m_markup, m_source );
-        }
-    }
-
     void ui_screen::localize( ui::node root )
     {
         if( m_localizer )
@@ -153,15 +140,19 @@ namespace ne::app
         }
     }
 
-    void ui_screen::request_font_faces()
+    void ui_screen::request_resources()
     {
+        std::vector<const ui::style_sheet*> sheets;
+        for( const std::unique_ptr<sheet>& s : m_sheets )
+        {
+            sheets.push_back( s->rules.get() );
+        }
+        if( m_images )
+        {
+            m_images->request( m_markup, sheets, m_source );
+        }
         if( m_font_faces )
         {
-            std::vector<const ui::style_sheet*> sheets;
-            for( const std::unique_ptr<sheet>& s : m_sheets )
-            {
-                sheets.push_back( s->rules.get() );
-            }
             m_font_faces->request( sheets, m_source );
         }
     }
@@ -188,27 +179,30 @@ namespace ne::app
                 reread = true;
             }
         }
-        if( reread )
-        {
-            request_font_faces();
-        }
         if( !m_markup_dirty )
         {
+            if( reread )
+            {
+                request_resources();
+            }
             return false;
         }
         m_markup_dirty = false;
         const std::vector<std::string> before( m_markup.stylesheets().begin(), m_markup.stylesheets().end() );
         if( !read_markup() )
         {
+            if( reread )
+            {
+                request_resources();
+            }
             return false;
         }
         if( !std::ranges::equal( before, m_markup.stylesheets() ) )
         {
             unload_sheets();
             load_sheets();
-            request_font_faces();
         }
-        request_images();
+        request_resources();
         m_instance.destroy( m_doc );
         m_instance = m_markup.instantiate( m_doc, m_doc.root() );
         localize( m_doc.root() );
@@ -259,6 +253,7 @@ namespace ne::app
             m_localizer->refresh();   // 言語・表が変わったら "@キー" を書き直す
         }
         m_input.process( frame.input, frame.gamepads, frame.delta_time );
+        m_tooltip.process();
         // 選んでいる間にマウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(キーとゲームパッドをゲームへ返す)
         const bool has_focus = m_input.focus().valid();
         if( m_navigation && m_navigation_focused && !has_focus )

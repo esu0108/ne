@@ -183,6 +183,8 @@ ne_add_test( ne_runtime_tests
     runtime/layout_tests.cpp
     runtime/markup_tests.cpp
     runtime/ui_screen_tests.cpp
+    runtime/ui_choice_widgets_tests.cpp
+    runtime/ui_slider_tooltip_tests.cpp
     runtime/plot_tests.cpp
     runtime/renderer/debug_draw_feature_tests.cpp
     runtime/renderer/deform_tests.cpp
@@ -225,7 +227,14 @@ ne_add_test( ne_runtime_tests
     runtime/simulation_tests.cpp
     runtime/temp_folder_tests.cpp
     runtime/text_tests.cpp
+    runtime/ui_background_tests.cpp
     runtime/ui_paint_cache_tests.cpp
+    runtime/ui_layout_transition_tests.cpp
+    runtime/ui_length_tests.cpp
+    runtime/ui_text_style_tests.cpp
+    runtime/ui_backdrop_tests.cpp
+    runtime/ui_gradient_shadow_tests.cpp
+    runtime/ui_sizing_tests.cpp
     runtime/ui_tests.cpp
     runtime/utf8_tests.cpp )
 target_link_libraries( ne_runtime_tests PRIVATE ne_physics ne_terrain )   # app::physics_module のテスト(物理のコンポーネント)、地形

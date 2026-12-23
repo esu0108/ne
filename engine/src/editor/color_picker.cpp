@@ -212,7 +212,7 @@ namespace ne::editor
         ui::layout_style box = column_layout();
         box.position = ui::position::absolute;
         ui::visual_style look;
-        look.opacity = 0.0f;   // 置くまで見せない(after_layout)
+        look.visible = false;   // 置くまで見せない(after_layout)
         m_panel = m_doc.create( m_layer, "cp-panel", box, look );
         if( !m_options.title.empty() )
         {
@@ -236,14 +236,13 @@ namespace ne::editor
         strip.position = ui::position::relative;
         strip.width = ui::length::px( plane_width );
         m_hue = m_doc.create( m_panel, "cp-bar", strip );
-        for( std::size_t i = 0; i + 1 < std::size( hue_stops ); ++i )
+        ui::gradient_style hues;
+        hues.angle = 90.0f;
+        for( const u32 hue : hue_stops )
         {
-            ui::visual_style segment = no_hits();
-            segment.background.gradient = ui::linear_gradient{ ui::color::rgb( hue_stops[ i ] ), ui::color::rgb( hue_stops[ i + 1 ] ), 90.0f };
-            ui::layout_style piece = grow_layout();
-            piece.height = ui::length::percent( 100.0f );
-            m_doc.create( m_hue, piece, segment );
+            hues.stops.push_back( { .fill = ui::color::rgb( hue ), .position = {} } );
         }
+        m_doc.edit_visual( m_hue ).background.gradient = std::move( hues );
         m_hue_marker = m_doc.create( m_hue, "cp-bar-marker", absolute_box( 0.0f, -1.0f, bar_marker_width, bar_height + 2.0f ), no_hits() );
 
         // 不透明度の帯(灰色の上に、透明から今の色へ)
@@ -586,7 +585,7 @@ namespace ne::editor
         const ui::color opaque = to_ui_color( glm::vec4( glm::vec3( m_value ), 1.0f ) );
         if( m_options.alpha )
         {
-            const ui::linear_gradient fade{ opaque.with_alpha( 0.0f ), opaque, 90.0f };
+            const ui::gradient_style fade = ui::gradient_style::linear( opaque.with_alpha( 0.0f ), opaque, 90.0f );
             if( m_doc.visual( m_alpha_fill ).background.gradient != fade )
             {
                 m_doc.edit_visual( m_alpha_fill ).background.gradient = fade;

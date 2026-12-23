@@ -317,6 +317,12 @@ namespace ne::ui
                             report( declaration_line, std::format( "@keyframes {} では {} を動かせません", keyframes_name, parts->name ) );
                             continue;
                         }
+                        if( keyframes_name && one.uses_viewport() )
+                        {
+                            report( declaration_line, std::format( "{}@keyframes {} の中の画面の大きさの単位(動かす値は要素のスタイルと別に読む。% で書く)",
+                                                                   unsupported_prefix, keyframes_name ) );
+                            continue;
+                        }
                         patch.merge( one );
                     }
                 }
@@ -328,10 +334,18 @@ namespace ne::ui
                     {
                         return false;
                     }
+                    // background の省略形は、色のほかに画像なども既定に戻す。動かすのは色だけなので、画像を書いていなければ使える
+                    std::vector<image_name> images;
+                    one.append_images( images );
+                    const auto resets_with_background = [ & ]( style_property property ) {
+                        return images.empty() && one.has( style_property::background ) &&
+                               ( property == style_property::gradient || property == style_property::background_image || property == style_property::background_size ||
+                                 property == style_property::background_position || property == style_property::background_repeat );
+                    };
                     for( u32 p = 0; p < style_property_count; ++p )
                     {
                         const auto property = static_cast<style_property>( p );
-                        if( one.has( property ) && !is_keyframe_animatable( property ) && property != style_property::gradient )
+                        if( one.has( property ) && !is_keyframe_animatable( property ) && !resets_with_background( property ) )
                         {
                             return false;
                         }
@@ -402,14 +416,6 @@ namespace ne::ui
                     {
                         advance();
                     }
-                    const auto unquote = []( std::string_view v ) {
-                        v = trim( v );
-                        if( v.size() >= 2 && ( v.front() == '"' || v.front() == '\'' ) && v.back() == v.front() )
-                        {
-                            v = v.substr( 1, v.size() - 2 );
-                        }
-                        return std::string( v );
-                    };
                     // src: "パス" か url( パス ) [format( … )](CSS の候補の並びは最初の 1 つを使う)
                     const auto source_of = [ & ]( std::string_view v ) {
                         const std::vector<std::string_view> candidates = split( v, ',' );
@@ -423,9 +429,9 @@ namespace ne::ui
                         {
                             return std::string();
                         }
-                        if( const auto args = function_arguments( words[ 0 ], "url" ); args && args->size() == 1 )
+                        if( auto path = parse_url( words[ 0 ] ) )
                         {
-                            return unquote( ( *args )[ 0 ] );
+                            return std::move( *path );
                         }
                         if( istarts_with( words[ 0 ], "local" ) )
                         {

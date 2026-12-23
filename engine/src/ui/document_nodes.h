@@ -5,6 +5,8 @@
 #include "ne/ui/document.h"
 #include "ne/ui/rich_text.h"
 
+#include "ui/animated_value.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -41,7 +43,11 @@ namespace ne::ui
     // 文字の要素: 並べた結果を幅ごとに2つまで覚える
     struct text_node
     {
-        std::string text;
+        std::string text;       // 表示する文字(リッチテキストならタグを除いたもの)
+        // .nui に書いたままの文字(document::set_markup_text)。white-space で空白と改行の扱いが変わったら text を作り直す。無ければ空
+        std::string source;
+        bool source_rich = false;
+        white_space_collapse source_collapse = white_space_collapse::collapse;   // 今の text を作ったときの扱い
         text_content base;      // 直接指定した中身(計算済みのスタイルは node_data::text_format)
 
         // リッチテキスト(document::set_rich_text。空ならスタイルなし)
@@ -51,6 +57,8 @@ namespace ne::ui
         {
             float size = 0.0f;                  // 字の大きさ(論理ピクセル)
             float weight = 0.0f;
+            bool italic = false;
+            float letter_spacing = 0.0f;         // 論理ピクセル
             std::optional<color> fill;          // 無ければ要素の字の色
             text_style style;                   // 影・縁取り・光彩・下線(fill は使わない)
             bool object = false;                // 文の中の画像
@@ -61,7 +69,7 @@ namespace ne::ui
             // 並べ方に効く値が同じか
             bool same_layout( const span_format& o ) const noexcept
             {
-                return size == o.size && weight == o.weight && object == o.object && object_size == o.object_size &&
+                return size == o.size && weight == o.weight && italic == o.italic && letter_spacing == o.letter_spacing && object == o.object && object_size == o.object_size &&
                        style.has_effects() == o.style.has_effects() && family == o.family;
             }
         };
@@ -78,13 +86,15 @@ namespace ne::ui
         };
         std::array<entry, 2> entries;
         shaped_text shaping;   // シェーピングの結果(幅だけ変わったときに使い回す。フォントが変わったら document が消す)
-        u32 next_entry = 0;
-        u32 final_entry = 0;   // 描くときに使うもの
+        u32 final_entry = 0;   // 描くときに使うもの(もう 1 つは測るときに使う)
 
         // 消した要素のものを別の文字の要素に使い回す(確保した領域は残し、中身は作ったときと同じにする)
         void reset() noexcept
         {
             text.clear();
+            source.clear();
+            source_rich = false;
+            source_collapse = white_space_collapse::collapse;
             base = {};
             rich.clear();
             formats.clear();
@@ -97,20 +107,8 @@ namespace ne::ui
                 e.layout.clear();
             }
             shaping.clear();
-            next_entry = 0;
             final_entry = 0;
         }
-    };
-
-    // トランジションで動かす値(項目によって使う所が違う)
-    struct animated_value
-    {
-        color c;
-        std::optional<color> optional_color;
-        float f = 0.0f;
-        corner_radii r;
-        std::optional<shadow_style> shadow;
-        transform_style t;
     };
 
     // 動いているキーフレームのアニメーション
@@ -126,6 +124,9 @@ namespace ne::ui
         style_property property = style_property::count;
         animated_value from;
         animated_value to;
+        // width・height で、行き先の大きさが書いた値だけでは決まらない(auto・割合など)とき: 並べて測る(測ったら measured に px で入れる)
+        bool needs_measure = false;
+        std::optional<length> measured;
         float start = 0.0f;   // document の時刻
         float duration = 0.0f;
         float delay = 0.0f;
@@ -157,8 +158,10 @@ namespace ne::ui
         std::vector<u32> classes;   // クラスの番号
         state_flags state = 0;
         std::string language;       // document::set_language()(空なら先祖のもの)
+        std::string tooltip;        // document::set_tooltip()
         bool style_dirty = false;   // スタイルを計算し直す(document::m_restyle に入っている)
         bool styled = false;        // 一度はスタイルを計算した(初めてのスタイルではトランジションしない)
+        bool appearing = false;     // 隠れていた先祖(display: none)が、この計算で見えるようになった(大きさのトランジションをしない)
         bool animating = false;     // document::m_animating に入っている
         std::vector<active_transition> transitions;   // 動いている項目(visual はその途中の値)
         bool keyframed = false;     // document::m_keyframed に入っている
@@ -242,8 +245,54 @@ namespace ne::ui
     inline edges inner_edges( const layout_style& l, const visual_style& v, float scale ) noexcept
     {
         const edges b = border_edges( v, scale );
-        const bool gutter = l.scrollbar_gutter && l.overflow == overflow::scroll && v.scrollbar.visible;
+        const bool gutter = l.scrollbar_gutter && l.overflow.scrolls( 1 ) && v.scrollbar.visible;
         const float bar = gutter ? ( v.scrollbar.hover_width + v.scrollbar.margin * 2.0f ) * scale : 0.0f;
         return { l.padding.left * scale + b.left, l.padding.top * scale + b.top, l.padding.right * scale + b.right + bar, l.padding.bottom * scale + b.bottom };
+    }
+
+    // 中身をずらせる最大の量(物理ピクセル。ずらせない向きは 0)
+    inline glm::vec2 scroll_room( const overflow_axes& o, glm::vec2 content, glm::vec2 view ) noexcept
+    {
+        const glm::vec2 room = glm::max( content - view, glm::vec2( 0.0f ) );
+        return { o.scrolls( 0 ) ? room.x : 0.0f, o.scrolls( 1 ) ? room.y : 0.0f };
+    }
+
+    // n の子を描く順に回る(z-index の小さい方から、同じなら要素の順。front_first なら逆に、手前から)。visit が true を返したら止める
+    template <class F>
+    void document::visit_children( const node_data& n, bool front_first, F&& visit ) const
+    {
+        bool layered = false;
+        for( u32 c = n.first_child; c != no_node && !layered; c = m_nodes[ c ].next )
+        {
+            layered = m_nodes[ c ].visual.z_index != 0;
+        }
+        if( !layered )
+        {
+            for( u32 c = front_first ? n.last_child : n.first_child; c != no_node; c = front_first ? m_nodes[ c ].previous : m_nodes[ c ].next )
+            {
+                if( visit( c ) )
+                {
+                    return;
+                }
+            }
+            return;
+        }
+        std::vector<u32> order;
+        for( u32 c = n.first_child; c != no_node; c = m_nodes[ c ].next )
+        {
+            order.push_back( c );
+        }
+        std::ranges::stable_sort( order, {}, [ & ]( u32 c ) { return m_nodes[ c ].visual.z_index; } );
+        if( front_first )
+        {
+            std::ranges::reverse( order );
+        }
+        for( const u32 c : order )
+        {
+            if( visit( c ) )
+            {
+                return;
+            }
+        }
     }
 }

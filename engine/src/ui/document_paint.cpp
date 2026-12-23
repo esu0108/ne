@@ -5,20 +5,59 @@
 #include "ui/document_nodes.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
 
 namespace ne::ui
 {
+    namespace
+    {
+        // 枠の中で画像を描く四角と、画像のうちその四角に出る部分(元の uv の中)
+        struct placed_image
+        {
+            rect box;
+            rect uv;
+        };
+
+        // object-fit と object-position。natural は画像の元の大きさ(物理ピクセル。分からなければ枠いっぱい)。
+        // はみ出す分は uv を狭めて省くので、切り抜きは要らない
+        placed_image place_image( const rect& content, glm::vec2 natural, const rect& uv, object_fit fit, const offset_2d& position, float scale )
+        {
+            const glm::vec2 room = content.size();
+            if( fit == object_fit::fill || natural.x <= 0.0f || natural.y <= 0.0f || room.x <= 0.0f || room.y <= 0.0f )
+            {
+                return { content, uv };
+            }
+            const glm::vec2 ratio = room / natural;
+            float zoom = 1.0f;
+            switch( fit )
+            {
+            case object_fit::contain: zoom = std::min( ratio.x, ratio.y ); break;
+            case object_fit::cover: zoom = std::max( ratio.x, ratio.y ); break;
+            case object_fit::scale_down: zoom = std::min( { ratio.x, ratio.y, 1.0f } ); break;
+            case object_fit::none:
+            case object_fit::fill: break;
+            }
+            const glm::vec2 size = natural * zoom;
+            const rect whole = rect::from_size( content.min + position.resolve( room - size, scale ), size );
+            const rect shown{ glm::max( whole.min, content.min ), glm::max( glm::min( whole.max, content.max ), glm::max( whole.min, content.min ) ) };
+            const auto uv_at = [ & ]( glm::vec2 p ) { return uv.min + ( p - whole.min ) / size * uv.size(); };
+            return { shown, { uv_at( shown.min ), uv_at( shown.max ) } };
+        }
+    }
+
     // --- 描く ---
 
     // スクロールバーの溝とつまみ。box は要素の枠の外側、thickness はつまみの太さ(論理ピクセル)
     std::optional<scrollbar_parts> document::bar_parts( const node_data& n, const rect& box, int axis, float thickness ) const noexcept
     {
         const scrollbar_style& s = n.visual.scrollbar;
-        if( n.layout.overflow != overflow::scroll || !s.visible )
+        if( !n.layout.overflow.scrolls( axis ) || !s.visible )
         {
             return std::nullopt;
         }
-        const glm::vec2 range = glm::max( n.content_extent - n.size, glm::vec2( 0.0f ) );   // 物理ピクセル
+        const glm::vec2 range = scroll_room( n.layout.overflow, n.content_extent, n.size );
         if( range[ axis ] < 0.5f )
         {
             return std::nullopt;
@@ -82,7 +121,7 @@ namespace ne::ui
             {
                 const node_data& n = doc.m_nodes[ index ];
                 const visual_style& v = n.shown_visual();
-                if( n.layout.display == display::none || v.opacity <= 0.0f )
+                if( n.layout.display == display::none )
                 {
                     return {};
                 }
@@ -93,7 +132,7 @@ namespace ne::ui
                     to_screen = to_screen.then( doc.local_transform( v, box ) );
                 }
                 const glm::vec2 point = to_screen.inverse().apply( screen_point );   // 変形の前の座標
-                if( n.layout.overflow != overflow::visible && !box.contains( point ) )
+                if( n.layout.overflow.clips() && !box.contains( point ) )
                 {
                     return {};
                 }
@@ -106,14 +145,12 @@ namespace ne::ui
                     }
                 }
                 const glm::vec2 child_origin = box.min - n.scroll * doc.m_scale;
-                for( u32 child = n.last_child; child != no_node; child = doc.m_nodes[ child ].previous )
-                {
-                    if( const scrollbar_hit hit = test( child, child_origin, to_screen, shown ); hit.target.valid() )
-                    {
-                        return hit;
-                    }
-                }
-                return {};
+                scrollbar_hit hit;
+                doc.visit_children( n, true, [ & ]( u32 child ) {
+                    hit = test( child, child_origin, to_screen, shown );
+                    return hit.target.valid();
+                } );
+                return hit;
             }
         };
         return tester{ *this, point }.test( m_root.index, glm::vec2( 0.0f ), {}, true );
@@ -268,15 +305,16 @@ namespace ne::ui
                    r.scale == scale && r.clip == clip;
         }
 
-        // 影と背景(塗り・グラデーション・枠)
-        void paint_box( const visual_style& v, const node_frame& frame )
+        // 影(前に書いたものほど手前)。inset なら内側の影だけ、そうでなければ外側の影だけ。box と radius は影を落とす四角
+        void paint_shadows( const visual_style& v, const rect& box, const corner_radii& radius, float opacity, bool inset )
         {
-            const rect& box = frame.box;
-            const corner_radii& radius = frame.radius;
-            const float opacity = frame.opacity;
-            if( v.shadow )
+            for( std::size_t i = v.shadows.size(); i-- > 0; )
             {
-                shadow_style s = *v.shadow;
+                if( v.shadows[ i ].inset != inset )
+                {
+                    continue;
+                }
+                shadow_style s = v.shadows[ i ];
                 s.shadow = s.shadow.with_alpha( opacity );
                 s.offset *= scale;
                 s.blur *= scale;
@@ -284,20 +322,170 @@ namespace ne::ui
                 s.radius = radius;
                 list.add_shadow( box, s );
             }
+        }
+
+        // 枠線の内側の角の丸み。隣の辺の太い方だけ縮める(シェーダーの枠線と同じ)
+        static corner_radii inner_radius( const node_frame& frame ) noexcept
+        {
+            const corner_radii& radius = frame.radius;
+            const edges& border = frame.border;
+            return { std::max( radius.top_left - std::max( border.top, border.left ), 0.0f ), std::max( radius.top_right - std::max( border.top, border.right ), 0.0f ),
+                     std::max( radius.bottom_right - std::max( border.bottom, border.right ), 0.0f ),
+                     std::max( radius.bottom_left - std::max( border.bottom, border.left ), 0.0f ) };
+        }
+
+        // 後ろのぼかし、影、背景(塗り・グラデーション・枠)
+        void paint_box( const visual_style& v, const node_frame& frame )
+        {
+            const rect& box = frame.box;
+            const corner_radii& radius = frame.radius;
+            const float opacity = frame.opacity;
+            if( v.backdrop.visible() )
+            {
+                backdrop_style s = v.backdrop;
+                s.blur *= scale;
+                list.add_backdrop( box, s, radius, opacity );   // 自分の影は混ぜないので、影より先
+            }
+            paint_shadows( v, box, radius, opacity, false );
+            const document::inline_image* background = drawable( v.background_image.image );
+            const document::inline_image* border_image = drawable( v.border_image.image );
+            const border_style border = border_image ? border_style{} : v.background.border.scaled( scale ).with_alpha( opacity );   // 画像の枠は枠線の代わり
             const box_style& bg = v.background;
-            if( bg.fill.visible() || bg.gradient || bg.border.visible() )
+            if( bg.fill.visible() || bg.gradient || ( border.visible() && !background ) )
             {
                 box_style s = bg;
                 s.fill = s.fill.with_alpha( opacity );
-                s.border = s.border.scaled( scale ).with_alpha( opacity );
+                s.border = background ? border_style{} : border;
                 s.radius = radius;
                 if( s.gradient )
                 {
-                    s.gradient->from = s.gradient->from.with_alpha( opacity );
-                    s.gradient->to = s.gradient->to.with_alpha( opacity );
+                    s.gradient = s.gradient->scaled( scale ).with_alpha( opacity );
                 }
                 list.add_box( box, s );
             }
+            if( background )
+            {
+                paint_background_image( v.background_image, *background, frame );
+                if( border.visible() )
+                {
+                    list.add_box( box, { .radius = radius, .border = border } );   // 枠線は背景の画像より手前
+                }
+            }
+            paint_shadows( v, inset_rect( box, frame.border ), inner_radius( frame ), opacity, true );   // 枠線の内側なので、枠線の後でよい
+            if( border_image )
+            {
+                paint_border_image( v.border_image, *border_image, frame );
+            }
+        }
+
+        // 描ける画像(登録されていて、テクスチャがある)
+        const document::inline_image* drawable( image_name name ) const noexcept
+        {
+            const document::inline_image* image = name ? doc.find_inline_image( name ) : nullptr;
+            return image && image->texture != shader::invalid_index ? image : nullptr;
+        }
+
+        // 背景の画像: 枠線の内側を基準に置き、要素全体(枠線の下も)に描く。繰り返しはシェーダーがするので、図形は 1 つ
+        void paint_background_image( const background_image_style& s, const document::inline_image& image, const node_frame& frame )
+        {
+            const rect& box = frame.box;
+            const rect area = inset_rect( box, frame.border );
+            const glm::vec2 room = glm::max( area.size(), glm::vec2( 0.0f ) );
+            const bool sized = image.size.x > 0.0f && image.size.y > 0.0f;
+            const glm::vec2 natural = sized ? image.size * scale : room;   // 大きさの分からない画像は枠線の内側いっぱい
+            glm::vec2 size = natural;
+            if( s.size.kind == background_size::mode::lengths )
+            {
+                const auto given = [ & ]( const length& l, float reference ) {
+                    return l.is_auto() ? std::nullopt : std::optional( l.resolve( reference, scale ) );
+                };
+                const std::optional<float> width = given( s.size.width, room.x );
+                const std::optional<float> height = given( s.size.height, room.y );
+                size.x = width ? *width : height && natural.y > 0.0f ? *height * natural.x / natural.y : natural.x;
+                size.y = height ? *height : width && natural.x > 0.0f ? *width * natural.y / natural.x : natural.y;
+            }
+            else if( natural.x > 0.0f && natural.y > 0.0f )
+            {
+                const glm::vec2 ratio = room / natural;
+                size = natural * ( s.size.kind == background_size::mode::cover ? std::max( ratio.x, ratio.y ) : std::min( ratio.x, ratio.y ) );
+            }
+            if( size.x <= 0.0f || size.y <= 0.0f )
+            {
+                return;
+            }
+            const rect tile = rect::from_size( area.min + s.position.resolve( room - size, scale ), size );
+            rect target = box;
+            const std::array<bool, 2> repeats = { s.repeat.x, s.repeat.y };
+            for( int axis = 0; axis < 2; ++axis )
+            {
+                if( !repeats[ static_cast<std::size_t>( axis ) ] )
+                {
+                    target.min[ axis ] = std::max( target.min[ axis ], tile.min[ axis ] );
+                    target.max[ axis ] = std::min( target.max[ axis ], tile.max[ axis ] );
+                }
+            }
+            if( target.empty() )
+            {
+                return;
+            }
+            const rect uv{ ( target.min - tile.min ) / size, ( target.max - tile.min ) / size };
+            image_style style{ .tint = color::white().with_alpha( frame.opacity ), .uv = uv };
+            // 1 枚に収まる向きは繰り返さない(端で反対側の色が混ざらない)
+            constexpr float slack = 1e-4f;
+            style.repeat_x = s.repeat.x && ( uv.min.x < -slack || uv.max.x > 1.0f + slack );
+            style.repeat_y = s.repeat.y && ( uv.min.y < -slack || uv.max.y > 1.0f + slack );
+            const bool whole = target == box;
+            const bool clips = !whole && frame.radius.any();   // 一部だけに描くときは、要素の角の丸みで切り抜く
+            if( whole )
+            {
+                style.radius = frame.radius;
+            }
+            if( clips )
+            {
+                list.push_clip( box, frame.radius );
+            }
+            list.add_image( target, image.texture, style );
+            if( clips )
+            {
+                list.pop_clip();
+            }
+        }
+
+        // 枠の画像(9 分割)
+        void paint_border_image( const border_image_style& s, const document::inline_image& image, const node_frame& frame )
+        {
+            if( image.size.x <= 0.0f || image.size.y <= 0.0f )
+            {
+                return;   // 切る位置が決まらない
+            }
+            const glm::vec4 image_size( image.size, image.size );
+            const glm::vec4 slice = glm::clamp( glm::vec4( s.slice.left.resolve( image.size.x, 1.0f ), s.slice.top.resolve( image.size.y, 1.0f ),
+                                                           s.slice.right.resolve( image.size.x, 1.0f ), s.slice.bottom.resolve( image.size.y, 1.0f ) ),
+                                                glm::vec4( 0.0f ), image_size );   // 左・上・右・下。画像のピクセル
+            const glm::vec4 widths( s.width.left.resolve( frame.border.left, scale ), s.width.top.resolve( frame.border.top, scale ),
+                                    s.width.right.resolve( frame.border.right, scale ), s.width.bottom.resolve( frame.border.bottom, scale ) );
+            // 並べる枚数: 辺の画像は、枠の太さに合わせた倍率で並べる(CSS と同じ。上下・左右で違えば上・左の倍率)
+            const auto zoom_of = [ & ]( int near, int far ) {
+                return slice[ near ] > 0.0f && widths[ near ] > 0.0f ? widths[ near ] / slice[ near ]
+                       : slice[ far ] > 0.0f && widths[ far ] > 0.0f ? widths[ far ] / slice[ far ]
+                                                                     : scale;
+            };
+            const auto tiles_of = [ & ]( slice_repeat mode, int axis, float zoom ) {
+                const float middle = ( image.size[ axis ] - slice[ axis ] - slice[ axis + 2 ] ) * zoom;
+                const float room = frame.box.size()[ axis ] - widths[ axis ] - widths[ axis + 2 ];
+                if( mode == slice_repeat::stretch || middle <= 0.0f || room <= 0.0f )
+                {
+                    return 0.0f;
+                }
+                const float count = room / middle;
+                return mode == slice_repeat::round ? std::max( std::round( count ), 1.0f ) : count;
+            };
+            list.add_nine_slice( frame.box, image.texture,
+                                 { .tint = color::white().with_alpha( frame.opacity ),
+                                   .widths = widths,
+                                   .source = slice / image_size,
+                                   .tiles = { tiles_of( s.repeat.x, 0, zoom_of( 1, 3 ) ), tiles_of( s.repeat.y, 1, zoom_of( 0, 2 ) ) },
+                                   .fill = s.fill } );
         }
 
         // 中身の矩形(padding と枠の内側)に画像と文字を描き、その矩形を返す
@@ -319,12 +507,18 @@ namespace ne::ui
                 s.tint = s.tint.with_alpha( opacity );
                 s.border = s.border.scaled( scale ).with_alpha( opacity );
                 s.radius = s.radius.scaled( scale );
-                list.add_image( content, n.image->texture, s );
+                const visual_style& v = n.shown_visual();
+                const placed_image placed = place_image( content, n.image->size * scale, s.uv, v.object_fit, v.object_position, scale );
+                s.uv = placed.uv;
+                if( placed.box.width() > 0.0f && placed.box.height() > 0.0f )
+                {
+                    list.add_image( placed.box, n.image->texture, s );
+                }
             }
             if( n.text )
             {
                 // overflow が visible でなければ、文字も枠の内側で切り抜く(CSS と同じ。はみ出す 1 行の文字を切る)
-                const bool clips = n.layout.overflow != overflow::visible;
+                const bool clips = n.layout.overflow.clips();
                 if( clips )
                 {
                     list.push_clip( inset_rect( box, border ), {} );
@@ -343,18 +537,12 @@ namespace ne::ui
         bool paint_inside( const node_data& n, const node_frame& frame, const rect& content, const std::optional<color>& text_color )
         {
             const rect& box = frame.box;
-            const corner_radii& radius = frame.radius;
             const edges& border = frame.border;
             const float opacity = frame.opacity;
-            const bool clips = n.layout.overflow != overflow::visible;
+            const bool clips = n.layout.overflow.clips();
             if( clips )
             {
-                // 角の半径は隣の辺の太い方だけ縮める(シェーダーの枠線と同じ)
-                const corner_radii inner{ std::max( radius.top_left - std::max( border.top, border.left ), 0.0f ),
-                                          std::max( radius.top_right - std::max( border.top, border.right ), 0.0f ),
-                                          std::max( radius.bottom_right - std::max( border.bottom, border.right ), 0.0f ),
-                                          std::max( radius.bottom_left - std::max( border.bottom, border.left ), 0.0f ) };
-                list.push_clip( inset_rect( box, border ), inner );
+                list.push_clip( inset_rect( box, border ), inner_radius( frame ) );
             }
             if( n.canvas && *n.canvas && frame.visible )
             {
@@ -363,10 +551,10 @@ namespace ne::ui
             }
             bool replayable = !n.canvas;
             const glm::vec2 child_origin = box.min - n.scroll * scale;
-            for( u32 child = n.first_child; child != no_node; child = doc.m_nodes[ child ].next )
-            {
+            doc.visit_children( n, false, [ & ]( u32 child ) {
                 replayable = paint( child, child_origin, opacity, text_color, frame.visible ) && replayable;
-            }
+                return false;
+            } );
             if( frame.visible )
             {
                 paint_scrollbars( n, box, opacity );
@@ -426,7 +614,7 @@ namespace ne::ui
             {
                 const node_data& n = doc.m_nodes[ index ];
                 const visual_style& v = n.shown_visual();
-                if( n.layout.display == display::none || v.opacity <= 0.0f )
+                if( n.layout.display == display::none )
                 {
                     return no_node;
                 }
@@ -438,18 +626,20 @@ namespace ne::ui
                 }
                 const glm::vec2 point = to_screen.inverse().apply( screen_point );   // 変形の前の座標
                 const bool inside = box.contains( point );
-                if( n.layout.overflow != overflow::visible && !inside )
+                if( n.layout.overflow.clips() && !inside )
                 {
                     return no_node;   // 切り抜いた外の子は選ばない
                 }
-                // 手前(後の子)から
+                // 手前(描く順の後)から
                 const glm::vec2 child_origin = box.min - n.scroll * scale;
-                for( u32 child = n.last_child; child != no_node; child = doc.m_nodes[ child ].previous )
+                u32 hit = no_node;
+                doc.visit_children( n, true, [ & ]( u32 child ) {
+                    hit = test( child, child_origin, to_screen, shown );
+                    return hit != no_node;
+                } );
+                if( hit != no_node )
                 {
-                    if( const u32 hit = test( child, child_origin, to_screen, shown ); hit != no_node )
-                    {
-                        return hit;
-                    }
+                    return hit;
                 }
                 return inside && shown && n.visual.hit_testable ? index : no_node;
             }
@@ -461,7 +651,7 @@ namespace ne::ui
     {
         const glm::vec2 center = box.min + box.size() * v.transform_origin;
         const transform_style shape = v.shown_transform();
-        return transform_2d::around( center, shape.scale, shape.translate * m_scale, shape.rotate );
+        return transform_2d::around( center, shape.scale, shape.translate.resolve( box.size(), m_scale ), shape.rotate );
     }
 
     transform_2d document::screen_transform( node n ) const noexcept

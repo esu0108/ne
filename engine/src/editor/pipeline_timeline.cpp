@@ -508,7 +508,7 @@ namespace ne::editor
 
     void pipeline_timeline::set_measuring( bool measuring )
     {
-        m_doc.set_state( m_measure, ui::state_bit::disabled, measuring );
+        m_doc.set_enabled( m_measure, !measuring );
         if( measuring != m_measuring )
         {
             m_measuring = measuring;
@@ -536,7 +536,7 @@ namespace ne::editor
             case ui::event_type::click:
                 if( m_doc.within( e.target, m_measure ) )
                 {
-                    m_measure_requested = ( m_doc.state( m_measure ) & ui::state_bit::disabled ) == 0;
+                    m_measure_requested = m_doc.enabled( m_measure );
                     break;
                 }
                 for( const chip& c : m_chips )

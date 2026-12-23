@@ -64,7 +64,7 @@ namespace ne::ui
             in.wheel_horizontal = 0.0f;
         }
 
-        // 板の四角(板の座標)を画面へコピーして囲む。カメラの後ろの角があれば、写せた角だけで囲む(全部後ろなら画面の外)
+        // 板の四角(板の座標)を画面に投影して囲む。カメラの後ろの角があれば、投影できた角だけで囲む(全部後ろなら画面の外)
         rect screen_area( const panel_placement& placement, const rect& r, const world_camera& camera )
         {
             const glm::vec2 corners[] = { r.min, { r.max.x, r.min.y }, r.max, { r.min.x, r.max.y } };

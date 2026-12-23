@@ -2,7 +2,6 @@
 
 #include "panel_helpers.h"
 
-#include <algorithm>
 #include <cmath>
 #include <format>
 #include <string>
@@ -35,13 +34,9 @@ namespace ne::editor
         m_progress = m_doc.create( bar, "status-progress status-hidden", row_layout( height - 4.0f ) );
         m_progress_text = m_doc.create_text( m_progress, "" );
         m_doc.set_classes( m_progress_text, "status-text" );
-        ui::layout_style track = row_layout( progress_track_height );
+        ui::layout_style track;
         track.width = ui::length::px( progress_track_width );
-        track.align_items = ui::align::stretch;
-        const ui::node track_node = m_doc.create( m_progress, "status-progress-track", track );
-        ui::layout_style fill;
-        fill.width = ui::length::percent( 0.0f );
-        m_progress_fill = m_doc.create( track_node, "status-progress-fill", fill );
+        m_progress_bar.emplace( m_doc, m_progress, track );
     }
 
     void status_bar::set_text( ui::node n, std::string_view text )
@@ -77,17 +72,11 @@ namespace ne::editor
         {
             m_doc.toggle_class( m_progress, "status-hidden", !fraction );
         }
-        if( !fraction )
+        if( fraction )
         {
-            return;
+            m_progress_bar->set_value( *fraction );
+            set_text( m_progress_text, text );
         }
-        const float percent = std::clamp( *fraction, 0.0f, 1.0f ) * 100.0f;
-        if( percent != m_progress_percent )
-        {
-            m_progress_percent = percent;
-            m_doc.edit_layout( m_progress_fill ).width = ui::length::percent( percent );
-        }
-        set_text( m_progress_text, text );
     }
 
     void status_bar::show( count& c, u64 value )

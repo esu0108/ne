@@ -44,8 +44,8 @@ namespace ne::editor
 .status-count.warning { color: $warning; }
 .status-count.error { color: $error; }
 .status-progress { gap: 8px; }
-.status-progress-track { border-radius: 3px; background: $field; }
-.status-progress-fill { border-radius: 3px; background: $accent; }
+.status-progress .ne-progress { background: $field; }
+.status-progress .ne-progress-fill { background: $accent; }
 .status-hidden { display: none; }
 .ws-bar { height: 32px; padding: 0 10px; gap: 4px; background: $bar; border-bottom: 1px $border; }
 .ws-tab { height: 24px; padding: 0 12px; gap: 7px; border-radius: 6px; color: $text-muted; cursor: pointer; transition: background 0.1s, color 0.1s; }

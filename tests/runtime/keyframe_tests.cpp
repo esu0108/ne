@@ -190,6 +190,7 @@ TEST_CASE( "スタイルシート: transform・transform-origin・animation・@k
 
     // 同じ名前をまた書くと置き換える
     CHECK( parse( sheet, "@keyframes pop { 30% { opacity: 0.5; } }" ).errors == 0 );
+    CHECK( parse( sheet, "@keyframes image { from { background: url(a); } }" ).errors == 1 );   // 画像は動かせない
     REQUIRE( sheet.find_keyframes( "pop" )->size() == 1 );
     CHECK( ( *sheet.find_keyframes( "pop" ) )[ 0 ].offset == doctest::Approx( 0.3f ) );
 }

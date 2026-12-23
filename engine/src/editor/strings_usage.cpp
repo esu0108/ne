@@ -12,6 +12,7 @@
 #include "ne/ui/string_table.h"
 
 #include <algorithm>
+#include <functional>
 
 namespace ne::editor
 {
@@ -31,9 +32,12 @@ namespace ne::editor
         const ui::markup_parse_result parsed = ui::parse_markup( text, "<strings_usage>", ui::markup_log::quiet );   // 書き間違いはプレビューが出す
         for( const ui::markup_element& e : parsed.markup.elements() )
         {
-            if( const std::optional<std::string_view> key = ui::localized_key( e.text ) )
+            for( const std::string& written : { std::cref( e.text ), std::cref( e.tooltip ) } )
             {
-                out.emplace_back( std::string( *key ), e.line );
+                if( const std::optional<std::string_view> key = ui::localized_key( written ) )
+                {
+                    out.emplace_back( std::string( *key ), e.line );
+                }
             }
         }
         return out;

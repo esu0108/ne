@@ -41,7 +41,7 @@ TEST_CASE( "スタイルの差分: 書いた項目だけをコピーする(入�
     style_patch patch;
     patch.padding_left( 3.0f ).text_color( color::rgb( 0xff0000 ) ).font_size( 30.0f );
     CHECK( patch.has( style_property::padding_left ) );
-    CHECK_FALSE( patch.has( style_property::padding ) );
+    CHECK_FALSE( patch.has( style_property::padding_top ) );
 
     layout_style layout;
     layout.padding.top = 7.0f;
@@ -443,10 +443,10 @@ TEST_CASE_FIXTURE( fixture, "スタイルシートの文字列: 項目・値・�
     CHECK( v.opacity == 0.5f );
     CHECK( v.text_color == color::rgba( 0xFFFFFF88 ) );
     CHECK( v.cursor == platform::cursor_shape::hand );
-    REQUIRE( v.shadow );
-    CHECK( v.shadow->offset == glm::vec2( 0, 2 ) );
-    CHECK( v.shadow->blur == 8.0f );
-    CHECK( v.shadow->shadow == color::rgba( 0x00000080 ) );
+    REQUIRE( v.shadows.size() == 1 );
+    CHECK( v.shadows[ 0 ].offset == glm::vec2( 0, 2 ) );
+    CHECK( v.shadows[ 0 ].blur == 8.0f );
+    CHECK( v.shadows[ 0 ].shadow == color::rgba( 0x00000080 ) );
     REQUIRE( doc.visual( g ).background.gradient );
     CHECK( doc.visual( g ).background.gradient->angle == 90.0f );
     CHECK_FALSE( doc.visual( g ).hit_testable );

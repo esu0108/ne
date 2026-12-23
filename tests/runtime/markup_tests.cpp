@@ -57,7 +57,7 @@ TEST_CASE( "UI のファイル: 入れ子・属性・文字・リッチテキス
     REQUIRE( panel.children.size() == 4 );
 
     const auto& header = m.elements()[ panel.children[ 0 ] ];
-    CHECK( header.style.has( style_property::padding ) );
+    CHECK( header.style.has( style_property::padding_left ) );
     CHECK( header.style.has( style_property::row_gap ) );
     REQUIRE( header.children.size() == 2 );
     const auto& title = m.elements()[ header.children[ 0 ] ];

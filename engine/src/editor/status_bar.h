@@ -7,6 +7,7 @@
 #include "ne/core/types.h"
 #include "ne/editor/text_catalog.h"
 #include "ne/ui/document.h"
+#include "ne/ui/widgets.h"
 
 #include <optional>
 #include <string_view>
@@ -18,7 +19,6 @@ namespace ne::editor
     public:
         static constexpr float height = 24.0f;   // 論理ピクセル
         static constexpr float progress_track_width = 120.0f;
-        static constexpr float progress_track_height = 6.0f;
 
         status_bar( ui::document& doc, ui::node parent, const text_catalog& texts );
 
@@ -33,7 +33,7 @@ namespace ne::editor
         ui::node errors() const noexcept { return m_errors.box; }
         ui::node fps() const noexcept { return m_fps; }
         ui::node progress() const noexcept { return m_progress; }
-        ui::node progress_fill() const noexcept { return m_progress_fill; }
+        ui::node progress_fill() const noexcept { return m_progress_bar->fill(); }
         ui::node progress_text() const noexcept { return m_progress_text; }
 
     private:
@@ -52,9 +52,8 @@ namespace ne::editor
         ui::node m_document;
         ui::node m_fps;
         ui::node m_progress;        // バーと文字
-        ui::node m_progress_fill;   // バーの進んだ分(幅を ％ で)
         ui::node m_progress_text;
-        float m_progress_percent = 0.0f;   // バーに出している ％
+        std::optional<ui::progress_bar> m_progress_bar;
         count m_warnings;
         count m_errors;
     };

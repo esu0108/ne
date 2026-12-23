@@ -122,13 +122,14 @@ namespace ne::ui::detail
         void set( node n, input_source source );
         void blur() noexcept { m_blur_pending = true; }
         void press_at( node target );   // ポインタで押した(フォーカスできる先祖へ移す)
+        void set_scope( node n ) noexcept { m_scope = n; }
+        node scope() const noexcept { return m_scope; }   // フォーカスを動かす範囲(空なら全体)
         // キーボード・ゲームパッド(hover / cursor は Shift+F10 でフォーカスが無いときの位置)
         void process( const platform::input_state& input, std::span<const platform::gamepad_state> gamepads, float delta_time, node hover );
 
         node focus() const noexcept { return m_focus; }
         bool visible() const noexcept { return m_visible; }
         bool activate_held() const noexcept { return m_activate_held; }
-        bool cancelled() const noexcept { return m_cancelled; }
         bool blur_pending() const noexcept { return m_blur_pending; }
 
     private:
@@ -169,10 +170,10 @@ namespace ne::ui::detail
         event_sink& m_sink;
         scroll_controller& m_scroll;
         node m_focus;
+        node m_scope;
         bool m_visible = false;
         bool m_blur_pending = false;
         bool m_activate_held = false;   // フォーカスの要素で決定のボタンを押している
-        bool m_cancelled = false;
         direction m_held = direction::none;
         repeat_timer m_repeat;
     };

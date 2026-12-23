@@ -23,35 +23,51 @@
 //   セレクターの並びの 1 つでも読めなければ規則ごと捨てる(CSS と同じ)。項目の名前と言葉は大文字小文字を区別しない。
 //   値はどの項目も initial(既定の値)・inherit(親の値)・unset(受け継ぐ項目は inherit、ほかは initial)を書ける。最後の !important も書ける。
 //   長さ: px(単位の無い数も px。nss だけ)、em(font-size では親の字の大きさ、ほかの項目では自分の字の大きさの倍)、
-//   rem(ルートの要素の字の大きさの倍。無ければ rem_pixels)、割合(大きさの項目と font-size・line-height)。
+//   rem(ルートの要素の字の大きさの倍。無ければ rem_pixels)、vw / vh / vmin / vmax(画面の大きさの 1/100。論理ピクセル)、
+//   割合(大きさの項目と font-size・line-height)。数・長さを書く所には式 calc() / min() / max() / clamp() も書ける(+ と - の前後は空ける。
+//   割合を含められるのは width・height とその最小・最大、flex-basis、left など、translate。割合を含むものどうしの min・max と、
+//   left など・translate の割合の min・max は読めない)。
 //   項目:
 //   レイアウト: display(flex / grid / none)、position(static / relative / absolute)、flex-direction、flex-wrap、flex-flow、flex
 //   (none / auto / 伸び [縮み] [基準]。数 1 つなら基準は 0)、flex-grow、flex-shrink、flex-basis、justify-content、align-items、
-//   align-self、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow
-//   (visible / hidden / scroll / auto。auto は scroll と同じ: スクロールバーは溢れたときだけ描く)、scrollbar-gutter(auto / stable)、
-//   width、height、min-width、min-height(auto / 12px / 50%)、max-width、max-height(none / auto / 長さ)、
+//   align-self、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow・overflow-x・overflow-y
+//   (visible / hidden / scroll / auto。auto は scroll と同じ: スクロールバーは溢れたときだけ描く。overflow は 1〜2 個: 横 縦)、scrollbar-gutter(auto / stable)、
+//   width、height(auto / 12px / 50% / fit-content / min-content / max-content)、min-width、min-height(auto / 12px / 50%)、max-width、max-height(none / auto / 長さ)、
+//   aspect-ratio(auto / 16 / 9 / 1.5。幅 ÷ 高さ。使われ方は style.h の layout_style::aspect_ratio)、
 //   box-sizing(border-box だけ。大きさはいつも枠線と余白を含む)、padding、margin、inset(1〜4 個。CSS と同じ順。margin・inset は auto も)、
-//   padding-left など・margin-left など(1 個)、left / top / right / bottom(auto も。absolute なら親の内側からの距離で、左右の両方を書き
+//   padding-left など・margin-left など(1 個)、left / top / right / bottom(auto・割合も。inset も同じ。absolute なら親の内側からの距離で、左右の両方を書き
 //   大きさが auto なら伸ばす。relative なら並べた位置からずらす。static では使わない。style.h の layout_style::inset)、
 //   gap(1〜2 個: 行 列)、row-gap、column-gap、grid-*(grid-template-columns など)。
-//   見た目: background(none / 色 / linear-gradient( [角度 か to 辺 [辺],] 色, 色 ))、background-color、border-radius(1〜4 個)、
+//   見た目: background(none / 色 / グラデーション / [url( パス )] [位置 [/ 大きさ]] [繰り返し] [色])、
+//   background-color、background-image(none / url( パス ) / グラデーション)、background-size(auto / cover / contain / 長さか割合 1〜2 個)、
+//   グラデーションは linear-gradient( [角度 か to 辺 [辺],] 色 [位置 [位置]], 色, … )、radial-gradient( [circle / ellipse] [半径 1〜2 個 / closest-side など] [at 位置], … )、
+//   conic-gradient( [from 角度] [at 位置], … )と、repeating- を付けて最初から最後の色までを繰り返すもの(位置は長さか割合。conic は角度か割合)、
+//   background-position(object-position と同じ書き方。既定は左上)、background-repeat(repeat / repeat-x / repeat-y / no-repeat。1〜2 個)、
+//   border-image(url( パス ) 切る位置 [fill] [/ 太さ] [埋め方])、border-image-source、border-image-slice(画像のピクセルの数か割合 1〜4 個と fill)、
+//   border-image-width(長さか、border-width の何倍かの数。1〜4 個)、border-image-repeat(stretch / repeat / round。1〜2 個)、
+//   url( パス ) は assets/ からのパス(読むのは呼ぶ側: app::ui_images。C++ で登録した名前も書ける)、border-radius(1〜4 個)、
 //   border・border-top など(太さ・線の種類・色を順不同で。どれも省ける。太さは長さか thin / medium / thick。線の種類は solid、
 //   none / hidden は太さ 0、dashed などは solid で描く。線の種類を省いて太さを書いたら solid(nss だけ。CSS は描かない)、
 //   色を省いたら色は変えない)、border-width・border-color・border-style(1〜4 個)、border-top-width など(辺ごと)、
-//   box-shadow(none / [inset] x y [ぼかし [広げる]] 色。色は前でも後でもよい。描くのは inset でない最初の 1 つ)、
-//   opacity(数か割合)、visibility(visible / hidden / collapse)、color、cursor(default / auto / pointer / text / move / *-resize /
+//   box-shadow(none / [inset] x y [ぼかし [広げる]] 色。色は前でも後でもよい。, で並べる。前のものほど手前。inset は枠線の内側の影)、
+//   backdrop-filter(none / blur( 長さ ) brightness( 倍率 ) saturate( 倍率 ) grayscale( 0〜1 ) を空白で並べる。後ろに見えるものを変える。
+//   画面の UI だけ。style.h の visual_style::backdrop)、opacity(数か割合)、z-index(auto / 整数。兄弟の中の描く順。style.h の visual_style::z_index)、visibility(visible / hidden / collapse)、color、cursor(default / auto / pointer / text / move / *-resize /
 //   not-allowed / none)、pointer-events(auto / none)、focusable、draggable(true / false。nss だけ)、
-//   transform(none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( 角度 ) を空白で並べる。
-//   順は問わず、移動は足し、倍率は掛け、角度は足す)、translate / scale / rotate(CSS の個別の性質。transform と同じ合わせ方で合わせる)、
+//   object-fit(fill / contain / cover / none / scale-down)、object-position(長さか割合か left / center / right と top / center / bottom。
+//   1〜2 個)、transform(none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( 角度 ) を空白で並べる。
+//   順は問わず、移動は足し、倍率は掛け、角度は足す。移動の割合は要素自身の大きさが基準)、translate / scale / rotate(CSS の個別の性質。transform と同じ合わせ方で合わせる)、
 //   transform-origin(割合 か left / center / right と top / center / bottom。1〜2 個)。
-//   文字(子孫の文字の要素へ受け継ぐ): font([太さ] 大きさ[/行の高さ] 系統)、font-size、font-weight(1〜1000 / normal / bold)、
+//   文字(子孫の文字の要素へ受け継ぐ): font([斜体] [太さ] 大きさ[/行の高さ] 系統)、font-size、font-weight(1〜1000 / normal / bold)、
+//   font-style(normal / italic / oblique)、letter-spacing(normal / 長さ。行の終わりには足さない)、
 //   font-family(font_library の系統の名前。並びは最初の 1 つ)、line-height(倍率 / normal / 割合 / em / 長さ。どれも倍率にして受け継ぐ)、
 //   text-align(start / center / end / left / right)、
-//   white-space(normal / nowrap)、text-outline / text-glow(none / 太さ・半径 色。縁取り・光彩。nss だけ)、
+//   white-space(normal / nowrap / pre / pre-wrap / pre-line。空白と改行の扱いは .nui に書いた文字だけ: C++ で渡した文字は書いたとおりに出す)、line-clamp(none / 行数。受け継がない。続きがあれば最後の行の終わりを「…」にし、高さもその行数にする)、
+//   text-overflow(clip / ellipsis。受け継がない。文字の要素に white-space: nowrap; overflow: hidden と一緒に書く)、text-outline / text-glow(none / 太さ・半径 色。縁取り・光彩。nss だけ)、
 //   text-decoration(none / underline / line-through / 両方)、text-decoration-color。
 //   transition(none / [項目] [時間] [曲線] [遅れ], …。順は問わず、時間は 1 つ目が長さ・2 つ目が遅れ。項目を省くと all。
-//   項目は all・background・border-color・border-width・color・opacity・border-radius・box-shadow・transform・translate・scale・rotate と
-//   辺ごとの枠線。動かせない・知らない項目の組はその組だけ捨てる。曲線は linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier())、
+//   項目は all・background・border-color・border-width・color・opacity・border-radius・box-shadow・backdrop-filter・transform・translate・scale・rotate と
+//   辺ごとの枠線、width・height(auto や中身の大きさとの間も)、min-width など・padding・margin・inset・left など・gap・flex・flex-grow・flex-basis
+//   (数どうしの間だけ)。動かせない・知らない項目の組はその組だけ捨てる。曲線は linear / ease / ease-in / ease-out / ease-in-out / cubic-bezier())、
 //   animation(none / 名前 時間 [曲線] [遅れ] [回数 / infinite] [normal / alternate] [none / forwards / backwards / both], …)。
 //   @keyframes 名前 { from { … } 50% { … } to { … } }(0%〜100%。「0%, 100% { … }」のように並べてもよい。同じ名前を
 //   また書くと前のものを置き換える。項目は動かせるものだけ。!important の宣言は使わない)。
@@ -60,11 +76,12 @@
 //   色: #rgb、#rgba、#rrggbb、#rrggbbaa、rgb() / rgba()(カンマか空白区切り、/ 不透明度、割合も)、hsl() / hsla()、transparent、名前の色(148 個)。
 //
 // - トランジション: 規則に transition( 項目, 秒, 曲線 ) を書くと、その項目が変わったときに時間をかけて変える
-//   (document::update() の delta_time で進む)。変えられるのは色(背景・枠線・文字)、不透明度、角の半径、枠線の太さ、影、変形。
+//   (document::update() の delta_time で進む)。変えられるのは色(背景・枠線・文字)、不透明度、角の半径、枠線の太さ、影、後ろのぼかし、変形、
+//   大きさ・余白・位置(動いている間は毎フレーム並べ直す)。
 //   いちばん詳しい規則の transition が使われる(CSS と同じく、まとめて上書き)。途中で戻ると今の値から戻る。
 //   要素を作って初めてのスタイルでは動かさない。
 // - キーフレームのアニメーション: 規則に animation を書くと、その名前が付いたとき(要素を作ったときも)に始まり、名前が外れたら
-//   止まって元のスタイルに戻る。動かせるのはトランジションと同じ項目(枠線の太さは除く)。動いている値はスタイルとトランジションの
+//   止まって元のスタイルに戻る。動かせるのはトランジションと同じ項目(枠線の太さ・大きさ・余白・位置は除く)。動いている値はスタイルとトランジションの
 //   上に重ね、描くとき・当たり判定に使う(document::visual() は重ねる前のスタイル。並べ直さない)。
 
 #include "ne/core/types.h"
@@ -126,7 +143,8 @@ namespace ne::ui
         friend bool operator==( const easing&, const easing& ) = default;
     };
 
-    // スタイルの項目(名前, スタイルの中の場所)
+    // スタイルの項目(名前, スタイルの中の場所)。場所は重ならない: 辺をまとめて書くもの(padding・margin・border など)は項目にせず、
+    // style_patch の関数と .nss の宣言が辺ごとの項目を書く
 #define NE_UI_LAYOUT_PROPERTIES( X )                                                                                   \
     X( display, display )                                                                                              \
     X( position, position )                                                                                            \
@@ -135,7 +153,8 @@ namespace ne::ui
     X( justify_content, justify_content )                                                                              \
     X( align_items, align_items )                                                                                      \
     X( align_self, align_self )                                                                                        \
-    X( overflow, overflow )                                                                                            \
+    X( overflow_x, overflow.x )                                                                                        \
+    X( overflow_y, overflow.y )                                                                                        \
     X( scrollbar_gutter, scrollbar_gutter )                                                                            \
     X( flex_grow, flex_grow )                                                                                          \
     X( flex_shrink, flex_shrink )                                                                                      \
@@ -146,29 +165,25 @@ namespace ne::ui
     X( min_height, min_height )                                                                                        \
     X( max_width, max_width )                                                                                          \
     X( max_height, max_height )                                                                                        \
-    X( padding, padding )                                                                                              \
+    X( aspect_ratio, aspect_ratio )                                                                                    \
     X( padding_left, padding.left )                                                                                    \
     X( padding_top, padding.top )                                                                                      \
     X( padding_right, padding.right )                                                                                  \
     X( padding_bottom, padding.bottom )                                                                                \
-    X( margin, margin )                                                                                                \
     X( margin_left, margin.left )                                                                                      \
     X( margin_top, margin.top )                                                                                        \
     X( margin_right, margin.right )                                                                                    \
     X( margin_bottom, margin.bottom )                                                                                  \
-    X( margin_auto, margin_auto )                                                                                      \
     X( margin_left_auto, margin_auto.left )                                                                            \
     X( margin_top_auto, margin_auto.top )                                                                              \
     X( margin_right_auto, margin_auto.right )                                                                          \
     X( margin_bottom_auto, margin_auto.bottom )                                                                        \
     X( column_gap, gap.x )                                                                                             \
     X( row_gap, gap.y )                                                                                                \
-    X( inset, inset )                                                                                                  \
     X( left, inset.left )                                                                                              \
     X( top, inset.top )                                                                                                \
     X( right, inset.right )                                                                                            \
     X( bottom, inset.bottom )                                                                                          \
-    X( inset_specified, inset_specified )                                                                              \
     X( left_specified, inset_specified.left )                                                                          \
     X( top_specified, inset_specified.top )                                                                            \
     X( right_specified, inset_specified.right )                                                                        \
@@ -188,6 +203,15 @@ namespace ne::ui
     X( background, background.fill )                                                                                   \
     X( gradient, background.gradient )                                                                                 \
     X( radius, background.radius )                                                                                     \
+    X( background_image, background_image.image )                                                                      \
+    X( background_size, background_image.size )                                                                        \
+    X( background_position, background_image.position )                                                                \
+    X( background_repeat, background_image.repeat )                                                                    \
+    X( border_image_source, border_image.image )                                                                       \
+    X( border_image_slice, border_image.slice )                                                                        \
+    X( border_image_fill, border_image.fill )                                                                          \
+    X( border_image_width, border_image.width )                                                                        \
+    X( border_image_repeat, border_image.repeat )                                                                      \
     X( border_top_width, background.border.top.width )                                                                 \
     X( border_right_width, background.border.right.width )                                                             \
     X( border_bottom_width, background.border.bottom.width )                                                           \
@@ -196,8 +220,10 @@ namespace ne::ui
     X( border_right_color, background.border.right.fill )                                                              \
     X( border_bottom_color, background.border.bottom.fill )                                                            \
     X( border_left_color, background.border.left.fill )                                                                \
-    X( shadow, shadow )                                                                                                \
+    X( shadow, shadows )                                                                                               \
+    X( backdrop_filter, backdrop )                                                                                     \
     X( opacity, opacity )                                                                                              \
+    X( z_index, z_index )                                                                                              \
     X( text_color, text_color )                                                                                        \
     X( hit_testable, hit_testable )                                                                                    \
     X( focusable, focusable )                                                                                          \
@@ -209,13 +235,20 @@ namespace ne::ui
     X( scale, individual_transform.scale )                                                                             \
     X( rotate, individual_transform.rotate )                                                                           \
     X( transform_origin, transform_origin )                                                                            \
-    X( visible, visible )
+    X( visible, visible )                                                                                              \
+    X( object_fit, object_fit )                                                                                        \
+    X( object_position, object_position )
 
 #define NE_UI_TEXT_PROPERTIES( X )                                                                                     \
     X( font_size, size )                                                                                               \
     X( line_height, line_height )                                                                                      \
     X( text_align, align )                                                                                             \
     X( text_wrap, wrap )                                                                                               \
+    X( text_overflow, ellipsis )                                                                                       \
+    X( white_space_collapse, collapse )                                                                                \
+    X( line_clamp, line_clamp )                                                                                        \
+    X( font_style, italic )                                                                                            \
+    X( letter_spacing, letter_spacing )                                                                                \
     X( font_weight, weight )                                                                                           \
     X( font_family, family )                                                                                           \
     X( text_outline, style.outline )                                                                                   \
@@ -302,12 +335,6 @@ namespace ne::ui
         std::array<u64, word_count> m_words = {};
     };
 
-    // 枠線の辺ごとの太さの項目(上・右・下・左)
-    inline constexpr std::array<style_property, 4> border_width_properties = { style_property::border_top_width, style_property::border_right_width,
-                                                                               style_property::border_bottom_width, style_property::border_left_width };
-    inline constexpr std::array<style_property, 4> border_color_properties = { style_property::border_top_color, style_property::border_right_color,
-                                                                               style_property::border_bottom_color, style_property::border_left_color };
-
     constexpr bool is_border_width( style_property p ) noexcept
     {
         return p == style_property::border_top_width || p == style_property::border_right_width || p == style_property::border_bottom_width ||
@@ -325,17 +352,51 @@ namespace ne::ui
         return p == style_property::transform || p == style_property::translate || p == style_property::scale || p == style_property::rotate;
     }
 
-    // トランジションで時間をかけて変えられる項目か
-    constexpr bool is_animatable( style_property p ) noexcept
+    // トランジションで動かせる、レイアウトの項目(動いている間は毎フレーム並べ直す)
+    constexpr bool is_animatable_layout( style_property p ) noexcept
     {
-        return p == style_property::background || is_border_color( p ) || p == style_property::text_color || p == style_property::opacity ||
-               p == style_property::radius || is_border_width( p ) || p == style_property::shadow || is_transform( p );
+        switch( p )
+        {
+        case style_property::width:
+        case style_property::height:
+        case style_property::min_width:
+        case style_property::min_height:
+        case style_property::max_width:
+        case style_property::max_height:
+        case style_property::flex_grow:
+        case style_property::flex_basis:
+        case style_property::padding_left:
+        case style_property::padding_top:
+        case style_property::padding_right:
+        case style_property::padding_bottom:
+        case style_property::margin_left:
+        case style_property::margin_top:
+        case style_property::margin_right:
+        case style_property::margin_bottom:
+        case style_property::column_gap:
+        case style_property::row_gap:
+        case style_property::left:
+        case style_property::top:
+        case style_property::right:
+        case style_property::bottom: return true;
+        default: return false;
+        }
     }
 
-    // キーフレームのアニメーションで動かせる項目(トランジションと同じ。枠線の太さはレイアウトに効くので除く)
+    // トランジションで時間をかけて変えられる項目か。
+    // width・height は auto や中身の大きさ・割合との間も動く: 始めるときに行き先の並びを 1 度求め、そのときの大きさ(px)まで動かし、
+    // 着いたら書いた値にする(途中で中身や画面の大きさが変わった分は、着いたときに合う)。
+    // ほかの大きさ・余白・位置は、数どうし(px と割合)だけ動く(auto・none・min() などとの間はすぐに変わる)
+    constexpr bool is_animatable( style_property p ) noexcept
+    {
+        return is_animatable_layout( p ) || p == style_property::background || is_border_color( p ) || p == style_property::text_color || p == style_property::opacity ||
+               p == style_property::radius || is_border_width( p ) || p == style_property::shadow || p == style_property::backdrop_filter || is_transform( p );
+    }
+
+    // キーフレームのアニメーションで動かせる項目(トランジションと同じ。枠線の太さや大きさなど、レイアウトに効くものは除く)
     constexpr bool is_keyframe_animatable( style_property p ) noexcept
     {
-        return is_animatable( p ) && !is_border_width( p );
+        return is_animatable( p ) && !is_border_width( p ) && !is_animatable_layout( p );
     }
 
     // CSS で受け継ぐ項目(書かなければ親の値)。文字の項目はスタイルの計算で親の text_content からコピーする。
@@ -348,6 +409,9 @@ namespace ne::ui
         case style_property::line_height:
         case style_property::text_align:
         case style_property::text_wrap:
+        case style_property::white_space_collapse:
+        case style_property::font_style:
+        case style_property::letter_spacing:
         case style_property::font_weight:
         case style_property::font_family:
         case style_property::text_outline:
@@ -403,6 +467,7 @@ namespace ne::ui
         float parent_font_size = rem_pixels;   // font-size の em と % の基準(親の字の大きさ)
         float font_size = rem_pixels;          // em の基準(自分の字の大きさ。ピクセル)
         float root_font_size = rem_pixels;     // rem の基準(ルートの要素の字の大きさ。ピクセル)
+        glm::vec2 viewport = glm::vec2( 0.0f );   // vw・vh の基準(画面の大きさ。論理ピクセル)
     };
 
     // 受け継ぐ文字の項目(is_inherited)を parent から text へコピーする(要素のスタイルの計算の始まり)
@@ -445,8 +510,21 @@ namespace ne::ui
 #undef NE_UI_TEXT_SETTER
 #undef NE_UI_PATCH_SETTER
 
+        // 余白・位置の 4 辺まとめて(CSS の padding / margin / inset)。margin_auto と inset_specified は辺のマーク
+        style_patch& padding( const edges& e ) { return padding_left( e.left ).padding_top( e.top ).padding_right( e.right ).padding_bottom( e.bottom ); }
+        style_patch& margin( const edges& e ) { return margin_left( e.left ).margin_top( e.top ).margin_right( e.right ).margin_bottom( e.bottom ); }
+        style_patch& margin_auto( const edge_flags& e )
+        {
+            return margin_left_auto( e.left ).margin_top_auto( e.top ).margin_right_auto( e.right ).margin_bottom_auto( e.bottom );
+        }
+        style_patch& inset( const offset_edges& e ) { return left( e.left ).top( e.top ).right( e.right ).bottom( e.bottom ); }
+        style_patch& inset_specified( const edge_flags& e )
+        {
+            return left_specified( e.left ).top_specified( e.top ).right_specified( e.right ).bottom_specified( e.bottom );
+        }
         // 枠線の 4 辺まとめて(CSS の border-width / border-color / border)
         style_patch& border_width( float w ) { return border_top_width( w ).border_right_width( w ).border_bottom_width( w ).border_left_width( w ); }
+        style_patch& overflow( overflow_axes o ) { return overflow_x( o.x ).overflow_y( o.y ); }   // 横と縦をまとめて(CSS の overflow)
         // 子の間隔(x: 列の間、y: 行の間。CSS の column-gap と row-gap)
         style_patch& gap( glm::vec2 g ) { return column_gap( g.x ).row_gap( g.y ); }
         style_patch& border_color( const color& c ) { return border_top_color( c ).border_right_color( c ).border_bottom_color( c ).border_left_color( c ); }
@@ -478,11 +556,15 @@ namespace ne::ui
         const style_property_set& inherited_properties() const noexcept { return m_inherit; }
         // 受け継がない項目を inherit で書いた(親のスタイルが変わったら計算し直す)
         bool inherits_from_parent() const noexcept;
+        // 書いた画像の名前(background-image と border-image-source)を out の後ろに足す
+        void append_images( std::vector<image_name>& out ) const;
 
-        // 字の大きさに依る宣言(em・rem・font-size の %・line-height の長さ。.nss を読むウィジェットが足す)。値は rem_pixels を基準に読んで
-        // 書いておき、重ねるとき(style_context があるとき)に字の大きさで読み直して上書きする
-        void add_font_relative( std::string_view name, std::string_view value );
-        bool has_font_relative() const noexcept { return !m_font_relative.empty(); }
+        // 字の大きさか画面の大きさに依る宣言(em・rem・font-size の %・line-height の長さ・vw・vh。.nss を読むときに足される)。
+        // 重ねるとき(style_context があるとき)に、そのときの大きさで読み直して上書きする。viewport は vw・vh を使ったか
+        void add_context_relative( std::string_view name, std::string_view value, bool viewport );
+        bool has_context_relative() const noexcept { return !m_context_relative.empty(); }
+
+        bool uses_viewport() const noexcept;   // vw・vh を使った宣言がある(画面の大きさが変わったら計算し直す)
 
         // !important(CSS): 今書いてある項目・トランジション・アニメーションを、重ねるときの後の段(important)に回す。
         // merge() では important の項目を important でない項目で上書きしない(同じ規則の中でも CSS と同じく勝つ)
@@ -493,7 +575,7 @@ namespace ne::ui
         bool animations_important() const noexcept { return m_animations_important; }
 
         // 書いた項目をスタイルに上書きする(nullptr の text には文字の項目を書かない)。context が無ければ inherit は既定の値、
-        // 字の大きさに依る値は rem_pixels を基準にしたもの
+        // 字の大きさに依る値は rem_pixels を基準にしたもの、vw・vh は 0
         void apply( layout_style& layout, visual_style& visual, text_content* text, const style_context* context = nullptr ) const;
         // 重ねる段の片方だけを上書きする(important なら !important の項目だけ、そうでなければほかの項目だけ)
         void apply( layout_style& layout, visual_style& visual, text_content* text, bool important, const style_context* context = nullptr ) const;
@@ -501,19 +583,20 @@ namespace ne::ui
         void merge( const style_patch& other );
 
     private:
-        // 字の大きさに依る宣言(重ねるときに読み直す)。properties はこの宣言がまだ所有者の項目(後の宣言が上書きした項目を除く)
-        struct font_relative_declaration
+        // 字の大きさか画面の大きさに依る宣言(重ねるときに読み直す)。properties はこの宣言がまだ所有者の項目(後の宣言が上書きした項目を除く)
+        struct context_relative_declaration
         {
             std::string name;
             std::string value;
             style_property_set properties;
             bool important = false;
+            bool viewport = false;   // vw・vh を使った
         };
 
         void copy( const style_property_set& which, layout_style& layout, visual_style& visual, text_content* text,
                    const style_context* context ) const;
-        void apply_font_relative( bool important, layout_style& layout, visual_style& visual, text_content* text, const style_context& context ) const;
-        void take( const style_property_set& which );   // which の所有者を後の宣言に替える(前の字の大きさに依る宣言から外す)
+        void apply_context_relative( bool important, layout_style& layout, visual_style& visual, text_content* text, const style_context& context ) const;
+        void take( const style_property_set& which );   // which の所有者を後の宣言に替える(前の、大きさに依る宣言から外す)
 
         layout_style m_layout;
         visual_style m_visual;
@@ -521,7 +604,7 @@ namespace ne::ui
         style_property_set m_set;
         style_property_set m_important;
         style_property_set m_inherit;   // m_set のうち、親からコピーする項目
-        std::vector<font_relative_declaration> m_font_relative;
+        std::vector<context_relative_declaration> m_context_relative;
         std::vector<transition_spec> m_transitions;
         bool m_transitions_set = false;
         bool m_transitions_important = false;
@@ -677,6 +760,7 @@ namespace ne::ui
         std::span<const u32> rules_with_class( u32 class_id ) const noexcept;
         std::span<const u32> rules_without_class() const noexcept { return m_universal; }
         const rule_entry& at( u32 index ) const noexcept { return m_rules[ index ]; }
+        u32 size() const noexcept { return static_cast<u32>( m_rules.size() ); }   // 規則の数
         const style_dependencies& dependencies() const noexcept { return m_dependencies; }
 
     private:

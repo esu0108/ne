@@ -18,9 +18,12 @@
 //   focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。
 //   有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。
 //   マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(navigation() が false になり、キーとゲームパッドはゲームへ)
+// - 閉じるまでほかを操作させない窓は ui::confirm_dialog( screen->doc(), screen->input() )(ne/ui/confirm_dialog.h)。開いている間は、
+//   選ぶのを切っていてもキーボード・ゲームパッドで操作でき、どちらもゲームには渡らない
+// - .nui の tooltip 属性(document::set_tooltip())の文字は、要素に乗るか、選んでしばらくすると出す(ui::tooltip。見た目は .ne-tooltip)
 // - ほかの UI を同じ画面に重ねるなら、draw() の extra で同じ描く物に描き足す(ui::ui_overlay はパケットに 1 つ)
 // - <stylesheet src> は .nui の元のファイルの名前からの相対で、アセットの一覧から引く(変換しても名前で見つかる)
-// - <image src> は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)
+// - <image src> と .nss の url() は assets/ からのパスで、テクスチャを読み終わったら process() で絵が付く(app::ui_images)
 // - .nss の @font-face は、fonts の系統をコピーしたものに足して使う(app::ui_font_faces。読み終わったら process() で並べ直す)
 // - strings(app::ui_strings::table())があれば、文字の "@キー" を訳す。言語を変えると process() で書き直す。後から作った要素は localize()
 // - 読み直し(エディタからプレイするときだけ。app::asset_reloader):
@@ -42,6 +45,7 @@
 #include "ne/ui/markup.h"
 #include "ne/ui/style_sheet.h"
 #include "ne/ui/text.h"
+#include "ne/ui/tooltip.h"
 
 #include <array>
 #include <functional>
@@ -117,7 +121,7 @@ namespace ne::app
             const ui_screen* screen = nullptr;
             bool wants_pointer() const noexcept { return screen->m_input.wants_pointer(); }
             bool wants_keyboard() const noexcept { return screen->m_navigation || screen->m_input.wants_keyboard(); }
-            bool wants_gamepad() const noexcept { return screen->m_navigation; }
+            bool wants_gamepad() const noexcept { return screen->m_navigation || screen->m_input.focus_scope().valid(); }
             platform::cursor_shape cursor() const noexcept { return screen->m_input.cursor(); }
             std::optional<ui::rect> text_input_area() const { return screen->m_input.text_input_area(); }
             bool committed_composition() const { return screen->m_input.committed_composition(); }
@@ -137,8 +141,7 @@ namespace ne::app
         void load_sheets();
         void read_sheet( sheet& s );
         void unload_sheets();
-        void request_images();
-        void request_font_faces();
+        void request_resources();   // .nui と .nss が使う画像と @font-face を読み始める
 
         const asset::asset_database& m_assets;
         asset_reloader* m_reloader;
@@ -148,6 +151,7 @@ namespace ne::app
         ui::text_system m_text;
         ui::document m_doc;
         ui::interaction m_input;
+        ui::tooltip m_tooltip;
         bool m_navigation = false;
         bool m_navigation_focused = false;   // 選んでいる間にフォーカスがあった(外れたら選ぶのをやめる)
         focus_layer m_layer{ this };

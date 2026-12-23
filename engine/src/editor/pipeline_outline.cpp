@@ -183,10 +183,10 @@ namespace ne::editor
         {
             // レポートが届く前(種類を知らない)は押せるままにし、メニューに「読み込み中」を出す
             const bool none = !m_addable.empty() && types_for( p.phase ).empty();
-            m_doc.set_state( p.add, ui::state_bit::disabled, none );
+            m_doc.set_enabled( p.add, !none );
             if( p.empty.valid() )
             {
-                m_doc.set_state( p.empty, ui::state_bit::disabled, none );
+                m_doc.set_enabled( p.empty, !none );
             }
         }
         for( const feature_nodes& f : m_features )
@@ -310,7 +310,7 @@ namespace ne::editor
                     const ui::node button = m_doc.within( e.target, p.add ) ? p.add : p.empty.valid() && m_doc.within( e.target, p.empty ) ? p.empty : ui::node{};
                     if( button.valid() )
                     {
-                        if( ( m_doc.state( button ) & ui::state_bit::disabled ) == 0 )   // このフェーズに置ける種類が無ければ押せない
+                        if( m_doc.enabled( button ) )   // このフェーズに置ける種類が無ければ押せない
                         {
                             open_picker( p );
                         }

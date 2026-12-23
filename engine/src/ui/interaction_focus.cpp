@@ -14,7 +14,10 @@ namespace ne::ui::detail
 
     void focus_navigator::forget_dead()
     {
-        m_cancelled = false;
+        if( m_scope.valid() && !m_doc.alive( m_scope ) )
+        {
+            m_scope = {};
+        }
         if( m_focus.valid() && !m_doc.alive( m_focus ) )
         {
             m_focus = {};
@@ -41,7 +44,12 @@ namespace ne::ui::detail
 
     void focus_navigator::press_at( node target )
     {
-        set( focusable_ancestor( target ), input_source::pointer );
+        const node n = focusable_ancestor( target );
+        if( m_scope.valid() && !m_doc.within( n, m_scope ) )
+        {
+            return;   // 範囲の外か何も無い所: 選んでいる要素のまま
+        }
+        set( n, input_source::pointer );
     }
 
     void focus_navigator::set( node n, input_source source )
@@ -75,7 +83,7 @@ namespace ne::ui::detail
     void focus_navigator::collect_focusable( std::vector<node>& out ) const
     {
         out.clear();
-        std::vector<node> stack{ m_doc.root() };
+        std::vector<node> stack{ m_scope.valid() ? m_scope : m_doc.root() };
         while( !stack.empty() )
         {
             const node n = stack.back();
@@ -123,6 +131,12 @@ namespace ne::ui::detail
     // 指した方向で一番近い要素(画面上の位置で探す)。距離 = 向きの方向の隙間 + 直交する方向の隙間 × 2
     void focus_navigator::move( direction dir, input_source source )
     {
+        if( ( dir == direction::left || dir == direction::right ) && m_focus.valid() && m_doc.alive( m_focus ) && m_doc.visual( m_focus ).adjustable )
+        {
+            m_visible = true;
+            m_sink.emit( event_type::adjust, m_focus, source, {}, platform::mouse_button::left, glm::vec2( dir == direction::right ? 1.0f : -1.0f, 0.0f ) );
+            return;
+        }
         std::vector<node> candidates;
         collect_focusable( candidates );
         if( candidates.empty() )
@@ -206,7 +220,7 @@ namespace ne::ui::detail
     // 文字の入力フィールドにフォーカスがあれば、矢印キーなどは入力フィールドが使う(Tab と Esc だけ使う)
     void focus_navigator::read_keyboard( const platform::input_state& input, navigation_intent& intent ) const
     {
-        if( !m_settings.keyboard_navigation )
+        if( !m_settings.keyboard_navigation && !m_scope.valid() )
         {
             return;
         }
@@ -236,7 +250,7 @@ namespace ne::ui::detail
     // 十字キーとスティック(キーボードの方向が優先)、A で決定、B で戻る
     void focus_navigator::read_gamepads( std::span<const platform::gamepad_state> gamepads, navigation_intent& intent ) const
     {
-        if( !m_settings.gamepad_navigation )
+        if( !m_settings.gamepad_navigation && !m_scope.valid() )
         {
             return;
         }
@@ -324,7 +338,6 @@ namespace ne::ui::detail
         }
         if( intent.cancel )
         {
-            m_cancelled = true;
             m_sink.emit( event_type::cancel, m_focus, intent.source );
         }
     }

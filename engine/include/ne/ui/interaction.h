@@ -57,6 +57,8 @@ namespace ne::ui
         focus,           // フォーカスが来た
         blur,            // フォーカスが外れた
         cancel,          // 戻る操作(Esc・B ボタン。target はフォーカスのある要素。無ければ空)
+        adjust,          // 値を変える操作(visual_style::adjustable の要素にフォーカスがあるときの左右の方向。押し続けると繰り返す。
+                         // delta.x が右なら 1、左なら -1)
         context_menu,    // 右クリックのメニューを出す(右ボタンで押して、ほとんど動かさずに離した要素、または押した要素と離した要素の
                          // 共通の先祖。Shift+F10・アプリケーションキーならフォーカスのある要素で、source が keyboard、position はその左下)
     };
@@ -128,7 +130,7 @@ namespace ne::ui
         // このフレームに n(か子孫)で右クリックのメニューを求められた(そのイベント。position にメニューを出す)
         std::optional<event> context_requested( node n ) const noexcept;
         glm::vec2 drag_delta() const noexcept;   // このフレームのドラッグの移動量(物理ピクセル)
-        bool cancelled() const noexcept;
+        bool cancelled() const noexcept;         // このフレームに戻る操作をした(event_type::cancel を handle() したら false)
 
         node hover_target() const noexcept;
         node press_target() const noexcept;
@@ -142,6 +144,11 @@ namespace ne::ui
         bool focus_within( node n ) const noexcept;   // n か子孫にフォーカスがある
         bool focus_visible() const noexcept;          // フォーカスをキーボード・ゲームパッドで移した(枠を見せる)
         void set_focus( node n, input_source source = input_source::pointer );
+        // フォーカスを n とその子孫の中だけで動かす(閉じるまでほかを操作させない窓。ui::confirm_dialog が使う)。空なら制限を外す。
+        // 制限している間は、キーボードとゲームパッドの操作を設定(interaction_settings・set_navigation())に依らず有効にし、
+        // n の外や何も無い所を押してもフォーカスを外さない。n が消えたら制限も消える。ポインタは止めない(n を画面全体に広げて受け止める)
+        void set_focus_scope( node n ) noexcept;
+        node focus_scope() const noexcept;
         // 次の process() でフォーカスを外す(blur のイベントを出す)。ほかの UI か何も無い所を押したときに ui_root が呼ぶ
         void blur() noexcept;
         bool blur_pending() const noexcept;
@@ -158,7 +165,7 @@ namespace ne::ui
 
         // app::input_focus に渡すレイヤーの形(app::input_layer)。画面の UI は frame.focus.add( interaction ) で渡す:
         //   wants_pointer(): ポインタがルートでない要素かスクロールバーの上にあるか、押したまま(capturing)。ルート(画面全体)は「何も無い所」
-        //   wants_keyboard(): フォーカスが文字の入力を受ける要素(visual_style::text_input。text_field)にある
+        //   wants_keyboard(): フォーカスが文字の入力を受ける要素(visual_style::text_input。text_field)にあるか、フォーカスの範囲を決めている(set_focus_scope)
         //   text_input_area() / committed_composition(): document に登録したウィジェット(text_field)が答える
         bool wants_pointer() const noexcept;
         bool wants_keyboard() const noexcept;

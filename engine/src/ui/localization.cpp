@@ -40,19 +40,42 @@ namespace ne::ui
 
     std::optional<std::string_view> document_localizer::key_of( node n ) const noexcept
     {
-        const auto it = std::ranges::find( m_entries, n, &entry::target );
-        return it != m_entries.end() ? std::optional<std::string_view>( it->key ) : std::nullopt;
+        const entry* e = find( n, part::text );
+        return e ? std::optional<std::string_view>( e->key ) : std::nullopt;
+    }
+
+    const document_localizer::entry* document_localizer::find( node n, part where ) const noexcept
+    {
+        const auto it = std::ranges::find_if( m_entries, [ & ]( const entry& e ) { return e.target == n && e.where == where; } );
+        return it != m_entries.end() ? &*it : nullptr;
+    }
+
+    const std::string& document_localizer::written( node n, part where ) const noexcept
+    {
+        return where == part::text ? m_doc.text( n ) : m_doc.tooltip( n );
+    }
+
+    void document_localizer::replace( node n, part where, std::string_view text )
+    {
+        if( written( n, where ) == text )
+        {
+            return;
+        }
+        if( where == part::text )
+        {
+            m_doc.set_text( n, text );
+        }
+        else
+        {
+            m_doc.set_tooltip( n, text );
+        }
     }
 
     void document_localizer::write( entry& e )
     {
         const std::optional<std::string_view> text = m_texts.find( e.key );
         e.found = text.has_value();
-        const std::string shown = text ? std::string( *text ) : "@" + e.key;   // 無ければ書いたまま
-        if( m_doc.text( e.target ) != shown )
-        {
-            m_doc.set_text( e.target, shown );
-        }
+        replace( e.target, e.where, text ? std::string( *text ) : "@" + e.key );   // 無ければ書いたまま
     }
 
     std::optional<std::string_view> localized_key( std::string_view text ) noexcept
@@ -66,23 +89,33 @@ namespace ne::ui
 
     void document_localizer::collect( node n )
     {
-        if( m_doc.text_settings( n ) && std::ranges::find( m_entries, n, &entry::target ) == m_entries.end() )
+        if( m_doc.text_settings( n ) )
         {
-            const std::string& text = m_doc.text( n );
-            if( text.starts_with( "@@" ) )
-            {
-                m_doc.set_text( n, text.substr( 1 ) );   // "@" そのもの
-            }
-            else if( const std::optional<std::string_view> key = localized_key( text ) )
-            {
-                entry e{ .target = n, .key = std::string( *key ) };
-                write( e );
-                m_entries.push_back( std::move( e ) );
-            }
+            collect( n, part::text );
         }
+        collect( n, part::tooltip );
         for( node c = m_doc.first_child( n ); c.valid(); c = m_doc.next_sibling( c ) )
         {
             collect( c );
+        }
+    }
+
+    void document_localizer::collect( node n, part where )
+    {
+        const std::string text = written( n, where );
+        if( !text.starts_with( '@' ) || find( n, where ) != nullptr )
+        {
+            return;
+        }
+        if( text.starts_with( "@@" ) )
+        {
+            replace( n, where, std::string_view( text ).substr( 1 ) );   // "@" そのもの
+        }
+        else if( const std::optional<std::string_view> key = localized_key( text ) )
+        {
+            entry e{ .target = n, .where = where, .key = std::string( *key ) };
+            write( e );
+            m_entries.push_back( std::move( e ) );
         }
     }
 }

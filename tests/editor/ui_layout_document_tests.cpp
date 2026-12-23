@@ -380,6 +380,11 @@ TEST_CASE_FIXTURE( layout_fixture, "ui_layout_document: インスペクタで id
     CHECK( d.selected() == 1u );
     CHECK( shows( d.tree().row( 1 ), "#top" ) );
     CHECK( d.modified() );
+    REQUIRE( d.inspector().field( "tooltip" ) != nullptr );
+    CHECK( d.inspector().field( "tooltip" )->text().empty() );
+    type( *d.inspector().field( "tooltip" ), "見出しの説明" );
+    frame();
+    CHECK( d.preview().markup_text().find( "<box id=\"top\" class=\"header\" tooltip=\"見出しの説明\">" ) != std::string::npos );
 
     d.select( 2 );   // text
     frame();
@@ -567,7 +572,7 @@ TEST_CASE( "nss_rule_view: 数の増減(最初の数・単位・止める所)、
     REQUIRE( align.size() >= 3 );
     CHECK( align[ 0 ].starts_with( "align-" ) );   // 前から合うものが先
     CHECK( std::ranges::find( align, "text-align" ) != align.end() );
-    CHECK( editor::property_suggestions( "width", 10 ) == std::vector<std::string_view>{ "min-width", "max-width", "border-width", "border-top-width",
+    CHECK( editor::property_suggestions( "width", 10 ) == std::vector<std::string_view>{ "min-width", "max-width", "border-image-width", "border-width", "border-top-width",
                                                                                          "border-right-width", "border-bottom-width", "border-left-width" } );   // そのものは入れない
     CHECK( editor::property_suggestions( "", 10 ).empty() );
 }
@@ -1169,6 +1174,20 @@ TEST_CASE_FIXTURE( layout_fixture, "ui_layout_document: position: absolute の�
     const std::string flow = d.preview().markup_text() + sheet();
     drag_handle( glm::vec2( r.min.x, ( r.min.y + r.max.y ) * 0.5f ), glm::vec2( -10.0f, 0.0f ) );
     CHECK( d.preview().markup_text() + sheet() == flow );
+}
+
+TEST_CASE_FIXTURE( layout_fixture, "ui_layout_document: 割合で置いた要素は、動かすと今の位置(親の枠線の内側から)の px になる" )
+{
+    write( folder / "style" / "test.nss", ".panel { width: 400px; height: 300px; border: 5px #fff; }\n"
+                                          ".badge { position: absolute; left: 50%; top: 10%; width: 100px; height: 80px; }\n" );
+    write( file, "<stylesheet src=\"style/test.nss\"/>\n<panel class=\"panel\">\n  <box class=\"badge\"/>\n</panel>\n" );
+    editor::ui_layout_document& d = open();
+    frame( click_at( center( d.tree().row( 1 ) ) ) );
+    frame();
+    REQUIRE( d.selected() == 1u );
+    const ui::rect r = *d.preview().selected_frame();
+    drag_handle( ( r.min + r.max ) * 0.5f, glm::vec2( 10.0f, 20.0f ) );
+    CHECK( d.preview().sheets()[ 0 ].text.find( "left: 205px; top: 49px;" ) != std::string::npos );   // 390 x 50% + 10、290 x 10% + 20
 }
 
 TEST_CASE_FIXTURE( layout_fixture, "ui_layout_document: font-family の値の候補は .nss の @font-face で名乗った系統" )

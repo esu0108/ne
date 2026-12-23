@@ -520,6 +520,7 @@ namespace ne::rhi
     u32 swap_chain::width() const noexcept { return m_impl->width; }
     u32 swap_chain::height() const noexcept { return m_impl->height; }
     format swap_chain::view_format() const noexcept { return m_impl->view_format; }
+    u32 swap_chain::bindless_index() const noexcept { return 900; }
     void swap_chain::set_vsync( bool enabled ) noexcept
     {
         m_impl->vsync = enabled;

@@ -308,6 +308,7 @@ target_sources( ne_render
         shaders/interop/bake_lighting.h
         shaders/interop/bloom.h
         shaders/interop/ddgi.h
+        shaders/interop/ui_backdrop.h
         shaders/interop/compose.h
         shaders/interop/debug_draw.h
         shaders/interop/debug_view.h
@@ -357,7 +358,10 @@ target_sources( ne_render
         shaders/ne/interop/sh.h
         shaders/ne/interop/shadow_cascades.h
         shaders/ne/interop/types.h
+        shaders/ne/interop/nine_slice.h
         shaders/ne/interop/ui.h
+        shaders/ne/interop/ui_gradient.h
+        shaders/ne/interop/ui_shapes.h
         shaders/ne/interop/view.h
     PRIVATE FILE_SET internal TYPE HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES
         src/render/ddgi/bake_job.h
@@ -394,6 +398,7 @@ set_target_properties( ne_render PROPERTIES FOLDER "engine" )
 
 # ne_ui: UI(描画リスト、文字、immediate UI、ドキュメント UI、3D 空間の UI、描画の機能 ne.ui)
 add_library( ne_ui STATIC
+    src/ui/animated_value.cpp
     src/ui/bezier.cpp
     src/ui/context_menu.cpp
     src/ui/document.cpp
@@ -418,10 +423,17 @@ add_library( ne_ui STATIC
     src/ui/layout_flex.cpp
     src/ui/layout_grid.cpp
     src/ui/markup.cpp
+    src/ui/markup_text.cpp
     src/ui/menu_bar.cpp
     src/ui/plot.cpp
     src/ui/rich_text.cpp
+    src/ui/style_background_declarations.cpp
+    src/ui/style_box_declarations.cpp
     src/ui/style_declarations.cpp
+    src/ui/style_diagnosis.cpp
+    src/ui/style_layout_declarations.cpp
+    src/ui/style_motion_declarations.cpp
+    src/ui/style_text_declarations.cpp
     src/ui/style_sheet.cpp
     src/ui/string_table.cpp
     src/ui/localization.cpp
@@ -429,10 +441,13 @@ add_library( ne_ui STATIC
     src/ui/style_values.cpp
     src/ui/split_view.cpp
     src/ui/text_field.cpp
+    src/ui/confirm_dialog.cpp
+    src/ui/tooltip.cpp
     src/ui/widgets.cpp
     src/ui/text_layout.cpp
     src/ui/text_system.cpp
     src/ui/title_bar.cpp
+    src/ui/ui_backdrop.cpp
     src/ui/ui_feature.cpp
     src/ui/ui_root.cpp
     src/ui/virtual_grid.cpp
@@ -464,6 +479,8 @@ target_sources( ne_ui
         include/ne/ui/text.h
         include/ne/ui/split_view.h
         include/ne/ui/text_field.h
+        include/ne/ui/confirm_dialog.h
+        include/ne/ui/tooltip.h
         include/ne/ui/widgets.h
         include/ne/ui/ui_root.h
         include/ne/ui/world_panel.h
@@ -1151,6 +1168,8 @@ if( NE_FULL_BUILD )
             "shaders/tonemap.hlsl:tonemap_cs:cs_6_0:ne.tonemap.cs"
             "shaders/ui.hlsl:ui_vs:vs_6_0:ne.ui.vs"
             "shaders/ui.hlsl:ui_ps:ps_6_0:ne.ui.ps"
+            "shaders/ui_backdrop.hlsl:ui_backdrop_down_cs:cs_6_0:ne.ui_backdrop_down.cs"
+            "shaders/ui_backdrop.hlsl:ui_backdrop_blur_cs:cs_6_0:ne.ui_backdrop_blur.cs"
             "shaders/debug_draw.hlsl:debug_draw_vs:vs_6_0:ne.debug_draw.vs"
             "shaders/debug_draw.hlsl:debug_draw_ps:ps_6_0:ne.debug_draw.ps"
             "shaders/terrain.hlsl:terrain_gbuffer_vs:vs_6_0:ne.terrain_gbuffer.vs"
@@ -1244,7 +1263,7 @@ if( NE_FULL_BUILD )
         shaders/ne/bindless.hlsli shaders/ne/common.hlsli shaders/ne/fullscreen.hlsli shaders/ne/brdf.hlsli shaders/ne/hair.hlsli shaders/ne/gbuffer.hlsli shaders/ne/gpu_scene.hlsli shaders/ne/material.hlsli
         shaders/ne/shadow.hlsli shaders/ne/shadow_pcf.hlsli shaders/ne/light_clusters.hlsli shaders/ne/local_shadows.hlsli shaders/ne/scene_depth.hlsli shaders/ne/environment.hlsli shaders/ne/atmosphere.hlsli shaders/atmosphere.hlsl shaders/environment_background.hlsl shaders/ne/ddgi.hlsli shaders/ne/irradiance_volume.hlsli shaders/ne/lighting.hlsli shaders/forward.hlsl shaders/ddgi_capture.hlsl shaders/ddgi_project.hlsl shaders/ddgi_debug.hlsl shaders/local_shadow.hlsl shaders/light_clusters.hlsl shaders/light_cluster_debug.hlsl shaders/gbuffer.hlsl shaders/gbuffer_depth.hlsl shaders/gbuffer_position.hlsli shaders/instance_cull.hlsl shaders/lighting.hlsl shaders/output.hlsl shaders/compose.hlsl
         shaders/shadow.hlsl shaders/gtao.hlsl shaders/debug_view.hlsl shaders/taa.hlsl shaders/depth_of_field.hlsl shaders/motion_blur.hlsl shaders/environment_capture.hlsl shaders/exposure.hlsl shaders/bloom.hlsl
-        shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
+        shaders/tonemap.hlsl shaders/deform.hlsl shaders/ui.hlsl shaders/ui_backdrop.hlsl shaders/debug_draw.hlsl shaders/pick.hlsl shaders/pick_resolve.hlsl shaders/forward_resolve.hlsl shaders/material_preview.hlsl shaders/mesh_preview.hlsl shaders/outline_mask.hlsl shaders/outline_flood.hlsl shaders/outline_composite.hlsl shaders/outline_coverage.hlsli
         shaders/ne/raytracing.hlsli shaders/ne/view.hlsli shaders/ne/occlusion.hlsli shaders/raytrace_debug.hlsl shaders/ddgi_blocks.hlsli shaders/bake_shading.hlsli shaders/ddgi_shading.hlsli shaders/ddgi_trace.hlsl shaders/lightmap_bake.hlsl shaders/ne/bc6h_encode.hlsli shaders/ne/texture_untile.hlsli shaders/ne/triplanar.hlsli
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl

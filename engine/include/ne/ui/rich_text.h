@@ -3,6 +3,7 @@
 // リッチテキスト: タグを埋め込んだ文字列を、文字列と範囲ごとのスタイルに分ける(document::set_rich_text が使う)。
 //
 //   <b>太字</b>           太さ 700(<w=600> で値を指定。1〜1000)
+//   <i>斜体</i>           斜体(フォントに斜体が無ければ字を傾ける)
 //   <color=#f80>色</color> 字の色(.nss と同じ書き方)
 //   <size=1.5>大</size>    字の大きさに掛ける(入れ子なら掛け合わせる)
 //   <font=title>…</font>   フォントの系統(font_library の名前。知らない系統なら要素の系統)
@@ -29,6 +30,7 @@ namespace ne::ui
     {
         float scale = 1.0f;                  // <size> で決めた字の大きさの倍率(入れ子は掛け合わせる)
         std::optional<float> weight;         // <b> / <w> で決めた太さ
+        std::optional<bool> italic;          // <i> で決めた斜体
         std::optional<color> fill;           // <color> で決めた色
         std::optional<bool> underline;       // <u> で決めた下線
         std::optional<bool> strikeout;       // <s> で決めた取り消し線
@@ -38,7 +40,7 @@ namespace ne::ui
 
         bool empty() const noexcept
         {
-            return scale == 1.0f && !weight && !fill && !underline && !strikeout && classes.empty() && image.empty() && family.empty();
+            return scale == 1.0f && !weight && !italic && !fill && !underline && !strikeout && classes.empty() && image.empty() && family.empty();
         }
         friend bool operator==( const rich_text_format&, const rich_text_format& ) = default;
     };

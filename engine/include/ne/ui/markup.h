@@ -5,7 +5,7 @@
 //   <!-- コメント -->
 //   <panel id="inventory" class="inventory">          知らない名前のタグは box と同じ(名前を先頭のクラスにする)
 //     <box class="header">
-//       <text class="title">インベントリ</text>         文字(空白と改行は1つの空白にまとめる。&lt; &gt; &amp; &quot; &#10;(改行))
+//       <text class="title">インベントリ</text>         文字(空白と改行は1つの空白にまとめる。white-space: pre-line などなら残す。&lt; &gt; &amp; &quot; &#10;(改行))
 //       <box id="close" class="control close">×</box>  box の中に直接書いた文字は、クラスの無い text の要素になる
 //     </box>
 //     <slot id="search" class="search-slot"/>          アプリが C++ のウィジェット(text_field、virtual_grid、canvas)を置くコンテナ
@@ -16,6 +16,8 @@
 //     <box style="padding: 8px; gap: 4px"/>           その要素だけのスタイル(.nss の宣言と同じ書き方。CSS のインラインの style と同じく
 //                                                       規則より強い: document::set_inline_style。transition・animation は書けない)
 //     <box lang="zh-Hans"><text>简体中文</text></box>   言語(document::set_language。子孫の文字はその言語の字形のフォントで)
+//     <box id="new" tooltip="@hud.new_hint"/>          ツールチップ(document::set_tooltip。乗ると出す: ui::tooltip。文字の要素に書くと
+//                                                       当たり判定も付く。"@キー" は document_localizer が訳す)
 //   </panel>
 //
 //   <stylesheet src="inventory.nss"/>                  使うスタイルシート(一番外にだけ。この .nui からの相対パス。markup::stylesheets()。
@@ -24,7 +26,7 @@
 //     <image id="icon"/><text id="name" class="card-name"/>
 //   </template>
 //
-// 属性は id、class、style、lang、image・src(image だけ)、name(template と icon だけ)、src(stylesheet も)。値は "…"、'…'、または空白までの文字。
+// 属性は id、class、style、lang、tooltip、image・src(image だけ)、name(template と icon だけ)、src(stylesheet も)。値は "…"、'…'、または空白までの文字。
 // 書き間違いは「ファイル名:行: 理由」をログに出し、その要素(属性ならその属性)だけを飛ばす。
 // id は作った単位(instantiate / instantiate_template の1回)の中で引く(同じ単位で同じ id を2回書くと書き間違い)。
 
@@ -58,12 +60,14 @@ namespace ne::ui
         std::string id;
         std::string classes;   // 空白で区切ったクラス(知らない名前のタグなら、その名前が先頭)
         style_patch style;     // style 属性(document::set_inline_style で付ける)
-        std::string text;      // text / rich のときの中身
+        std::string text;      // text / rich のときの中身(空白と改行の続きは 1 つの空白にしたもの)
+        std::string raw_text;  // text / rich のときの、書いたままの中身(white-space が空白や改行を残すときに使う)
         std::string image;     // image の名前(document::set_inline_image で登録した名前)
         std::string source;    // image の src(assets/ からのパス。読み込んだ側が同じ名前で set_inline_image する)
         const std::string& image_name() const noexcept { return source.empty() ? image : source; }
         std::string icon;      // アイコンの名前(icon 属性)
         std::string language;  // 言語(lang 属性。BCP 47)
+        std::string tooltip;   // ツールチップの文字(tooltip 属性)
         u32 line = 0;          // ファイルの中の行
         std::vector<u32> children;   // 子の要素(markup::elements() の番号)
     };

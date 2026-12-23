@@ -158,7 +158,8 @@ namespace ne::editor
         void load_strings();
         std::vector<watched_file> strings_watch_list() const;
         void choose_language();
-        void request_font_faces();
+        void read_sheet( sheet_file& f );   // f.text を読む
+        void request_resources();           // .nui と .nss が使う画像と @font-face を読み始める
         void apply_markup();   // m_text を読み、<stylesheet> の並びを合わせて作り直す
         void paint( ui::draw_list& list, const ui::canvas_context& context ) const;
         std::vector<watched_file> watch_list() const;

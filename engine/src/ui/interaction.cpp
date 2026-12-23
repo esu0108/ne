@@ -136,7 +136,8 @@ namespace ne::ui
 
     bool interaction::cancelled() const noexcept
     {
-        return m_parts->focus.cancelled();
+        const detail::event_sink& sink = m_parts->sink;
+        return std::ranges::any_of( sink.events, [ & ]( const event& e ) { return e.type == event_type::cancel && !sink.handled[ e.index ]; } );
     }
 
     node interaction::hover_target() const noexcept
@@ -172,6 +173,17 @@ namespace ne::ui
     void interaction::set_focus( node n, input_source source )
     {
         m_parts->focus.set( n, source );
+    }
+
+    void interaction::set_focus_scope( node n ) noexcept
+    {
+        m_parts->focus.set_scope( n );
+    }
+
+    node interaction::focus_scope() const noexcept
+    {
+        const node n = m_parts->focus.scope();
+        return n.valid() && m_doc.alive( n ) ? n : node{};
     }
 
     void interaction::blur() noexcept
@@ -226,6 +238,10 @@ namespace ne::ui
 
     bool interaction::wants_keyboard() const noexcept
     {
+        if( focus_scope().valid() )
+        {
+            return true;
+        }
         const node f = focus();
         return f.valid() && m_doc.alive( f ) && m_doc.visual( f ).text_input;
     }

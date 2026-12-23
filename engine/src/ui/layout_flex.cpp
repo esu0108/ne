@@ -130,14 +130,14 @@ namespace ne::ui
             const length& main_length = row ? cs.width : cs.height;
             const length& cross_length = row ? cs.height : cs.width;
             it.min_main = resolve_min( row ? cs.min_width : cs.min_height, a.reference[ a.main_axis ] );
-            it.automatic_min = ( row ? cs.min_width : cs.min_height ).is_auto() && cs.overflow == overflow::visible;
+            it.automatic_min = ( row ? cs.min_width : cs.min_height ).is_auto() && !cs.overflow.clips();
             it.max_main = resolve_max( row ? cs.max_width : cs.max_height, a.reference[ a.main_axis ] );
             it.min_cross = resolve_min( row ? cs.min_height : cs.min_width, a.reference[ a.cross_axis ] );
             it.max_cross = resolve_max( row ? cs.max_height : cs.max_width, a.reference[ a.cross_axis ] );
             it.alignment = cs.align_self == align::automatic ? s.align_items : cs.align_self;
             const float fixed_cross = resolve( cross_length, a.reference[ a.cross_axis ] );
             // 交差軸の margin が auto なら引き伸ばさない(CSS と同じ。余りを margin に分ける)
-            it.stretch = it.alignment == align::stretch && !defined( fixed_cross ) && !it.auto_cross_start && !it.auto_cross_end;
+            it.stretch = it.alignment == align::stretch && !defined( fixed_cross ) && !cross_length.sized_by_content() && !it.auto_cross_start && !it.auto_cross_end;
             if( defined( fixed_cross ) )
             {
                 it.cross = clamp( fixed_cross, it.min_cross, it.max_cross );
@@ -245,7 +245,12 @@ namespace ne::ui
             known[ a.cross_axis ] = it.cross;
             glm::vec2 available = a.reference;
             available[ a.main_axis ] = 0.0f;
-            const float minimum = evaluate( it.index, { known, available }, false ).natural[ a.main_axis ];
+            // aspect-ratio や max-content の要素も、比や言葉で決めた大きさではなく中身の最小まで縮められる(CSS と同じ。画像は元の大きさを保つ)
+            node_data& n = m_doc.m_nodes[ it.index ];
+            const length& written = a.row ? n.layout.width : n.layout.height;
+            const float minimum = ( n.layout.aspect_ratio > 0.0f && !n.image ) || written.sized_by_content()
+                                      ? content_minimum( n, known, available, inner_edges( n.layout, n.visual, m_scale ), a.main_axis )
+                                      : evaluate( it.index, { known, available }, false ).natural[ a.main_axis ];
             it.min_main = std::max( it.min_main, std::min( { minimum, it.basis, it.max_main } ) );
             it.hypothetical = clamp( it.basis, it.min_main, it.max_main );
         }
@@ -449,9 +454,9 @@ namespace ne::ui
                 }
                 compute( it.index, { child_size, a.reference }, true );
                 node_data& c = m_doc.m_nodes[ it.index ];
-                c.position = origin + position + relative_offset( c.layout );   // relative は並べた位置からずらす(並びは変えない)
+                c.position = origin + position + relative_offset( c.layout, { a.row ? inner_main : inner_cross, a.row ? inner_cross : inner_main } );   // relative は並べた位置からずらす(並びは変えない)
                 extent = glm::max( extent, c.position + child_size );
-                if( c.layout.overflow == overflow::visible )
+                if( !c.layout.overflow.clips() )
                 {
                     extent = glm::max( extent, c.position + c.content_extent );   // 子からはみ出した中身も(CSS と同じ)
                 }

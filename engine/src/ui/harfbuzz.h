@@ -37,9 +37,9 @@ namespace ne::ui
         harfbuzz::unique_face face;
         harfbuzz::unique_font font;    // 大きさは units_per_em(位置と輪郭はフォントの単位)
 
-        // 太さを変えた子フォント(初めて使う太さのときに作る。作った後は書き換えないので、返したものはロックなしで使ってよい)。
-        // weight は font_weight_key() の値(0 なら font そのもの)
-        hb_font_t* at_weight( u16 weight ) const;
+        // 太さと傾きを変えたフォント(初めて使う組のときに作る。作った後は書き換えないので、返したものはロックなしで使ってよい)。
+        // key は font_variant_key() の値(0 なら font そのもの)
+        hb_font_t* variant( u16 key ) const;
 
         mutable std::mutex variants_mutex;
         mutable std::vector<std::pair<u16, harfbuzz::unique_font>> variants;
@@ -47,7 +47,8 @@ namespace ne::ui
         bool variable = false;
     };
 
-    // 求めた太さを、子フォントと字のキャッシュの鍵にする(整数に丸め、wght 軸の範囲に収める。
-    // 軸の無いフォントは base より太いときだけ。base と同じなら 0)
-    u16 font_weight_key( const font& f, float weight ) noexcept;
+    // 求めた太さと斜体を、フォントの変種と字のキャッシュの鍵にする。下の 15 bit が太さ(整数に丸め、wght 軸の範囲に収める。
+    // 軸の無いフォントは base より太いときだけ。base と同じなら 0)、一番上の bit が斜体
+    inline constexpr u16 font_variant_italic = 0x8000;
+    u16 font_variant_key( const font& f, float weight, bool italic ) noexcept;
 }

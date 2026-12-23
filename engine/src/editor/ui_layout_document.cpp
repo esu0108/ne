@@ -565,10 +565,19 @@ namespace ne::editor
         const float scale = std::max( m_preview.settings().scale, 1e-6f );
         // 幅・高さは px ならその値、ほか(% や auto)は今の大きさから px にする
         const auto current = []( const ui::length& v, float computed ) { return v.kind == ui::length::unit::pixels ? v.value : computed; };
+        // 位置の割合も、親の枠線の内側の大きさから今の px にする
+        const auto inset = [ & ] {
+            const ui::node parent = m_preview.preview().parent( n );
+            const ui::border_style& border = m_preview.preview().visual( parent ).background.border;
+            const glm::vec2 room = m_preview.preview().bounds( parent ).size() / scale -
+                                   glm::vec2( border.left.width + border.right.width, border.top.width + border.bottom.width );
+            return ui::edges{ l.inset.left.resolve( room.x, 1.0f ), l.inset.top.resolve( room.y, 1.0f ), l.inset.right.resolve( room.x, 1.0f ),
+                              l.inset.bottom.resolve( room.y, 1.0f ) };
+        }();
         const resize_start start{ .edge = edge, .part = part, .pointer = pointer, .pixels_per_unit = m_preview.host_pixels_per_unit(),
                                   .size = glm::vec2( current( l.width, r.width() / scale ), current( l.height, r.height() / scale ) ),
                                   .padding = l.padding, .margin = l.margin, .absolute = l.position == ui::position::absolute,
-                                  .inset = l.inset,
+                                  .inset = inset,
                                   .inset_right = l.inset_specified.right && !l.inset_specified.left,
                                   .inset_bottom = l.inset_specified.bottom && !l.inset_specified.top };
         std::vector<resize_target> targets;
@@ -584,7 +593,9 @@ namespace ne::editor
                 note += ( note.empty() ? "" : ", " ) + where;
             }
             converted = converted || ( property == "width" && l.width.kind != ui::length::unit::pixels ) ||
-                        ( property == "height" && l.height.kind != ui::length::unit::pixels );
+                        ( property == "height" && l.height.kind != ui::length::unit::pixels ) ||
+                        ( property == "left" && l.inset.left.ratio != 0.0f ) || ( property == "top" && l.inset.top.ratio != 0.0f ) ||
+                        ( property == "right" && l.inset.right.ratio != 0.0f ) || ( property == "bottom" && l.inset.bottom.ratio != 0.0f );
         }
         if( converted )
         {

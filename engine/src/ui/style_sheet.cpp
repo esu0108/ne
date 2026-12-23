@@ -11,6 +11,7 @@
 #include <format>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 
 namespace ne::ui
 {
@@ -84,39 +85,72 @@ namespace ne::ui
 
     namespace
     {
-        struct class_table
+        // 名前と番号の表(番号は足した順)
+        class name_table
         {
-            std::mutex mutex;
-            std::unordered_map<std::string, u32> ids;
-            std::vector<std::string> names;
+        public:
+            u32 id_of( std::string_view name )
+            {
+                std::scoped_lock lock( m_mutex );
+                const auto [ it, added ] = m_ids.try_emplace( std::string( name ), static_cast<u32>( m_names.size() ) );
+                if( added )
+                {
+                    m_names.emplace_back( name );
+                }
+                return it->second;
+            }
+            std::string name_of( u32 id )
+            {
+                std::scoped_lock lock( m_mutex );
+                return id < m_names.size() ? m_names[ id ] : std::string();
+            }
+
+        private:
+            std::mutex m_mutex;
+            std::unordered_map<std::string, u32> m_ids;
+            std::vector<std::string> m_names;
         };
 
-        class_table& classes()
+        name_table& classes()
         {
-            static class_table table;
+            static name_table table;
+            return table;
+        }
+
+        name_table& images()
+        {
+            static name_table table;
             return table;
         }
     }
 
     u32 class_id( std::string_view name )
     {
-        class_table& t = classes();
-        std::scoped_lock lock( t.mutex );
-        if( const auto it = t.ids.find( std::string( name ) ); it != t.ids.end() )
-        {
-            return it->second;
-        }
-        const u32 id = static_cast<u32>( t.names.size() );
-        t.names.emplace_back( name );
-        t.ids.emplace( std::string( name ), id );
-        return id;
+        return classes().id_of( name );
     }
 
     std::string class_name( u32 id )
     {
-        class_table& t = classes();
-        std::scoped_lock lock( t.mutex );
-        return id < t.names.size() ? t.names[ id ] : std::string();
+        return classes().name_of( id );
+    }
+
+    image_name::image_name( std::string_view name ) : id( name.empty() ? 0u : images().id_of( name ) + 1u ) {}
+
+    std::string image_name::text() const
+    {
+        return id == 0 ? std::string() : images().name_of( id - 1u );
+    }
+
+    void style_patch::append_images( std::vector<image_name>& out ) const
+    {
+        for( const auto& [ property, image ] : { std::pair( style_property::background_image, m_visual.background_image.image ),
+                                                 std::pair( style_property::border_image_source, m_visual.border_image.image ) } )
+        {
+            if( has( property ) && image )
+            {
+                out.push_back( image );
+            }
+        }
     }
 
     // --- スタイルの差分 ---
@@ -158,13 +192,6 @@ namespace ne::ui
         }
         static_assert( is_text_property( style_property::font_size ) && !is_text_property( style_property::transform_origin ) );
 
-        // 辺をまとめた項目(辺ごとの項目と重なる。直接指定のスタイルは辺ごとに比べる)
-        constexpr bool is_shorthand( style_property p ) noexcept
-        {
-            return p == style_property::padding || p == style_property::margin || p == style_property::margin_auto || p == style_property::inset ||
-                   p == style_property::inset_specified;
-        }
-
         const layout_style default_layout{};
         const visual_style default_visual{};
         const text_content default_text{};
@@ -193,7 +220,7 @@ namespace ne::ui
                                               NE_UI_TEXT_PROPERTIES( NE_UI_TEXT_ENUM )
 #undef NE_UI_TEXT_ENUM
                                           },
-                                          is_inherited ) == 10 );
+                                          is_inherited ) == 13 );
 
     void inherit_text( const text_content& parent, text_content& text ) noexcept
     {
@@ -201,6 +228,9 @@ namespace ne::ui
         text.line_height = parent.line_height;
         text.align = parent.align;
         text.wrap = parent.wrap;
+        text.collapse = parent.collapse;
+        text.italic = parent.italic;
+        text.letter_spacing = parent.letter_spacing;
         text.weight = parent.weight;
         text.family = parent.family;
         text.style.outline = parent.style.outline;
@@ -212,6 +242,7 @@ namespace ne::ui
     bool same_inherited_text( const text_content& a, const text_content& b ) noexcept
     {
         return a.size == b.size && a.line_height == b.line_height && a.align == b.align && a.wrap == b.wrap && a.weight == b.weight &&
+               a.collapse == b.collapse && a.italic == b.italic && a.letter_spacing == b.letter_spacing &&
                a.style.outline == b.style.outline && a.style.outline_width == b.style.outline_width && a.style.glow == b.style.glow &&
                a.style.glow_radius == b.style.glow_radius && a.family == b.family;
     }
@@ -239,9 +270,9 @@ namespace ne::ui
         {
             return out;
         }
-        // 項目ごとに比べる(一覧のマクロで並べる。まとめの項目は辺ごとの項目で比べるので除く)
+        // 項目ごとに比べる(一覧のマクロで並べる)
         const auto check = [ & ]( style_property p, bool differs ) {
-            if( differs && !is_shorthand( p ) )
+            if( differs )
             {
                 out.insert( p );
             }
@@ -329,23 +360,29 @@ namespace ne::ui
     void style_patch::apply( layout_style& layout, visual_style& visual, text_content* text, bool important, const style_context* context ) const
     {
         copy( important ? m_important : m_set - m_important, layout, visual, text, context );
-        if( context && !m_font_relative.empty() )
+        if( context && !m_context_relative.empty() )
         {
-            apply_font_relative( important, layout, visual, text, *context );
+            apply_context_relative( important, layout, visual, text, *context );
         }
     }
 
-    // 字の大きさに依る宣言を、context の字の大きさで読み直して上書きする(font-size の em と % は親の字の大きさ、ほかは自分の字の大きさが基準)
-    void style_patch::apply_font_relative( bool important, layout_style& layout, visual_style& visual, text_content* text, const style_context& context ) const
+    bool style_patch::uses_viewport() const noexcept
     {
-        for( const font_relative_declaration& d : m_font_relative )
+        return std::ranges::any_of( m_context_relative, &context_relative_declaration::viewport );
+    }
+
+    // 字の大きさか画面の大きさに依る宣言を、context の大きさで読み直して上書きする(font-size の em と % は親の字の大きさ、ほかは自分の字の大きさが基準)
+    void style_patch::apply_context_relative( bool important, layout_style& layout, visual_style& visual, text_content* text, const style_context& context ) const
+    {
+        for( const context_relative_declaration& d : m_context_relative )
         {
             if( d.important != important || d.properties.empty() )
             {
                 continue;
             }
             const bool sizes_font = d.properties.contains( style_property::font_size );
-            const detail::font_length_scope scope( { .em = sizes_font ? context.parent_font_size : context.font_size, .rem = context.root_font_size } );
+            const detail::length_base_scope scope( { .em = sizes_font ? context.parent_font_size : context.font_size, .rem = context.root_font_size,
+                                                    .viewport = context.viewport } );
             style_patch resolved;
             std::vector<std::string> ignored;
             if( detail::apply_declaration( resolved, d.name, d.value, ignored ) )
@@ -355,18 +392,18 @@ namespace ne::ui
         }
     }
 
-    void style_patch::add_font_relative( std::string_view name, std::string_view value )
+    void style_patch::add_context_relative( std::string_view name, std::string_view value, bool viewport )
     {
-        m_font_relative.push_back( { .name = std::string( name ), .value = std::string( value ), .properties = m_set, .important = false } );
+        m_context_relative.push_back( { .name = std::string( name ), .value = std::string( value ), .properties = m_set, .important = false, .viewport = viewport } );
     }
 
     void style_patch::take( const style_property_set& which )
     {
-        for( font_relative_declaration& d : m_font_relative )
+        for( context_relative_declaration& d : m_context_relative )
         {
             d.properties -= which;
         }
-        std::erase_if( m_font_relative, []( const font_relative_declaration& d ) { return d.properties.empty(); } );
+        std::erase_if( m_context_relative, []( const context_relative_declaration& d ) { return d.properties.empty(); } );
     }
 
     void style_patch::merge( const style_patch& other )
@@ -380,12 +417,12 @@ namespace ne::ui
         m_important |= other.m_important & taken;
         m_inherit -= taken;
         m_inherit |= other.m_inherit & taken;
-        for( const font_relative_declaration& d : other.m_font_relative )
+        for( const context_relative_declaration& d : other.m_context_relative )
         {
-            font_relative_declaration& added = m_font_relative.emplace_back( d );
+            context_relative_declaration& added = m_context_relative.emplace_back( d );
             added.properties &= taken;
         }
-        std::erase_if( m_font_relative, []( const font_relative_declaration& d ) { return d.properties.empty(); } );
+        std::erase_if( m_context_relative, []( const context_relative_declaration& d ) { return d.properties.empty(); } );
         if( other.m_transitions_set && ( other.m_transitions_important || !m_transitions_important ) )
         {
             m_transitions = other.m_transitions;
@@ -424,7 +461,7 @@ namespace ne::ui
         m_important = m_set;
         m_transitions_important = m_transitions_set;
         m_animations_important = m_animations_set;
-        for( font_relative_declaration& d : m_font_relative )
+        for( context_relative_declaration& d : m_context_relative )
         {
             d.important = true;
         }
@@ -569,10 +606,7 @@ namespace ne::ui
                    static_cast<unsigned char>( c ) >= 0x80;
         }
 
-        std::string unsupported( std::string_view what )
-        {
-            return std::string( unsupported_prefix ) + std::string( what );
-        }
+        using detail::unsupported;
 
         // CSS にあって nss に無い擬似クラス(書き間違いと分けて知らせる)
         bool css_pseudo_class( std::string_view name ) noexcept

@@ -16,7 +16,7 @@
 // - キーボード・文字・ゲームパッドの入力は、最後に押した板(focused())だけに渡す。何も無い所を押すとどの板にも渡さない。
 // - 文字の入力フィールド(world_panel::text_fields。板の interaction で作る): 板の interaction の後に text_field::process() を呼び、
 //   update() で document::update() → document::paint()(入力フィールドのキャレット・選択は document_component として重なる)。
-//   IME の候補ウィンドウは text_input_area()(キャレットを画面へコピーした四角)を window::set_text_input() に渡す。変換中のまま
+//   IME の候補ウィンドウは text_input_area()(キャレットを画面に投影した四角)を window::set_text_input() に渡す。変換中のまま
 //   フォーカスが外れたフィールドはそのフィールドに確定するので、committed_composition() なら window::cancel_composition() を呼ぶ。
 // - 画面の UI がポインタを使っている間(pointer_available = false)は、どの板にもポインタを渡さない。
 //   物に隠れた板に当てないときは、アプリが光線の当たる物までの距離(物理の raycast など)を blocking_distance に渡す。
@@ -73,7 +73,7 @@ namespace ne::ui
 
         // キーボードを渡す板の入力フィールドにフォーカスがある(IME を有効にする)
         bool wants_text_input() const noexcept { return m_text_area.has_value(); }
-        // その入力フィールドのキャレットを画面へコピーして囲んだ四角(物理ピクセル。update() の後)。IME の候補ウィンドウの位置に使う
+        // その入力フィールドのキャレットを画面に投影して囲んだ四角(物理ピクセル。update() の後)。IME の候補ウィンドウの位置に使う
         std::optional<rect> text_input_area() const noexcept { return m_text_area; }
         // このフレームの process() で、変換中のままフォーカスが外れて確定した入力フィールドがあった
         bool committed_composition() const noexcept { return m_committed_composition; }

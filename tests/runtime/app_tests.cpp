@@ -94,7 +94,7 @@ output       output       ne.output
         test::shader_folder shaders{ "ne.instance_reset.cs", "ne.instance_cull.cs", "ne.instance_compact.cs", "ne.output.vs", "ne.output.ps",
                                      "ne.gbuffer.vs", "ne.gbuffer.ps", "ne.gbuffer_depth.vs", "ne.gbuffer_depth_mask.ps", "ne.gbuffer_depth_fade.ps", "ne.lighting.cs", "ne.tonemap.cs",
                                      "ne.deform.cs", "ne.shadow.vs", "ne.shadow_mask.vs", "ne.shadow_mask.ps", "ne.pick.vs", "ne.pick.ps", "ne.pick_resolve.cs",
-                                     "ne.compose.ps", "ne.ui.vs", "ne.ui.ps" };
+                                     "ne.compose.ps", "ne.ui.vs", "ne.ui.ps", "ne.ui_backdrop_down.cs", "ne.ui_backdrop_blur.cs" };
         test::asset_folder folder;
 
         app_fixture() : app_fixture( []( test::asset_folder& ) {} ) {}

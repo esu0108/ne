@@ -1,5 +1,6 @@
 // ui::draw_list: 命令を GPU の形(shader::ui_primitive)に詰める規則と、切り抜き。
 
+#include "ne/interop/ui_shapes.h"
 #include "ne/ui/draw_list.h"
 
 #include <doctest/doctest.h>
@@ -60,17 +61,22 @@ TEST_CASE( "グラデーションの始点と終点は、CSS の角度の向き�
     draw_list list;
     const color a = color::rgb( 0xFF0000 );
     const color b = color::rgb( 0x0000FF );
-    list.add_box( box_at( 0, 0, 200, 100 ), { .gradient = linear_gradient{ a, b, 180.0f } } );   // 上から下
-    list.add_box( box_at( 0, 0, 200, 100 ), { .gradient = linear_gradient{ a, b, 90.0f } } );    // 左から右
-    list.add_box( box_at( 0, 0, 100, 100 ), { .gradient = linear_gradient{ a, b, 45.0f } } );    // 左下から右上
+    list.add_box( box_at( 0, 0, 200, 100 ), { .gradient = gradient_style::linear( a, b, 180.0f ) } );   // 上から下
+    list.add_box( box_at( 0, 0, 200, 100 ), { .gradient = gradient_style::linear( a, b, 90.0f ) } );    // 左から右
+    list.add_box( box_at( 0, 0, 100, 100 ), { .gradient = gradient_style::linear( a, b, 45.0f ) } );    // 左下から右上
 
     const auto near = []( const glm::vec4& v, const glm::vec4& expected ) {
         return glm::all( glm::lessThan( glm::abs( v - expected ), glm::vec4( 1e-3f ) ) );
     };
     REQUIRE( list.primitives().size() == 3 );
     CHECK( list.primitives()[ 0 ].kind == shader::ui_kind_gradient );
-    CHECK( list.primitives()[ 0 ].color == a.packed() );
-    CHECK( list.primitives()[ 0 ].color2 == b.packed() );
+    CHECK( ( list.primitives()[ 0 ].color2 & shader::ui_gradient_count_mask ) == 2 );
+    REQUIRE( list.gradient_stops().size() == 6 );
+    CHECK( list.primitives()[ 1 ].texture == 2 );
+    CHECK( list.gradient_stops()[ 0 ].color == a.packed() );
+    CHECK( list.gradient_stops()[ 1 ].color == b.packed() );
+    CHECK( list.gradient_stops()[ 0 ].position == 0.0f );
+    CHECK( list.gradient_stops()[ 1 ].position == 1.0f );
     CHECK( near( list.primitives()[ 0 ].extra, glm::vec4( 100, 0, 100, 100 ) ) );
     CHECK( near( list.primitives()[ 1 ].extra, glm::vec4( 0, 50, 200, 50 ) ) );
     CHECK( near( list.primitives()[ 2 ].extra, glm::vec4( 0, 100, 100, 0 ) ) );
@@ -85,9 +91,11 @@ TEST_CASE( "影は offset だけずらして spread だけ広げ、σ = blur / 2
     REQUIRE( list.primitives().size() == 1 );
     const shader::ui_primitive& p = list.primitives()[ 0 ];
     CHECK( p.kind == shader::ui_kind_shadow );
-    CHECK( p.rect == glm::vec4( 98, 102, 152, 156 ) );
-    CHECK( p.radii == glm::vec4( 10, 10, 0, 0 ) );   // 半径 0 の角は尖ったまま
-    CHECK( p.border_width == 6.0f );
+    const shader::ui_shadow shadow = shader::ui_shadow_of( p );
+    const shader::ui_shadow_shape shape = shader::ui_shape_of( shadow, false );
+    CHECK( shape.rect == glm::vec4( 98, 102, 152, 156 ) );
+    CHECK( shape.radii == glm::vec4( 10, 10, 0, 0 ) );   // 半径 0 の角は尖ったまま
+    CHECK( shadow.sigma == 6.0f );
 }
 
 TEST_CASE( "画像は UV と番号を詰め、無効な番号は省く" )

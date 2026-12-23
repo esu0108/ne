@@ -29,7 +29,7 @@ namespace ne::ui
         {
             guid font;
             u32 glyph = 0;
-            u16 weight = 0;   // font_weight_key()(0 ならフォントの太さのまま)
+            u16 variant = 0;   // font_variant_key()(0 ならフォントのまま)
             friend bool operator==( const glyph_key&, const glyph_key& ) = default;
         };
 
@@ -37,7 +37,7 @@ namespace ne::ui
         {
             std::size_t operator()( const glyph_key& k ) const noexcept
             {
-                return std::hash<guid>{}( k.font ) ^ ( ( static_cast<std::size_t>( k.glyph ) | ( static_cast<std::size_t>( k.weight ) << 32 ) ) * 0x9E3779B97F4A7C15ull );
+                return std::hash<guid>{}( k.font ) ^ ( ( static_cast<std::size_t>( k.glyph ) | ( static_cast<std::size_t>( k.variant ) << 32 ) ) * 0x9E3779B97F4A7C15ull );
             }
         };
 
@@ -63,7 +63,8 @@ namespace ne::ui
             float advance = 0.0f;   // ピクセル
             glm::vec2 offset = glm::vec2( 0.0f );
             float size = 0.0f;      // 字の大きさ(ピクセル / em)
-            u16 weight = 0;         // font_weight_key()
+            u16 variant = 0;        // font_variant_key()
+            float spacing = 0.0f;   // advance のうち、字の間に足した分(letter_spacing。行の終わりでは数えない)
             hb_font_t* hb = nullptr;
             u32 style = 0;          // text_span::style
             u32 object = no_object; // 物なら text_options::spans の番号
@@ -75,7 +76,7 @@ namespace ne::ui
         };
     }
 
-    // シェーピングの結果と、それを使い回す条件(文字列・フォント・大きさ・太さ・範囲のスタイル。折り返しの幅と揃えは含まない)
+    // シェーピングの結果と、それを使い回す条件(文字列・フォント・大きさ・太さ・斜体・字の間・範囲のスタイル。折り返しの幅と揃えは含まない)
     struct shaped_text::data
     {
         // 条件
@@ -90,6 +91,8 @@ namespace ne::ui
         u32 base_font_count = 0;
         float size = 0.0f;
         float weight = 0.0f;
+        bool italic = false;
+        float letter_spacing = 0.0f;
         std::vector<text_span> spans;     // fonts は下の span_fonts を指す
         std::vector<const font*> span_fonts;
 
@@ -121,29 +124,33 @@ namespace ne::ui
         std::vector<u32> codepoint_span;   // text_options::spans の番号 + 1(0 なら範囲の外)
         std::vector<bool> break_before;
         std::span<const detail::shaped_glyph> shaped;   // 並べている段落の字(shaped_text::data::glyphs の一部)
+        std::vector<detail::shaped_glyph> truncated;    // 終わりを「…」にした行の字
         shaped_text scratch;                             // shaped_text を渡さない layout() のもの(続けて同じ文字なら使い回す)
         std::vector<u32> byte_to_codepoint;
-        // このフォントとこの太さの HarfBuzz のフォント(layout() ごとに作り直す。数は少ないので順に探す)
-        struct weighted_font
+        // このフォントとこの太さ・斜体の HarfBuzz のフォント(layout() ごとに作り直す。数は少ないので順に探す)
+        struct font_variant
         {
             u32 font = 0;
             float weight = 0.0f;
+            bool italic = false;
             u16 key = 0;
             hb_font_t* hb = nullptr;
         };
-        std::vector<weighted_font> weighted_fonts;
+        std::vector<font_variant> font_variants;
 
         // layout() の段(text_layout.cpp)
         struct layout_context;
         struct line_sink;
         struct line_span;
         struct line_metrics;
-        const weighted_font& font_at( const layout_context& c, u32 font_index, float weight );
+        const font_variant& font_at( const layout_context& c, u32 font_index, float weight, bool italic );
         void classify( const layout_context& c );
         void shape( const layout_context& c, std::size_t first, std::size_t end, std::vector<detail::shaped_glyph>& out );
         void shape_all( const layout_context& c, shaped_text::data& out );   // 分類して段落('\n' まで)ごとに shape()
         float min_content() const noexcept;
-        void break_lines( line_sink& sink, u32 first_byte, u32 end_byte );
+        void break_lines( line_sink& sink, u32 first_byte, u32 end_byte, bool more );   // more: この後に段落が続く
+        void truncate_line( line_sink& sink, const line_span& span );   // span を、終わりを「…」にして 1 行に置く
+        void append_ellipsis( const layout_context& c, u32 cluster, std::vector<detail::shaped_glyph>& out );
         void emit_line( line_sink& sink, const line_span& span );
         line_metrics measure_line( const layout_context& c, const line_span& span ) const noexcept;
         void add_caret_stops( text_layout& out, text_line& line, const line_span& span, float pen ) const;
@@ -151,7 +158,7 @@ namespace ne::ui
         void place_glyph( line_sink& sink, const detail::shaped_glyph& g, float pen, float baseline );
 
         // 字の形(text_system.cpp)
-        detail::cached_glyph& glyph( glyph_atlas& atlas, const font& f, u16 weight, hb_font_t* hb, u32 glyph_id );   // 無ければ GPU の輪郭を作る
+        detail::cached_glyph& glyph( glyph_atlas& atlas, const font& f, u16 variant, hb_font_t* hb, u32 glyph_id );   // 無ければ GPU の輪郭を作る
         void distance_field( glyph_atlas& atlas, const font& f, hb_font_t* hb, u32 glyph_id, detail::cached_glyph& g );   // 無ければ作る。輪郭が無い字は作らない
         std::vector<const font*> all_fonts;   // layout_context::fonts(作業用)
         u32 field_count = 0;
@@ -183,6 +190,8 @@ namespace ne::ui
         }
         float size_of( const text_span* s ) const noexcept { return s ? size * std::max( s->scale, 0.0f ) : size; }
         float weight_of( const text_span* s ) const noexcept { return s && s->weight > 0.0f ? s->weight : options.weight; }
+        bool italic_of( const text_span* s ) const noexcept { return s && s->italic ? *s->italic : options.italic; }
+        float spacing_of( const text_span* s ) const noexcept { return s && s->letter_spacing ? *s->letter_spacing : options.letter_spacing; }
 
         // 大きさ glyph_size の字の行の箱(ベースラインからの上端と下端。y は下が正)。行の高さとの差は上下に等しく分ける
         glm::vec2 line_box( float glyph_size ) const noexcept

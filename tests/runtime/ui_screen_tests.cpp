@@ -323,6 +323,56 @@ TEST_CASE( "ui_screen: <image src> はアセットのテクスチャを読み、
     }
 }
 
+TEST_CASE( "ui_screen: .nss と style 属性の url() のテクスチャも読み、読み終わった process() で背景に描く" )
+{
+    const auto jobs = job::scheduler::create( { .worker_threads = 1 } ).value();
+    const std::unique_ptr<rhi::device> device = test::create_fake_device();
+    test::asset_folder folder;
+    const guid paper{ 0, 10 };
+    const guid frame_image{ 0, 11 };
+    folder.add_texture( paper );
+    folder.add_texture( frame_image );
+    const std::string style = std::format( ".panel {{ width: 40px; height: 40px; background: url( test/{}.ntex ); }} .none {{ background: url( nope.png ); }}", paper.to_string() );
+    const std::string text = std::format( R"(<stylesheet src="2.nss"/><panel><box style="width: 20px; height: 20px; border: 2px #fff; border-image: url( test/{}.ntex ) 1"/></panel>)",
+                                          frame_image.to_string() );
+    folder.add( guid{ 0, 1 }, "ui", "1.nui", std::as_bytes( std::span( text ) ) );
+    folder.add( guid{ 0, 2 }, "style", "2.nss", std::as_bytes( std::span( style ) ) );
+    folder.finish();
+    const asset::asset_database database = asset::asset_database::load( folder.path() ).value();
+    render::texture_assets textures( *device, database, *jobs );
+    {
+        auto screen = app::ui_screen::create( { .assets = database, .source = "test/1.nui", .textures = &textures } );
+        REQUIRE( screen );
+        app::ui_screen& s = *screen.value();
+        app::input_focus focus;
+        app::frame_packet packet;
+        const auto kinds = [ & ] {
+            const platform::input_state input = test::at( glm::vec2( -10.0f ) );
+            focus.begin_frame( input );
+            app::frame_context f{ .delta_time = 0.016f, .input = input, .focus = focus, .packet = packet, .viewport = glm::vec2( 800.0f, 600.0f ) };
+            s.process( f );
+            s.draw( f, 1.0f );
+            std::vector<u32> out;
+            ui::draw_list list;
+            s.doc().paint( list );
+            for( const shader::ui_primitive& p : list.primitives() )
+            {
+                out.push_back( p.kind );
+            }
+            return out;
+        };
+        CHECK( kinds() == std::vector<u32>{ shader::ui_kind_box } );   // まだ読んでいる: 枠線だけ
+        do
+        {
+            textures.update();
+            std::this_thread::yield();
+        } while( textures.loading_count() > 0 );
+        textures.update();
+        CHECK( kinds() == std::vector<u32>{ shader::ui_kind_image, shader::ui_kind_nine_slice } );
+        CHECK( s.doc().find_inline_image( "nope.png" ) == nullptr );
+    }
+}
+
 TEST_CASE( "ui::string_table: .ntxt を読む(コメント・\\n・BOM・書き間違い)。今の言語 → 頼りの言語 → 無し。言語は詳しいタグから合わせる" )
 {
     ui::string_table strings;
@@ -476,4 +526,46 @@ TEST_CASE( "app::ui_strings::format: 今の言語の文の {名前} を埋める
     app::ui_strings strings( database, nullptr, languages );
     CHECK( strings.format( "hud.score", { { "points", "120" } } ) == "120 points" );
     CHECK( strings.format( "nope", { { "points", "1" } } ) == "@nope" );
+}
+
+TEST_CASE( "ui_screen: .nui の tooltip を、乗ってしばらくすると出す。作り直しても残らず、また出せる" )
+{
+    screen_assets files;
+    const std::string button = "<box id=\"b\" style=\"width: 100px; height: 40px\" tooltip=\"説明\"/>";
+    write( files.sources.path() / "ui" / "main.nui", nui( button ) );
+    fake_reloader reloader( files.sources.path() );
+    auto made = app::ui_screen::create( { .assets = files.database, .source = "ui/main.nui", .reloader = &reloader } );
+    REQUIRE( made.has_value() );
+    app::ui_screen& screen = **made;
+    const auto shown = [ & ]( ui::node n ) { return screen.doc().has_class( n, "ne-tooltip" ); };
+    const auto count = [ & ] {
+        int found = 0;
+        for( ui::node n = screen.doc().first_child( screen.doc().root() ); n.valid(); n = screen.doc().next_sibling( n ) )
+        {
+            found += shown( n ) ? 1 : 0;
+        }
+        return found;
+    };
+    const auto frame = [ & ]( float seconds ) {
+        screen.layout( glm::vec2( 800.0f, 600.0f ), 1.0f, seconds );
+        const ui::rect r = screen.doc().bounds( screen.find( "b" ) );
+        const platform::input_state input = test::at( ( r.min + r.max ) * 0.5f );
+        app::input_focus focus;
+        focus.begin_frame( input, {} );
+        app::frame_packet packet;
+        app::frame_context f{ .delta_time = seconds, .input = input, .focus = focus, .packet = packet, .viewport = glm::vec2( 800.0f, 600.0f ) };
+        screen.process( f );
+    };
+    frame( 0.0f );
+    CHECK( count() == 0 );
+    frame( 0.6f );
+    CHECK( count() == 1 );
+
+    write( files.sources.path() / "ui" / "main.nui", nui( button + "<box/>" ) );
+    reloader.fire( "ui/main.nui" );
+    frame( 0.0f );
+    CHECK( count() == 0 );
+    frame( 0.0f );
+    frame( 0.6f );
+    CHECK( count() == 1 );
 }

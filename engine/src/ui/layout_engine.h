@@ -22,7 +22,8 @@ namespace ne::ui
     class document::layout_engine
     {
     public:
-        explicit layout_engine( document& doc ) : m_doc( doc ), m_scale( doc.m_scale ) {}
+        // measuring: 大きさを知るためだけに並べる(結果は描かず、並べ直す)。スクロールの量を変えない
+        explicit layout_engine( document& doc, bool measuring = false ) : m_doc( doc ), m_scale( doc.m_scale ), m_measuring( measuring ) {}
 
         glm::vec2 compute( u32 index, const layout_input& input, bool arrange ) { return evaluate( index, input, arrange ).size; }
 
@@ -46,23 +47,28 @@ namespace ne::ui
         static layout_input cache_input( const node_data& n, const layout_input& requested ) noexcept;
         const node_data::cache* find_cache( const node_data& n, const layout_input& input, bool arrange ) const noexcept;
         box_limits limits_of( const node_data& n, const layout_input& input ) const noexcept;
-        glm::vec2 known_size( const layout_style& s, const layout_input& input, const box_limits& limits ) const noexcept;
+        glm::vec2 known_size( node_data& n, const layout_input& input, const box_limits& limits );
+        // aspect-ratio で決める大きさ(known のもう一方の軸から axis の大きさを出す)
+        float size_from_ratio( node_data& n, glm::vec2 known, glm::vec2 available, const box_limits& limits, int axis );
+        // 中身が入る一番小さい大きさ(axis の軸。もう一方の軸は known。aspect-ratio は使わずに中身だけから求める)
+        float content_minimum( node_data& n, glm::vec2 known, glm::vec2 available, const edges& inset, int axis );
         result size_to_content( node_data& n, const layout_input& input, const box_limits& limits, bool arrange );
         void store_cache( u32 index, const layout_input& input, const result& r, bool arrange );
 
         glm::vec2 measure_content( node_data& n, const layout_input& input, const edges& inset, bool arrange );
-        const text_layout& text_at( node_data& n, float width );
+        const text_layout& text_at( node_data& n, float width, bool arrange );
         void place_absolute( u32 index, glm::vec2& extent );
-        glm::vec2 relative_offset( const layout_style& s ) const noexcept;   // position::relative のずれ(物理ピクセル)
+        // position::relative のずれ(物理ピクセル。reference は割合の基準: 親の中身かセルの大きさ)
+        glm::vec2 relative_offset( const layout_style& s, glm::vec2 reference ) const noexcept;
 
         // 長さ(物理ピクセル)。割合の基準が決まっていなければ undefined
         float resolve( const length& l, float reference ) const noexcept
         {
             switch( l.kind )
             {
-            case length::unit::pixels: return l.value * m_scale;
-            case length::unit::percent: return defined( reference ) && reference != unbounded ? reference * l.value * 0.01f : undefined;
-            default: return undefined;
+            case length::unit::pixels: return l.resolve( 0.0f, m_scale );
+            case length::unit::percent: return defined( reference ) && reference != unbounded ? l.resolve( reference, m_scale ) : undefined;
+            default: return undefined;   // auto と、中身から決める大きさ
             }
         }
         float resolve_min( const length& l, float reference ) const noexcept
@@ -227,6 +233,7 @@ namespace ne::ui
 
         document& m_doc;
         float m_scale;
+        bool m_measuring;
         // 作業領域。入れ子の深さごとに別のものを使う(深い要素を並べても浅い要素の一覧が動かない)
         // (deque は後ろに足しても前の要素の参照が変わらない)
         std::deque<std::vector<item>> m_item_pools;

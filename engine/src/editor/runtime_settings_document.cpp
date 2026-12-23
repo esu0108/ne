@@ -123,7 +123,7 @@ namespace ne::editor
         {
             const guid& id = m_settings.*( r.member );
             r.slot->show( id );
-            m_doc.set_state( r.open, ui::state_bit::disabled, m_assets == nullptr || m_assets->find_or_null( id ) == nullptr );
+            m_doc.set_enabled( r.open, m_assets != nullptr && m_assets->find_or_null( id ) != nullptr );
         }
     }
 

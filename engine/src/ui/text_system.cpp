@@ -263,9 +263,9 @@ namespace ne::ui
         layout( out, utf8, std::span<const font* const>( ready.data(), count ), options );
     }
 
-    detail::cached_glyph& text_system::impl::glyph( glyph_atlas& atlas, const font& f, u16 weight, hb_font_t* hb, u32 glyph_id )
+    detail::cached_glyph& text_system::impl::glyph( glyph_atlas& atlas, const font& f, u16 variant, hb_font_t* hb, u32 glyph_id )
     {
-        const glyph_key key{ f.id(), glyph_id, weight };
+        const glyph_key key{ f.id(), glyph_id, variant };
         if( const auto it = cache.find( key ); it != cache.end() )
         {
             return it->second;

@@ -38,7 +38,7 @@ namespace
         return std::memcmp( &a, &b, sizeof( a ) ) == 0;
     }
 
-    // 切り抜き・枠線・変形を使う命令(回った変形の中の切り抜きと、辺ごとの枠線も)
+    // 切り抜き・枠線・グラデーション・変形を使う命令(回った変形の中の切り抜きと、辺ごとの枠線も)
     void add_sample( draw_list& list, glm::vec2 offset )
     {
         list.add_box( rect::from_size( offset, glm::vec2( 100.0f, 50.0f ) ), { .fill = color::rgb( 0x336699 ) } );
@@ -46,6 +46,7 @@ namespace
         box_style sides{ .fill = color::rgb( 0x202020 ) };
         sides.border.left = { 2.0f, color::rgb( 0xFF0000 ) };   // 辺ごとの枠線(表に足す)
         list.add_box( rect::from_size( offset + glm::vec2( 5.0f ), glm::vec2( 200.0f, 10.0f ) ), sides );
+        list.add_box( rect::from_size( offset + glm::vec2( 12.0f ), glm::vec2( 20.0f ) ), { .gradient = gradient_style::linear( color::rgb( 0x112233 ), color::white() ) } );
         list.push_transform( transform_2d::around( offset + glm::vec2( 50.0f ), glm::vec2( 1.0f ), glm::vec2( 0.0f ), 30.0f ) );
         list.push_clip( rect::from_size( offset + glm::vec2( 20.0f ), glm::vec2( 40.0f ) ) );
         list.add_box( rect::from_size( offset + glm::vec2( 30.0f ), glm::vec2( 20.0f ) ), { .fill = color::white() } );
@@ -72,6 +73,11 @@ namespace
         for( std::size_t i = 0; i < a.borders().size(); ++i )
         {
             CHECK( same_bytes( a.borders()[ i ], b.borders()[ i ] ) );
+        }
+        REQUIRE( a.gradient_stops().size() == b.gradient_stops().size() );
+        for( std::size_t i = 0; i < a.gradient_stops().size(); ++i )
+        {
+            CHECK( same_bytes( a.gradient_stops()[ i ], b.gradient_stops()[ i ] ) );
         }
         REQUIRE( a.transforms().size() == b.transforms().size() );
         for( std::size_t i = 0; i < a.transforms().size(); ++i )

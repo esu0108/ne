@@ -43,6 +43,9 @@ namespace ne::rhi
         u32 width() const noexcept;
         u32 height() const noexcept;
         format view_format() const noexcept;
+        // 今のバックバッファのバインドレス番号(Texture2D g_textures[]。sRGB の変換をしない: 書いた値がそのまま読める)。
+        // 読む間は shader_resource の状態にする
+        u32 bindless_index() const noexcept;
 
         // サイズを変える。このスワップチェーンを最後に使ったフレームの完了だけを待つ
         result<void> resize( u32 pixel_width, u32 pixel_height );

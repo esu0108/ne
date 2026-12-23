@@ -152,10 +152,6 @@ namespace ne::editor
         m_messages = std::move( parsed.messages );
         m_markup = std::move( parsed.markup );
         m_source = nui_source::parse( m_text );
-        if( m_images )
-        {
-            m_images->request( m_markup, path_to_utf8( m_file.filename() ) );
-        }
 
         // <stylesheet src> の .nss(.nui からの相対パス)。同じ src のものは書き換えた文字ごと残す
         std::vector<sheet_file> kept = std::move( m_sheets );
@@ -179,7 +175,7 @@ namespace ne::editor
             }
             m_preview->add_style_sheet( *f.sheet );
             m_sheets.push_back( std::move( f ) );
-            set_sheet_text( m_sheets.size() - 1, m_sheets.back().text );
+            read_sheet( m_sheets.back() );
         }
         for( const sheet_file& f : kept )
         {
@@ -188,7 +184,7 @@ namespace ne::editor
                 m_preview->remove_style_sheet( *f.sheet );
             }
         }
-        request_font_faces();
+        request_resources();
         rebuild();
     }
 
@@ -542,9 +538,14 @@ namespace ne::editor
 
     void ui_preview::set_sheet_text( std::size_t index, std::string text )
     {
-        sheet_file& f = m_sheets[ index ];
-        const bool missing = !f.messages.empty() && f.text.empty() && f.saved.empty();
-        f.text = std::move( text );
+        m_sheets[ index ].text = std::move( text );
+        read_sheet( m_sheets[ index ] );
+        request_resources();
+    }
+
+    void ui_preview::read_sheet( sheet_file& f )
+    {
+        const bool missing = !f.messages.empty() && f.text.empty() && f.saved.empty();   // ファイルを読めなかった(その知らせを残す)
         f.source = nss_source::parse( f.text );
         f.sheet->clear();
         ui::style_parse_result parsed = ui::parse_style_sheet( f.text, *f.sheet, f.src );
@@ -552,15 +553,10 @@ namespace ne::editor
         {
             f.messages = std::move( parsed.messages );
         }
-        request_font_faces();
     }
 
-    void ui_preview::request_font_faces()
+    void ui_preview::request_resources()
     {
-        if( !m_font_faces )
-        {
-            return;
-        }
         std::vector<const ui::style_sheet*> sheet_list;
         for( const sheet_file& f : m_sheets )
         {
@@ -569,7 +565,14 @@ namespace ne::editor
                 sheet_list.push_back( f.sheet.get() );
             }
         }
-        m_font_faces->request( sheet_list, path_to_utf8( m_file.filename() ) );
+        if( m_images )
+        {
+            m_images->request( m_markup, sheet_list, path_to_utf8( m_file.filename() ) );
+        }
+        if( m_font_faces )
+        {
+            m_font_faces->request( sheet_list, path_to_utf8( m_file.filename() ) );
+        }
     }
 
     std::vector<std::string> ui_preview::messages() const

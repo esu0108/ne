@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -75,6 +76,8 @@ namespace ne::ui
         u32 end = 0;
         float scale = 1.0f;    // 字の大きさに掛ける(text_options::size × scale)
         float weight = 0.0f;   // 太さ(text_options::weight と同じ)。0 なら text_options::weight
+        std::optional<bool> italic;            // 斜体(無ければ text_options::italic)
+        std::optional<float> letter_spacing;   // 字の間に足す幅(ピクセル。無ければ text_options::letter_spacing)
         u32 style = 0;         // 描くときのスタイルの番号(draw_list::add_text の styles。0 は全体のスタイル)。並べ方には効かない
         // 空でなければ、範囲の文字はこのフォントの並びから字を探す(別の系統。layout() の間だけ読む)。
         // 行の高さとベースラインは layout() に渡したフォントのまま
@@ -90,10 +93,14 @@ namespace ne::ui
         float line_height = 1.3f;     // 行の高さ(size に掛ける倍率)
         float max_width = 0.0f;       // 折り返す幅(ピクセル)。0 なら折り返さない(改行だけで行を変える)
         text_align align = text_align::start;   // max_width の中での揃え
-        bool wrap = true;             // false なら max_width を揃えにだけ使い、折り返さない
+        bool wrap = true;             // false なら max_width を揃え(と ellipsis)にだけ使い、折り返さない
+        bool ellipsis = false;        // wrap が false のとき、max_width に入りきらない行の終わりを「…」にする(字の塊の切れ目で省く)
         float weight = 0.0f;          // 太さ(wght。100〜900)。0 ならフォントの太さ(font_weight_range::base)。
                                       // 可変フォントは軸の範囲に収め、軸の無いフォントは太くするときだけ合成の太字にする。
                                       // 太さ(整数に丸めた値)ごとに字のデータを作るので、少しずつ動かす使い方は避ける
+        bool italic = false;          // 斜体。フォントに斜体の軸(ital・slnt)があればそれを使い、無ければ輪郭を 14 度傾ける(字の送りは変わらない)
+        float letter_spacing = 0.0f;  // 字の塊の間に足す幅(ピクセル。負なら詰める)。行の終わりには足さない。0 でなければ合字(fi など)を使わない
+        u32 max_lines = 0;            // 0 でなければこの行数まで並べ、続きがあれば最後の行の終わりを「…」にする
         bool distance_field = false;  // 字ごとに輪郭からの距離の表を作る(縁取り・光彩を描くとき。初めての字だけ作る)
         std::span<const text_span> spans;   // 範囲ごとのスタイル(layout() の間だけ読む)
     };

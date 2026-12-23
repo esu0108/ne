@@ -1,6 +1,6 @@
 #pragma once
 
-// ui::draw_list: UI の描画命令の一覧(1 フレーム分)。ne.ui(ne/ui/render_feature.h)がインスタンス描画1回で描く。
+// ui::draw_list: UI の描画命令の一覧(1 フレーム分)。ne.ui(ne/ui/render_feature.h)がインスタンス描画1回で描く(後ろをぼかす図形があれば、その前で区切る)。
 //
 // - ゲームスレッドで作り、フレームパケットに入れて描画スレッドへ渡す(描画中は書き換えない)。
 //   clear() は確保した領域を残すので、パケットごとに1つ持って毎フレーム使い回す。
@@ -14,9 +14,12 @@
 #include "ne/core/types.h"
 #include "ne/interop/ui.h"
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace ne::ui
@@ -157,22 +160,107 @@ namespace ne::ui
         friend constexpr bool operator==( const border_style&, const border_style& ) = default;
     };
 
-    // 2色の線形グラデーション。angle は CSS の linear-gradient と同じ(度。0 = 下から上、90 = 左から右、180 = 上から下)
-    struct linear_gradient
+    // ピクセルと割合の和(位置のずらし・グラデーションの色の位置など)。割合の基準は使う所が決める。
+    // 和で持つので、px から割合へ動かす途中の値も表せる(CSS の calc() の補間と同じ)
+    struct offset_length
     {
-        color from;
-        color to;
-        float angle = 180.0f;
-        friend constexpr bool operator==( const linear_gradient&, const linear_gradient& ) = default;
+        float pixels = 0.0f;
+        float ratio = 0.0f;   // 割合(0〜100)
+
+        constexpr offset_length() noexcept = default;
+        constexpr offset_length( float px, float percent = 0.0f ) noexcept : pixels( px ), ratio( percent ) {}   // 数だけなら px
+        static constexpr offset_length percent( float v ) noexcept { return { 0.0f, v }; }
+
+        // 物理ピクセルの値(reference は割合の基準の物理ピクセル、scale は論理ピクセルの倍率)
+        constexpr float resolve( float reference, float scale ) const noexcept { return pixels * scale + reference * ratio * 0.01f; }
+        constexpr offset_length operator+( const offset_length& o ) const noexcept { return { pixels + o.pixels, ratio + o.ratio }; }
+        constexpr offset_length operator*( float k ) const noexcept { return { pixels * k, ratio * k }; }
+        friend constexpr bool operator==( const offset_length&, const offset_length& ) = default;
+    };
+
+    // 横と縦の offset_length(translate・object-position・グラデーションの中心)
+    struct offset_2d
+    {
+        offset_length x;
+        offset_length y;
+
+        constexpr offset_2d() noexcept = default;
+        constexpr offset_2d( offset_length horizontal, offset_length vertical ) noexcept : x( horizontal ), y( vertical ) {}
+        constexpr offset_2d( glm::vec2 px ) noexcept : x( px.x ), y( px.y ) {}
+
+        glm::vec2 resolve( glm::vec2 reference, float scale ) const noexcept { return { x.resolve( reference.x, scale ), y.resolve( reference.y, scale ) }; }
+        constexpr offset_2d operator+( const offset_2d& o ) const noexcept { return { x + o.x, y + o.y }; }
+        constexpr offset_2d operator*( float k ) const noexcept { return { x * k, y * k }; }
+        friend constexpr bool operator==( const offset_2d&, const offset_2d& ) = default;
+    };
+
+    // グラデーションの色 1 つ。position は並びの中の位置(割合 0〜100 とピクセルの和)。無ければ、最初は 0%、最後は 100%、
+    // 間は前後の位置の間を等しく分ける(CSS と同じ)。前の色より手前の位置を書いたら、前の色と同じ位置になる
+    struct gradient_stop
+    {
+        color fill;
+        std::optional<offset_length> position;
+        friend bool operator==( const gradient_stop&, const gradient_stop& ) = default;
+    };
+
+    // グラデーション(CSS の linear-gradient・radial-gradient・conic-gradient と、repeating- の付いたもの)
+    struct gradient_style
+    {
+        enum class shape : u8
+        {
+            linear,   // angle の向きの直線に沿って(四角の角から角まで)
+            radial,   // center から外へ(circle なら円、そうでなければ四角の比の楕円)
+            conic,    // center の周りを、angle の向きから時計回りに 1 周
+        };
+        // radial の、100% になる所
+        enum class extent : u8
+        {
+            farthest_corner,
+            closest_corner,
+            farthest_side,
+            closest_side,
+            lengths,   // radius の長さ
+        };
+
+        shape kind = shape::linear;
+        std::vector<gradient_stop> stops;   // 2 つ以上(1 つなら単色)
+        float angle = 180.0f;               // 度。linear: 0 = 下から上、90 = 左から右、180 = 上から下。conic: 始まりの向き(0 = 上)
+        // linear を角へ向ける(CSS の to top right など。x・y は右・下が 1)。真ん中を通る線が隣の 2 つの角を通るように、
+        // 四角の縦横の比から向きを決める。0 なら angle を使う
+        glm::vec2 corner = glm::vec2( 0.0f );
+        offset_2d center = { offset_length::percent( 50.0f ), offset_length::percent( 50.0f ) };
+        bool circle = false;
+        extent size = extent::farthest_corner;
+        offset_2d radius;                   // size が lengths のときの横と縦の半径(割合は四角の幅と高さに対するもの。circle は x だけ)
+        bool repeating = false;             // 最初の色から最後の色までを繰り返す
+
+        static gradient_style linear( color from, color to, float angle = 180.0f );
+        static gradient_style radial( color from, color to );
+        bool visible() const noexcept;                          // 見える色がある
+        gradient_style scaled( float k ) const;                 // ピクセルの値を k 倍する
+        gradient_style with_alpha( float alpha ) const;         // 色に不透明度を掛ける
+        friend bool operator==( const gradient_style&, const gradient_style& ) = default;
     };
 
     // 角丸の四角。枠線は内側に描く(CSS の box-sizing: border-box)。gradient があれば fill の代わりに使う
     struct box_style
     {
         color fill = color::transparent();
-        std::optional<linear_gradient> gradient;
+        std::optional<gradient_style> gradient;
         corner_radii radius;
         border_style border;
+
+        box_style scaled( float k ) const   // ピクセルの値を k 倍する(ほかのスタイルの scaled() も同じ)
+        {
+            box_style s = *this;
+            s.radius = radius.scaled( k );
+            s.border = border.scaled( k );
+            if( gradient )
+            {
+                s.gradient = gradient->scaled( k );
+            }
+            return s;
+        }
         friend bool operator==( const box_style&, const box_style& ) = default;
     };
 
@@ -183,9 +271,50 @@ namespace ne::ui
         corner_radii radius;
         border_style border;
         rect uv = { glm::vec2( 0.0f ), glm::vec2( 1.0f ) };
+        // uv が 0〜1 の外へ出たら画像を繰り返す(false なら端の色を伸ばす)。画像を並べても図形は 1 つ
+        bool repeat_x = false;
+        bool repeat_y = false;
+
+        image_style scaled( float k ) const noexcept
+        {
+            image_style s = *this;
+            s.radius = radius.scaled( k );
+            s.border = border.scaled( k );
+            return s;
+        }
     };
 
-    // 影。CSS の box-shadow(外側)と同じ意味: offset だけずらし、spread だけ広げ、blur の幅でぼかす(σ = blur / 2)
+    // 画像の枠(CSS の border-image)。画像を縦横 3 つずつに分け、角はそのまま、辺と真ん中は伸ばすか並べて描く(図形 1 つ)
+    struct nine_slice_style
+    {
+        color tint = color::white();
+        glm::vec4 widths = glm::vec4( 0.0f );   // 枠の太さ(左・上・右・下。ピクセル。収まらなければ同じ割合で縮める)
+        glm::vec4 source = glm::vec4( 0.0f );   // それに当たる画像の幅(左・上・右・下。画像の大きさを 1 とする)
+        glm::vec2 tiles = glm::vec2( 0.0f );    // 間に並べる枚数(横・縦。0 なら 1 枚を伸ばす。整数でなければ真ん中を中心に並べる)
+        bool fill = false;                      // 真ん中も描く
+
+        nine_slice_style scaled( const glm::vec2& k ) const noexcept   // 横と縦の倍率
+        {
+            nine_slice_style s = *this;
+            s.widths *= glm::vec4( k, k );
+            return s;
+        }
+    };
+
+    // 後ろに見えるものを変える(CSS の backdrop-filter の blur()・brightness()・saturate())。半透明の窓の後ろをぼかす、など
+    struct backdrop_style
+    {
+        float blur = 0.0f;         // ぼかしの σ(ピクセル。CSS の blur() と同じ。box-shadow のぼかしの幅の半分に当たる)
+        float brightness = 1.0f;   // 明るさの倍率
+        float saturation = 1.0f;   // 彩度の倍率(0 で白黒)
+
+        constexpr bool visible() const noexcept { return blur > 0.0f || brightness != 1.0f || saturation != 1.0f; }   // 何か変える
+        constexpr backdrop_style scaled( float k ) const noexcept { return { blur * k, brightness, saturation }; }
+        friend constexpr bool operator==( const backdrop_style&, const backdrop_style& ) = default;
+    };
+
+    // 影。CSS の box-shadow と同じ意味: offset だけずらし、spread だけ広げ、blur の幅でぼかす(σ = blur / 2)。
+    // inset なら四角の内側の影(縁から内へ。spread は影を内へ広げる)
     struct shadow_style
     {
         color shadow = color::rgba( 0x00000066 );
@@ -193,6 +322,17 @@ namespace ne::ui
         float blur = 0.0f;
         float spread = 0.0f;
         corner_radii radius;   // 影を落とす四角の角の半径
+        bool inset = false;
+
+        shadow_style scaled( float k ) const noexcept
+        {
+            shadow_style s = *this;
+            s.offset *= k;
+            s.blur *= k;
+            s.spread *= k;
+            s.radius = radius.scaled( k );
+            return s;
+        }
         friend bool operator==( const shadow_style&, const shadow_style& ) = default;
     };
 
@@ -214,6 +354,16 @@ namespace ne::ui
         float dash = 0.0f;
         float gap = 0.0f;
         float dash_offset = 0.0f;
+
+        line_style scaled( float k ) const noexcept
+        {
+            line_style s = *this;
+            s.width *= k;
+            s.dash *= k;
+            s.gap *= k;
+            s.dash_offset *= k;
+            return s;
+        }
     };
 
     // ベジェ曲線(ne/ui/bezier.h)。太さ・端の形・点線は line_style と同じ。stroke_end があれば始点の stroke から
@@ -230,6 +380,16 @@ namespace ne::ui
         float gap = 0.0f;
         float dash_offset = 0.0f;
         float tolerance = 0.1f;
+
+        bezier_style scaled( float k ) const noexcept   // 誤差の上限は描く先のピクセルなので変えない
+        {
+            bezier_style s = *this;
+            s.width *= k;
+            s.dash *= k;
+            s.gap *= k;
+            s.dash_offset *= k;
+            return s;
+        }
     };
 
     enum class plot_mode : u8
@@ -251,6 +411,13 @@ namespace ne::ui
         double first = 0.0;                     // 左端に置くサンプルの番号(小数なら途中から)
         double count = 0.0;                     // 左端から右端までに並べるサンプルの数(0 ならすべて)
         plot_mode mode = plot_mode::automatic;
+
+        plot_style scaled( float k ) const noexcept
+        {
+            plot_style s = *this;
+            s.line_width *= k;
+            return s;
+        }
     };
 
     // 変形(アフィン変換): p' = x_axis × p.x + y_axis × p.y + offset。
@@ -313,6 +480,18 @@ namespace ne::ui
         friend bool operator==( const transform_2d&, const transform_2d& ) = default;
     };
 
+    // draw_list の表(draw_list::tables() の並び)
+    enum class draw_table : u8
+    {
+        primitives,       // 図形
+        clips,            // 切り抜き(0 番は「切り抜きなし」)
+        transforms,       // 回った変形(0 番は「変形なし」)
+        borders,          // 辺ごとに違う枠線(0 番は使わない)
+        gradient_stops,   // グラデーションの色
+        plot_columns,     // グラフの列
+    };
+    inline constexpr std::size_t draw_table_count = 6;
+
     class draw_list
     {
     public:
@@ -324,7 +503,12 @@ namespace ne::ui
 
         void add_box( const rect& bounds, const box_style& style );
         void add_image( const rect& bounds, u32 texture, const image_style& style = {} );
-        void add_shadow( const rect& box, const shadow_style& style );   // box: 影を落とす四角(影は box の下に描くので先に追加する)
+        void add_nine_slice( const rect& bounds, u32 texture, const nine_slice_style& style );
+        // これより前に描いたもの(ゲームの画面と、それまでの UI)のうち bounds の中を、ぼかした色などに替える。上に半透明の背景を重ねて使う。
+        // bounds の外の色は混ざらない(端で折り返す。CSS と同じ)。画面の UI だけで、3D 空間の板では何も描かない
+        void add_backdrop( const rect& bounds, const backdrop_style& style, const corner_radii& radius = {}, float opacity = 1.0f );
+        // box: 影を落とす四角。外側の影は box の外だけに描く(box が半透明でも透けて見えない)。box の下になるので先に、内側の影(inset)は背景の後に追加する(box は枠線の内側)
+        void add_shadow( const rect& box, const shadow_style& style );
         // 並べた文字(ne/ui/text.h)を position(text_layout の左上)に描く。字1つが図形1つ。
         // 1 つの draw_list に入れる文字は、同じ glyph_atlas(同じ text_system)のものにする
         void add_text( const glm::vec2& position, const text_layout& text, const text_style& style );
@@ -361,6 +545,9 @@ namespace ne::ui
         std::span<const shader::ui_transform> transforms() const noexcept { return m_transforms; }   // 回った変形(0 番は「変形なし」)
         std::span<const glm::vec4> plot_columns() const noexcept { return m_plot_columns; }   // グラフの列(上端・下端・左端・右端の y)
         std::span<const shader::ui_border> borders() const noexcept { return m_borders; }   // 辺ごとに違う枠線(0 番は使わない)
+        rect bounds_of( const shader::ui_primitive& primitive ) const noexcept;   // 図形が描く範囲(変形と切り抜きの後。境界を滑らかにする 1 ピクセルは除く)
+        std::span<const shader::ui_gradient_stop> gradient_stops() const noexcept { return m_gradient_stops; }   // グラデーションの色
+        std::array<std::span<const std::byte>, draw_table_count> tables() const noexcept;   // すべての表のバイト(draw_table の順。GPU へ書く)
         bool empty() const noexcept { return m_primitives.empty(); }
         // 描く中身(命令・切り抜き・変形・グラフの列)のハッシュ。前のフレームと同じなら画面を描き直さなくてよい(エディタ・ランチャー)
         u64 content_hash() const noexcept;
@@ -373,13 +560,11 @@ namespace ne::ui
         // コピーできるのは、区間を足したときと切り抜きの状態(replay_state)が同じで、どちらも変形の中でないときだけ
         struct marker
         {
-            u32 primitives = 0;
-            u32 clips = 0;
-            u32 borders = 0;
-            u32 transforms = 0;
-            u32 plot_columns = 0;
+            std::array<u32, draw_table_count> sizes{};   // 表ごとの大きさ
             u32 culled = 0;
             u32 entry_clip = 0;   // 覚えたときの切り抜きの番号(切り抜きの中でなければ 0)
+
+            u32 operator[]( draw_table t ) const noexcept { return sizes[ static_cast<std::size_t>( t ) ]; }
         };
         // 今の切り抜き(外側と重ねた範囲と、切り抜かなくてよい内側)。区間の命令の省き方と切り抜きの番号はこれで決まる
         struct replay_state
@@ -420,6 +605,8 @@ namespace ne::ui
         };
         void push_line( const glm::vec2& from, const glm::vec2& to, const stroke_piece& piece );
         void push_quadratic( const glm::vec2& p0, const glm::vec2& p1, const glm::vec2& p2, const stroke_piece& piece, float length );
+        template <class Add>
+        bool transformed( Add&& add );   // 今の変形を掛けた値で足し直す(add_* の始め)
         template <class Source>
         void add_plot_transformed( const rect& bounds, const Source& source, const plot_style& style );   // 変形を掛けて add_plot_impl
         template <class Source>
@@ -438,12 +625,19 @@ namespace ne::ui
         u32 transform_index();                              // 今の(回った)変形の表の番号(初めて使うときに足す)
         // 枠線を図形に書く(見えない辺は太さ 0。4 辺同じなら border_width と border_color、違えば表に足して reserved に番号)
         void set_border( shader::ui_primitive& p, const border_style& border );
+        void set_gradient( shader::ui_primitive& p, const rect& bounds, const gradient_style& gradient );   // 形と色の表を図形に書く
         friend struct draw_list_frame_scope;
+
+        // すべての表(draw_table の順)。空にする・大きさを覚える・コピーする・ハッシュ・GPU への書き込みは、どれもこの並びでする
+        auto table_refs() noexcept { return std::tie( m_primitives, m_clips, m_transforms, m_borders, m_gradient_stops, m_plot_columns ); }
+        auto table_refs() const noexcept { return std::tie( m_primitives, m_clips, m_transforms, m_borders, m_gradient_stops, m_plot_columns ); }
 
         std::vector<shader::ui_primitive> m_primitives;
         std::vector<shader::ui_clip> m_clips;
-        std::vector<glm::vec4> m_plot_columns;
+        std::vector<shader::ui_transform> m_transforms;
         std::vector<shader::ui_border> m_borders;
+        std::vector<shader::ui_gradient_stop> m_gradient_stops;
+        std::vector<glm::vec4> m_plot_columns;
         std::vector<clip_state> m_clip_stack;
         transform_2d m_transform;                  // 今の変形
         u32 m_transform_index = 0;                 // 今の変形の表の番号(回っていて、もう足していれば)
@@ -453,7 +647,6 @@ namespace ne::ui
             u32 index;
         };
         std::vector<saved_transform> m_transform_stack;
-        std::vector<shader::ui_transform> m_transforms;
         // 回った変形の中で図形を足している間(draw_list_frame_scope): 図形は自分の座標のまま、この番号を付ける
         u32 m_frame = 0;
         transform_2d m_frame_transform;

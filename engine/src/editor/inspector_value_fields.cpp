@@ -31,13 +31,10 @@ namespace ne::editor::field_detail
 .insp-color-alpha { background: #000000; }
 .insp-color-alpha-fill { background: #ffffff; }
 .insp-intensity { width: 96px; flex-shrink: 0; }
-.insp-slider { height: 22px; border-radius: 4px; background: $field; border: 1px $border; cursor: pointer; overflow: hidden; }
-.insp-slider:hover { border-color: #3a404c; }
-.insp-slider-fill { background: $accent-33; }
+.insp-slider .ne-slider-track { background: $border; }
+.insp-slider .ne-slider-fill { background: $accent; }
 .insp-slider-number { width: 64px; flex-shrink: 0; }
 )nss";
-
-
 
         // 色のフィールド(vec3・vec4。hdr なら vec3 を色と強さに分ける)
         class color_editor final : public field_editor
@@ -208,105 +205,55 @@ namespace ne::editor::field_detail
             std::optional<glm::vec4> m_swatch_shown;  // 見本に出している色
         };
 
-        // スライダー(float。押した所の値、押したままドラッグで続けて)と数のフィールド
+        // スライダー(float)と数のフィールド
         class range_editor final : public field_editor
         {
         public:
             range_editor( const field_services& s, ui::node parent, const type_info& type, float low, float high )
-                : field_editor( s.doc ), m_s( s ), m_sheet( s.doc, "editor_inspector_value_fields.nss", value_style ), m_type( type ), m_low( low ), m_high( high )
+                : field_editor( s.doc ), m_sheet( s.doc, "editor_inspector_value_fields.nss", value_style ), m_type( type ),
+                  m_slider( s.doc, s.input, parent, { .min = low, .max = high }, grow_layout() ),
+                  m_number( s.doc, s.input, parent, { .min = low, .max = high, .step = ( high - low ) / 200.0, .board = s.clipboard } )
             {
-                ui::layout_style track = grow_layout();
-                track.position = ui::position::relative;
-                m_track = s.doc.create( parent, "insp-slider", track );
-                ui::layout_style fill;
-                fill.position = ui::position::absolute;
-                fill.height = ui::length::percent( 100.0f );
-                ui::visual_style none;
-                none.hit_testable = false;
-                m_fill = s.doc.create( m_track, "insp-slider-fill", fill, none );
+                s.doc.add_class( m_slider.box(), "insp-slider" );
                 // 幅と縮まないことはクラス(insp-slider-number)で決める(C++ で flex を書くとクラスに勝つ)
-                m_number = std::make_unique<ui::number_field>(
-                    s.doc, s.input, parent,
-                    ui::number_field_options{ .min = low, .max = high, .step = ( high - low ) / 200.0, .board = s.clipboard } );
-                s.doc.add_class( m_number->box(), "insp-slider-number" );
+                s.doc.add_class( m_number.box(), "insp-slider-number" );
             }
 
-            void show( const void* value ) override
-            {
-                const float v = static_cast<float>( read_number( m_type, value ) );
-                if( !m_number->editing() )
-                {
-                    m_number->set_value( v );
-                }
-                show_fill( v );
-            }
+            void show( const void* value ) override { show( read_number( m_type, value ) ); }
 
             bool apply( void* value, field_frame& ) override
             {
-                bool pressed_now = false;
-                glm::vec2 at( 0.0f );
-                for( const ui::event& e : m_s.input.events() )
-                {
-                    if( e.type == ui::event_type::press && e.button == platform::mouse_button::left && m_s.doc.within( e.target, m_track ) )
-                    {
-                        pressed_now = true;
-                        at = e.position;
-                    }
-                }
-                m_held = pressed_now || ( m_held && m_s.input.pressed( m_track ) );
-                std::optional<float> next;
-                if( m_held )
-                {
-                    const ui::rect area = m_s.doc.bounds( m_track );
-                    const float x = pressed_now ? at.x : m_s.input.frame_input().cursor.x;
-                    if( area.width() > 0.0f )
-                    {
-                        next = m_low + ( m_high - m_low ) * std::clamp( ( x - area.min.x ) / area.width(), 0.0f, 1.0f );
-                    }
-                }
-                m_number->process();
-                if( m_number->changed() )
-                {
-                    next = static_cast<float>( m_number->value() );
-                }
-                if( !next || static_cast<float>( read_number( m_type, value ) ) == *next )
+                m_slider.process();
+                m_number.process();
+                if( !m_slider.changed() && !m_number.changed() )
                 {
                     return false;
                 }
-                write_number( m_type, value, *next );
-                if( !m_number->editing() )
-                {
-                    m_number->set_value( *next );
-                }
-                show_fill( *next );
+                const double next = m_number.changed() ? m_number.value() : m_slider.value();
+                write_number( m_type, value, next );
+                show( next );
                 return true;
             }
 
-            bool typing() const noexcept override { return m_number->editing(); }
-            bool interacting() const noexcept override { return m_held || m_number->editing() || m_number->dragging(); }
-            ui::node box() const noexcept override { return m_track; }
-            ui::number_field* number() noexcept override { return m_number.get(); }
+            bool typing() const noexcept override { return m_number.editing(); }
+            bool interacting() const noexcept override { return m_slider.dragging() || m_number.editing() || m_number.dragging(); }
+            ui::node box() const noexcept override { return m_slider.box(); }
+            ui::number_field* number() noexcept override { return &m_number; }
 
         private:
-            void show_fill( float v )
+            void show( double v )
             {
-                const float t = m_high > m_low ? std::clamp( ( v - m_low ) / ( m_high - m_low ), 0.0f, 1.0f ) : 0.0f;
-                const ui::length width = ui::length::percent( t * 100.0f );
-                if( m_s.doc.layout( m_fill ).width != width )
+                m_slider.set_value( v );
+                if( !m_number.editing() )
                 {
-                    m_s.doc.edit_layout( m_fill ).width = width;
+                    m_number.set_value( v );
                 }
             }
 
-            field_services m_s;
             shared_style_sheet m_sheet;
             const type_info& m_type;
-            float m_low;
-            float m_high;
-            ui::node m_track;
-            ui::node m_fill;
-            std::unique_ptr<ui::number_field> m_number;
-            bool m_held = false;
+            ui::slider m_slider;
+            ui::number_field m_number;
         };
 
         // "range:<最小>:<最大>" を読む

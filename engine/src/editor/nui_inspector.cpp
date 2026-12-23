@@ -146,6 +146,7 @@ namespace ne::editor
                 const nui_attribute* cls = source.attribute( "class" );
                 add_field( "id", id ? id->value : std::string() );
                 add_field( "class", cls ? cls->value : std::string() );
+                add_field( "tooltip", e.tooltip );
             }
             if( source.loose_text || source.raw_content() )
             {
@@ -156,6 +157,7 @@ namespace ne::editor
         {
             line( "id", e.id );
             line( "class", e.classes );
+            line( "tooltip", e.tooltip );
             m_doc.set_classes( m_doc.create_text( card, m_texts( "ui_layout.not_editable" ) ), "ul-note" );
         }
 

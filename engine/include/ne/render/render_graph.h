@@ -184,7 +184,8 @@ namespace ne::render
         rhi::acceleration_structure_handle acceleration_structure( rg_acceleration_structure structure ) const noexcept;
 
         // バインドレス番号(Texture2D g_textures[] / ByteAddressBuffer g_buffers[] /
-        // RaytracingAccelerationStructure g_acceleration_structures[]。加速構造は TLAS だけ)
+        // RaytracingAccelerationStructure g_acceleration_structures[]。加速構造は TLAS だけ)。
+        // バックバッファも読める(sRGB の変換をしないので、sRGB の値がそのまま読める)
         u32 bindless( rg_texture graph_texture ) const noexcept;
         u32 bindless( rg_buffer graph_buffer ) const noexcept;
         u32 bindless( rg_acceleration_structure structure ) const noexcept;

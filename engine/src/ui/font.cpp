@@ -97,52 +97,81 @@ namespace ne::ui
         return font( std::move( opened ).value(), options.id.valid() ? options.id : guid::generate() );
     }
 
-    hb_font_t* font::impl::at_weight( u16 weight ) const
+    namespace
     {
-        if( weight == 0 )
+        // 斜体にする: 斜体の軸(ital、slnt)があれば使い、無ければ輪郭を傾ける(CSS の oblique の既定と同じ 14 度)
+        void make_italic( hb_face_t* face, hb_font_t* f )
+        {
+            constexpr float degrees = 14.0f;
+            constexpr float slant = 0.24933f;   // tan( 14° )
+            hb_ot_var_axis_info_t axis{};
+            if( hb_ot_var_find_axis_info( face, HB_OT_TAG_VAR_AXIS_ITALIC, &axis ) )
+            {
+                hb_font_set_variation( f, HB_OT_TAG_VAR_AXIS_ITALIC, axis.max_value );
+            }
+            else if( hb_ot_var_find_axis_info( face, HB_OT_TAG_VAR_AXIS_SLANT, &axis ) && axis.min_value < 0.0f )
+            {
+                hb_font_set_variation( f, HB_OT_TAG_VAR_AXIS_SLANT, std::max( axis.min_value, -degrees ) );   // 右へ傾けるのが負
+            }
+            else
+            {
+                hb_font_set_synthetic_slant( f, slant );
+            }
+        }
+    }
+
+    hb_font_t* font::impl::variant( u16 key ) const
+    {
+        if( key == 0 )
         {
             return font.get();
         }
         const std::scoped_lock lock( variants_mutex );
-        for( const auto& [ w, f ] : variants )
+        for( const auto& [ k, f ] : variants )
         {
-            if( w == weight )
+            if( k == key )
             {
                 return f.get();
             }
         }
-        // face から作る(hb_font_create_sub_font の子では wght を変えても輪郭・送り幅が変わらなかった)
+        // face から作る(hb_font_create_sub_font の子では wght を変えても輪郭・送り幅が変わらない)
         harfbuzz::unique_font sub( hb_font_create( face.get() ) );
+        const u16 weight = key & static_cast<u16>( ~font_variant_italic );
         if( variable )
         {
-            hb_font_set_variation( sub.get(), HB_OT_TAG_VAR_AXIS_WEIGHT, static_cast<float>( weight ) );
+            hb_font_set_variation( sub.get(), HB_OT_TAG_VAR_AXIS_WEIGHT, weight != 0 ? static_cast<float>( weight ) : base_weight );
         }
-        else
+        else if( weight != 0 )
         {
             // 合成の太字: 300 太くするごとに 1/24 em(送り幅も広げる)
             const float strength = std::clamp( ( static_cast<float>( weight ) - base_weight ) / 300.0f / 24.0f, 0.0f, 0.1f );
             hb_font_set_synthetic_bold( sub.get(), strength, strength, false );
         }
+        if( ( key & font_variant_italic ) != 0 )
+        {
+            make_italic( face.get(), sub.get() );
+        }
         hb_font_make_immutable( sub.get() );
         hb_font_t* const out = sub.get();
-        variants.emplace_back( weight, std::move( sub ) );
+        variants.emplace_back( key, std::move( sub ) );
         return out;
     }
 
-    u16 font_weight_key( const font& f, float weight ) noexcept
+    u16 font_variant_key( const font& f, float weight, bool italic ) noexcept
     {
+        const u16 slope = italic ? font_variant_italic : u16( 0 );
         if( !( weight > 0.0f ) )
         {
-            return 0;
+            return slope;
         }
         const font_weight_range& range = f.weight_range();
         const float w = range.variable ? std::clamp( weight, range.min, range.max ) : std::min( weight, 1000.0f );
         if( !range.variable && w <= range.base )
         {
-            return 0;   // 軸の無いフォントは細くできない
+            return slope;   // 軸の無いフォントは細くできない
         }
         const long key = std::lround( w );
-        return key == std::lround( range.base ) ? u16( 0 ) : static_cast<u16>( key );
+        return key == std::lround( range.base ) ? slope : static_cast<u16>( static_cast<u16>( key ) | slope );
     }
 
     font::font( std::unique_ptr<impl> state, const guid& font_id ) : m_impl( std::move( state ) ), m_id( font_id )

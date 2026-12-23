@@ -6,6 +6,7 @@
 
 #include "ne/core/assert.h"
 
+#include "ui/markup_text.h"
 #include "ui/document_nodes.h"
 #include "ui/layout_engine.h"
 
@@ -396,14 +397,24 @@ namespace ne::ui
             m_fonts_version = m_fonts->version();
             relayout_texts();
         }
-        restyle();   // スタイルシート・クラス・状態が変わった要素のスタイル(レイアウトに効くものが変われば並べ直しのマークを付ける)
-        advance_transitions();
-        advance_animations();   // トランジションの後(その値の上に重ねる)
+        const glm::vec2 before = logical_viewport();
         if( factor != m_scale )
         {
             m_scale = factor;   // 結果は倍率ごとに覚えているので、すべて並べ直す
         }
         m_viewport = viewport;
+        if( m_viewport_styles && logical_viewport() != before )
+        {
+            m_viewport_styles = false;   // 使っている要素があれば、計算し直すときにまた付く
+            request_restyle_subtree( m_root.index );
+        }
+        restyle();   // スタイルシート・クラス・状態が変わった要素のスタイル(レイアウトに効くものが変われば並べ直しのマークを付ける)
+        if( m_unmeasured_transitions )
+        {
+            measure_transition_targets();
+        }
+        advance_transitions();
+        advance_animations();   // トランジションの後(その値の上に重ねる)
         node_data& root_data = m_nodes[ m_root.index ];
         root_data.position = glm::vec2( 0.0f );
         layout_engine engine( *this );
@@ -535,50 +546,96 @@ namespace ne::ui
 
     void document::set_text( node n, std::string_view content )
     {
-        node_data* d = get( n );
-        if( !d || !d->text || ( d->text->text == content && d->text->rich.empty() ) )
+        if( node_data* d = get( n ); d && d->text )
         {
-            return;
+            d->text->source.clear();
+            replace_text( n.index, content );
         }
-        d->text->text = content;
-        if( !d->text->rich.empty() )
-        {
-            d->text->rich.clear();
-            request_restyle( n.index );
-        }
-        mark_dirty( n.index );
     }
 
     void document::set_rich_text( node n, std::string_view markup )
     {
-        node_data* d = get( n );
-        if( !d || !d->text )
+        if( node_data* d = get( n ); d && d->text )
+        {
+            d->text->source.clear();
+            replace_rich_text( n.index, markup );
+        }
+    }
+
+    void document::set_markup_text( node n, std::string_view raw, bool rich )
+    {
+        if( node_data* d = get( n ); d && d->text )
+        {
+            d->text->source = raw;
+            d->text->source_rich = rich;
+            show_markup_text( n.index, d->text_format.collapse );
+        }
+    }
+
+    // .nui に書いたままの文字を、空白と改行の扱い collapse で表示する文字にする
+    void document::show_markup_text( u32 index, white_space_collapse collapse )
+    {
+        text_node& t = *m_nodes[ index ].text;
+        t.source_collapse = collapse;
+        const std::string shown = markup_text( t.source, collapse, t.source_rich );
+        if( t.source_rich )
+        {
+            replace_rich_text( index, shown );
+        }
+        else
+        {
+            replace_text( index, shown );
+        }
+    }
+
+    void document::replace_text( u32 index, std::string_view content )
+    {
+        text_node& t = *m_nodes[ index ].text;
+        if( t.text == content && t.rich.empty() )
         {
             return;
         }
+        t.text = content;
+        if( !t.rich.empty() )
+        {
+            t.rich.clear();
+            request_restyle( index );
+        }
+        mark_dirty( index );
+    }
+
+    void document::replace_rich_text( u32 index, std::string_view markup )
+    {
+        text_node& t = *m_nodes[ index ].text;
         rich_text parsed = parse_rich_text( markup );
-        if( d->text->text == parsed.text && d->text->rich == parsed.spans )
+        if( t.text == parsed.text && t.rich == parsed.spans )
         {
             return;
         }
-        d->text->text = std::move( parsed.text );
-        d->text->rich = std::move( parsed.spans );
-        request_restyle( n.index );
-        mark_dirty( n.index );
+        t.text = std::move( parsed.text );
+        t.rich = std::move( parsed.spans );
+        request_restyle( index );
+        mark_dirty( index );
     }
 
     const document::inline_image* document::find_inline_image( std::string_view name ) const noexcept
     {
-        const auto it = std::find_if( m_inline_images.begin(), m_inline_images.end(), [ & ]( const inline_image& i ) { return i.name == name; } );
+        return find_inline_image( image_name( name ) );
+    }
+
+    const document::inline_image* document::find_inline_image( image_name name ) const noexcept
+    {
+        const auto it = std::ranges::find( m_inline_images, name, &inline_image::name );
         return it == m_inline_images.end() ? nullptr : &*it;
     }
 
     void document::set_inline_image( std::string_view name, u32 texture, glm::vec2 size )
     {
-        auto it = std::find_if( m_inline_images.begin(), m_inline_images.end(), [ & ]( const inline_image& i ) { return i.name == name; } );
+        const image_name id( name );
+        auto it = std::ranges::find( m_inline_images, id, &inline_image::name );
         if( it == m_inline_images.end() )
         {
-            it = m_inline_images.insert( m_inline_images.end(), { std::string( name ), shader::invalid_index, glm::vec2( 0.0f ) } );
+            it = m_inline_images.insert( m_inline_images.end(), { id, shader::invalid_index, glm::vec2( 0.0f ) } );
         }
         else if( it->texture == texture && it->size == size )
         {
@@ -586,10 +643,14 @@ namespace ne::ui
         }
         it->texture = texture;
         it->size = size;
-        // 画像を使うリッチテキストのスタイルを計算し直す(大きさが変われば並べ直す)
+        // 画像を使うリッチテキストのスタイルを計算し直し(大きさが変われば並べ直す)、背景・枠に使う要素を描き直す
         for( u32 i = 0; i < m_nodes.size(); ++i )
         {
             const node_data& d = m_nodes[ i ];
+            if( d.alive && ( d.visual.background_image.image == id || d.visual.border_image.image == id ) )
+            {
+                touch_paint( i );
+            }
             if( d.alive && d.text && std::any_of( d.text->rich.begin(), d.text->rich.end(), [ & ]( const rich_text_span& s ) { return s.format.image == name; } ) )
             {
                 request_restyle( i );
@@ -674,6 +735,21 @@ namespace ne::ui
         return d ? d->language : none;
     }
 
+    void document::set_tooltip( node n, std::string_view text )
+    {
+        if( node_data* d = get( n ) )
+        {
+            d->tooltip = text;
+        }
+    }
+
+    const std::string& document::tooltip( node n ) const noexcept
+    {
+        static const std::string none;
+        const node_data* d = get( n );
+        return d ? d->tooltip : none;
+    }
+
     std::string_view document::effective_language( node n ) const noexcept
     {
         const node_data* d = get( n );
@@ -747,11 +823,7 @@ namespace ne::ui
     glm::vec2 document::scroll_range( node n ) const noexcept
     {
         const node_data* d = get( n );
-        if( !d || d->layout.overflow != overflow::scroll || m_scale <= 0.0f )
-        {
-            return glm::vec2( 0.0f );
-        }
-        return glm::max( d->content_extent - d->size, glm::vec2( 0.0f ) ) / m_scale;
+        return d && m_scale > 0.0f ? scroll_room( d->layout.overflow, d->content_extent, d->size ) / m_scale : glm::vec2( 0.0f );
     }
 
     // --- 結果 ---

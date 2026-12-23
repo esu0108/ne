@@ -4,7 +4,7 @@
 // 出るならずらす)。color_picker・feature_picker が after_layout() で呼ぶ。
 //
 //   popup_placement m_place;
-//   m_place.reset();                                         // 開いたとき(置くまで panel を見せない: opacity 0 で作る)
+//   m_place.reset();                                         // 開いたとき(置くまで panel を見せない: visible = false で作る)
 //   bool after_layout() override { return m_place.place( m_doc, m_layer, m_panel, anchor ); }   // 動かしたら true
 
 #include "ne/ui/document.h"
@@ -44,7 +44,7 @@ namespace ne::editor
             if( !m_placed )
             {
                 m_placed = true;
-                doc.edit_visual( panel ).opacity = 1.0f;
+                doc.edit_visual( panel ).visible.reset();
                 moved = true;
             }
             return moved;

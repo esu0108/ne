@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace ne::ui
 {
@@ -228,7 +229,8 @@ namespace ne::ui
         // 範囲のスタイルのうちシェーピングに効くもの(fonts は中身で比べる)
         bool same_span( const text_span& a, const text_span& b ) noexcept
         {
-            return a.first == b.first && a.end == b.end && a.scale == b.scale && a.weight == b.weight && a.style == b.style && a.object == b.object &&
+            return a.first == b.first && a.end == b.end && a.scale == b.scale && a.weight == b.weight && a.italic == b.italic && a.letter_spacing == b.letter_spacing &&
+                   a.style == b.style && a.object == b.object &&
                    std::ranges::equal( a.fonts, b.fonts );
         }
     }
@@ -237,7 +239,8 @@ namespace ne::ui
                                      float glyph_size ) const noexcept
     {
         const auto same_font = []( const used_font& u, const font* f ) { return u.f == f && ( !f || u.id == f->id() ); };
-        return valid && size == glyph_size && weight == options.weight && base_font_count == base_count && text == utf8 &&
+        return valid && size == glyph_size && weight == options.weight && italic == options.italic && letter_spacing == options.letter_spacing &&
+               base_font_count == base_count && text == utf8 &&
                std::ranges::equal( fonts, all_fonts, same_font ) && std::ranges::equal( spans, options.spans, same_span );
     }
 
@@ -254,6 +257,8 @@ namespace ne::ui
         base_font_count = base_count;
         size = glyph_size;
         weight = options.weight;
+        italic = options.italic;
+        letter_spacing = options.letter_spacing;
         span_fonts.clear();
         for( const text_span& span : options.spans )
         {
@@ -270,19 +275,25 @@ namespace ne::ui
 
     // --- 並べる ---
 
-    // フォントとその太さの HarfBuzz のフォント(フォントが持つ。初めての太さなら作る)
-    const text_system::impl::weighted_font& text_system::impl::font_at( const layout_context& c, u32 font_index, float weight )
+    namespace
     {
-        for( const weighted_font& w : weighted_fonts )
+        // 文字に合わせた大きさの要素は、余白を足して引く計算の誤差でごくわずかに狭くなることがある
+        constexpr float width_rounding = 0.05f;
+    }
+
+    // フォントとその太さ・斜体の HarfBuzz のフォント(フォントが持つ。初めての組なら作る)
+    const text_system::impl::font_variant& text_system::impl::font_at( const layout_context& c, u32 font_index, float weight, bool italic )
+    {
+        for( const font_variant& v : font_variants )
         {
-            if( w.font == font_index && w.weight == weight )
+            if( v.font == font_index && v.weight == weight && v.italic == italic )
             {
-                return w;
+                return v;
             }
         }
         const font& f = *c.fonts[ font_index ];
-        const u16 key = font_weight_key( f, weight );
-        return weighted_fonts.emplace_back( weighted_font{ font_index, weight, key, f.internal().at_weight( key ) } );
+        const u16 key = font_variant_key( f, weight, italic );
+        return font_variants.emplace_back( font_variant{ font_index, weight, italic, key, f.internal().variant( key ) } );
     }
 
     // 文字に分け、文字ごとのフォント(フォールバック)・範囲のスタイル・折り返せる位置を決める
@@ -359,7 +370,7 @@ namespace ne::ui
         }
     }
 
-    // 段落の文字 [first, end) を、フォントと大きさ・太さが同じ文字の続きごとに HarfBuzz で並べて out の後ろに足す(前後の文字は文脈として渡す)。
+    // 段落の文字 [first, end) を、フォントと大きさ・太さ・斜体・字の間が同じ文字の続きごとに HarfBuzz で並べて out の後ろに足す(前後の文字は文脈として渡す)。
     // 物は範囲ごとに1つの字にする
     void text_system::impl::shape( const layout_context& c, std::size_t first, std::size_t end, std::vector<shaped_glyph>& out )
     {
@@ -371,7 +382,8 @@ namespace ne::ui
             const text_span* sa = c.span_of( codepoint_span[ a ] );
             const text_span* sb = c.span_of( codepoint_span[ b ] );
             const bool object = ( sa && sa->object != glm::vec2( 0.0f ) ) || ( sb && sb->object != glm::vec2( 0.0f ) );
-            return !object && codepoint_font[ a ] == codepoint_font[ b ] && c.size_of( sa ) == c.size_of( sb ) && c.weight_of( sa ) == c.weight_of( sb );
+            return !object && codepoint_font[ a ] == codepoint_font[ b ] && c.size_of( sa ) == c.size_of( sb ) && c.weight_of( sa ) == c.weight_of( sb ) &&
+                   c.italic_of( sa ) == c.italic_of( sb ) && c.spacing_of( sa ) == c.spacing_of( sb );
         };
         for( std::size_t run = first; run < end; )
         {
@@ -400,13 +412,17 @@ namespace ne::ui
             }
 
             const u32 font_index = codepoint_font[ run ];
-            const weighted_font& wf = font_at( c, font_index, c.weight_of( span ) );
+            const font_variant& variant = font_at( c, font_index, c.weight_of( span ), c.italic_of( span ) );
+            const float spacing = c.spacing_of( span );
             const float scale = c.scale_of( font_index, glyph_size );
             hb_buffer_t* hb = buffer.get();
             hb_buffer_clear_contents( hb );
             hb_buffer_add_utf8( hb, c.utf8.data(), static_cast<int>( c.utf8.size() ), run_byte, static_cast<int>( run_end_byte - run_byte ) );
             hb_buffer_guess_segment_properties( hb );
-            hb_shape( wf.hb, hb, nullptr, 0 );
+            // 字の間を空ける・詰めるなら、2 字を 1 つの形にする合字は使わない(その間だけ空かないため。CSS と同じ)
+            constexpr hb_feature_t no_ligatures[] = { { HB_TAG( 'l', 'i', 'g', 'a' ), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END },
+                                                      { HB_TAG( 'c', 'l', 'i', 'g' ), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END } };
+            hb_shape( variant.hb, hb, spacing != 0.0f ? no_ligatures : nullptr, spacing != 0.0f ? static_cast<unsigned>( std::size( no_ligatures ) ) : 0u );
 
             unsigned count = 0;
             const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos( hb, &count );
@@ -424,8 +440,10 @@ namespace ne::ui
                 g.advance = static_cast<float>( positions[ i ].x_advance ) * scale;
                 g.offset = glm::vec2( static_cast<float>( positions[ i ].x_offset ), static_cast<float>( positions[ i ].y_offset ) ) * scale;
                 g.size = glyph_size;
-                g.weight = wf.key;
-                g.hb = wf.hb;
+                g.variant = variant.key;
+                g.hb = variant.hb;
+                g.spacing = i + 1 == count || infos[ i + 1 ].cluster != cluster ? spacing : 0.0f;   // 字の塊の最後の字に足す
+                g.advance += g.spacing;
                 g.style = glyph_span ? glyph_span->style : 0;
                 g.break_before = cluster != previous_cluster && break_before[ cp ];
                 g.space = is_space( codepoints[ cp ].value );
@@ -458,16 +476,17 @@ namespace ne::ui
             {
                 segment += spaces + g.advance;
                 spaces = 0.0f;
-                widest = std::max( widest, segment );
+                widest = std::max( widest, segment - g.spacing );
             }
         }
         return widest;
     }
 
     // 折り返し: 幅を超えたら、最後に折り返せた位置で行を変える(無ければその字の前で変える)
-    void text_system::impl::break_lines( line_sink& sink, u32 first_byte, u32 end_byte )
+    // 行数の上限(max_lines)の最後の行で、まだ続きがあれば(more は次の段落があること)、残りをまとめて 1 行にし、終わりを「…」にする
+    void text_system::impl::break_lines( line_sink& sink, u32 first_byte, u32 end_byte, bool more )
     {
-        sink.out.m_min_content = std::max( sink.out.m_min_content, min_content() );
+        const auto last_line = [ & ] { return sink.c.options.max_lines != 0 && sink.out.m_lines.size() + 1 >= sink.c.options.max_lines; };
         std::size_t line_start = 0;
         std::size_t last_break = 0;
         float x = 0.0f;
@@ -478,8 +497,13 @@ namespace ne::ui
             {
                 last_break = i;
             }
-            if( !g.space && i > line_start && x + g.advance > sink.c.wrap_width )
+            if( !g.space && i > line_start && x + g.advance - g.spacing > sink.c.wrap_width )
             {
+                if( last_line() )
+                {
+                    truncate_line( sink, { .first = line_start, .last = shaped.size(), .first_byte = shaped[ line_start ].cluster, .end_byte = end_byte } );
+                    return;
+                }
                 const std::size_t cut = last_break > line_start ? last_break : i;
                 emit_line( sink, { .first = line_start, .last = cut, .first_byte = shaped[ line_start ].cluster, .end_byte = shaped[ cut ].cluster } );
                 line_start = cut;
@@ -492,10 +516,86 @@ namespace ne::ui
             }
             x += g.advance;
         }
-        emit_line( sink, { .first = line_start,
-                           .last = shaped.size(),
-                           .first_byte = shaped.empty() ? first_byte : shaped[ line_start ].cluster,
-                           .end_byte = end_byte } );
+        const line_span rest{ .first = line_start,
+                              .last = shaped.size(),
+                              .first_byte = shaped.empty() ? first_byte : shaped[ line_start ].cluster,
+                              .end_byte = end_byte };
+        if( more && last_line() )
+        {
+            truncate_line( sink, rest );
+        }
+        else
+        {
+            emit_line( sink, rest );
+        }
+    }
+
+    // 「…」の字を out の後ろに足す(要素の大きさ・太さとスタイル 0 番。字を持つ最初のフォント。どれにも無ければ ... )
+    void text_system::impl::append_ellipsis( const layout_context& c, u32 cluster, std::vector<shaped_glyph>& out )
+    {
+        const std::span<const font* const> candidates = c.fonts.first( c.base_font_count );
+        const auto found = std::ranges::find_if( candidates, []( const font* f ) { return f && f->has_glyph( U'…' ); } );
+        const bool has_ellipsis = found != candidates.end();
+        const u32 font_index = has_ellipsis ? static_cast<u32>( found - candidates.begin() ) : 0;
+        const font_variant& variant = font_at( c, font_index, c.options.weight, c.options.italic );
+        shaped_glyph g;
+        g.font = font_index;
+        g.cluster = cluster;
+        g.size = c.size;
+        g.variant = variant.key;
+        g.hb = variant.hb;
+        if( hb_codepoint_t id = 0; hb_font_get_nominal_glyph( variant.hb, has_ellipsis ? U'…' : U'.', &id ) )
+        {
+            g.glyph = id;
+            g.advance = static_cast<float>( hb_font_get_glyph_h_advance( variant.hb, id ) ) * c.scale_of( font_index, c.size );
+            out.insert( out.end(), has_ellipsis ? 1 : 3, g );
+        }
+    }
+
+    // span を、終わりを「…」にして 1 行に置く。max_width に入るまで、字の塊(同じ cluster の字)を終わりから省く。
+    // 最初の塊は残す(CSS と同じ。それも入らなければはみ出す)
+    void text_system::impl::truncate_line( line_sink& sink, const line_span& span )
+    {
+        const float room = sink.c.options.max_width > 0.0f ? sink.c.options.max_width + width_rounding : std::numeric_limits<float>::infinity();
+        const std::span<const shaped_glyph> source = shaped.subspan( span.first, span.last - span.first );
+        std::vector<shaped_glyph> mark;
+        append_ellipsis( sink.c, span.first_byte, mark );
+        float used = 0.0f;
+        for( const shaped_glyph& g : mark )
+        {
+            used += g.advance;
+        }
+        // 「…」と一緒に入る字の塊の終わり
+        std::size_t kept = 0;
+        for( std::size_t i = 0; i < source.size(); )
+        {
+            std::size_t next = i;
+            float cluster_width = 0.0f;
+            while( next < source.size() && source[ next ].cluster == source[ i ].cluster )
+            {
+                cluster_width += source[ next++ ].advance;
+            }
+            if( kept > 0 && used + cluster_width > room )
+            {
+                break;
+            }
+            used += cluster_width;
+            kept = next;
+            i = next;
+        }
+        while( kept > 1 && source[ kept - 1 ].space )
+        {
+            --kept;   // 「…」の前に空白を残さない
+        }
+        truncated.assign( source.begin(), source.begin() + static_cast<std::ptrdiff_t>( kept ) );
+        for( shaped_glyph& g : mark )
+        {
+            g.cluster = kept < source.size() ? source[ kept ].cluster : span.end_byte;   // 省いた所の始まり
+        }
+        truncated.insert( truncated.end(), mark.begin(), mark.end() );
+        const std::span<const shaped_glyph> original = std::exchange( shaped, std::span<const shaped_glyph>( truncated ) );
+        emit_line( sink, { .first = 0, .last = truncated.size(), .first_byte = span.first_byte, .end_byte = span.end_byte } );
+        shaped = original;
     }
 
     // 行の高さは、全体の大きさの字(CSS の strut)と行の中の字・物を囲む大きさ
@@ -511,7 +611,7 @@ namespace ne::ui
             const shaped_glyph& g = shaped[ i ];
             if( i < m.visible_end )
             {
-                m.width += g.advance;
+                m.width += i + 1 == m.visible_end ? g.advance - g.spacing : g.advance;   // 行の終わりには字の間を足さない
             }
             glm::vec2 b = m.box;
             if( g.is_object() )
@@ -542,7 +642,7 @@ namespace ne::ui
         for( std::size_t i = span.first; i < span.last; ++i )
         {
             add_stop( shaped[ i ].cluster, pen );
-            pen += shaped[ i ].advance;
+            pen += i + 1 == span.last ? shaped[ i ].advance - shaped[ i ].spacing : shaped[ i ].advance;
         }
         add_stop( span.end_byte, pen );
         line.stop_count = static_cast<u32>( out.m_stops.size() ) - line.first_stop;
@@ -582,7 +682,7 @@ namespace ne::ui
                     run->strikeout = line.baseline - c.primary.strikeout_offset * scale + run->strikeout_thickness * 0.5f;
                     run_size = g.size;
                 }
-                run->x1 = pen + g.advance;
+                run->x1 = pen + ( i + 1 == last ? g.advance - g.spacing : g.advance );
             }
             pen += g.advance;
         }
@@ -619,7 +719,7 @@ namespace ne::ui
         glyph_atlas& atlas = sink.atlas;
         text_layout& out = sink.out;
         const font& f = *c.fonts[ g.font ];
-        cached_glyph& cached = glyph( atlas, f, g.weight, g.hb, g.glyph );
+        cached_glyph& cached = glyph( atlas, f, g.variant, g.hb, g.glyph );
         if( c.options.distance_field )
         {
             distance_field( atlas, f, g.hb, g.glyph, cached );
@@ -656,7 +756,6 @@ namespace ne::ui
 
     void text_system::impl::shape_all( const layout_context& c, shaped_text::data& out )
     {
-        weighted_fonts.clear();
         classify( c );
         out.glyphs.clear();
         out.paragraphs.clear();
@@ -718,6 +817,7 @@ namespace ne::ui
             shaping.m_data = std::make_unique<shaped_text::data>();
         }
         shaped_text::data& d = *shaping.m_data;
+        s.font_variants.clear();
         if( !d.matches( utf8, c.fonts, c.base_font_count, options, c.size ) )
         {
             d.assign( utf8, c.fonts, c.base_font_count, options, c.size );
@@ -731,7 +831,7 @@ namespace ne::ui
             {
                 if( !g.is_object() )
                 {
-                    g.hb = previous && previous->font == g.font && previous->weight == g.weight ? previous->hb : c.fonts[ g.font ]->internal().at_weight( g.weight );
+                    g.hb = previous && previous->font == g.font && previous->variant == g.variant ? previous->hb : c.fonts[ g.font ]->internal().variant( g.variant );
                     previous = &g;
                 }
             }
@@ -744,7 +844,22 @@ namespace ne::ui
         for( const shaped_text::data::paragraph& p : d.paragraphs )
         {
             s.shaped = std::span<const shaped_glyph>( d.glyphs ).subspan( p.first_glyph, p.end_glyph - p.first_glyph );
-            s.break_lines( sink, p.first_byte, p.end_byte );
+            sink.out.m_min_content = std::max( sink.out.m_min_content, s.min_content() );
+            const bool more = &p != &d.paragraphs.back();
+            const bool full = options.max_lines != 0 && out.m_lines.size() >= options.max_lines;
+            if( full )
+            {
+                continue;   // 行数の上限の後の段落は、最小の幅にだけ効く
+            }
+            const impl::line_span whole{ .first = 0, .last = s.shaped.size(), .first_byte = p.first_byte, .end_byte = p.end_byte };
+            if( options.ellipsis && !options.wrap && options.max_width > 0.0f && s.measure_line( c, whole ).width > options.max_width + width_rounding )
+            {
+                s.truncate_line( sink, whole );
+            }
+            else
+            {
+                s.break_lines( sink, p.first_byte, p.end_byte, more );
+            }
         }
         s.shaped = {};
         out.m_size = glm::vec2( sink.widest, sink.top );

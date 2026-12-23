@@ -37,6 +37,8 @@ namespace ne::rhi
         std::vector<u32> rtvs;
         std::vector<u32> raw_rtvs;   // sRGB の変換をしない RTV(color_attachment::raw_view)。形式が sRGB でなければ rtvs と同じ
 
+        std::vector<u32> srvs;       // sRGB の変換をしない SRV(バインドレス)
+
         u32 width = 0;
         u32 height = 0;
         u32 buffer_count = 0;

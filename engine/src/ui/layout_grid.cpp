@@ -124,12 +124,15 @@ namespace ne::ui
         const float room = std::max( cell - margins, 0.0f );
         const float lo = resolve_min( axis == 0 ? cs.min_width : cs.min_height, cell );
         const float hi = resolve_max( axis == 0 ? cs.max_width : cs.max_height, cell );
-        const float fixed = resolve( axis == 0 ? cs.width : cs.height, cell );
+        const length& written = axis == 0 ? cs.width : cs.height;
+        const float fixed = resolve( written, cell );
         if( defined( fixed ) )
         {
             return clamp( fixed, lo, hi );
         }
-        if( it.alignment[ axis ] == align::stretch && !it.auto_start[ axis ] && !it.auto_end[ axis ] )
+        // aspect-ratio の要素は、幅をセルに合わせて高さを比で決める(高さが px で決まっていれば、幅を比で決める)
+        const bool from_ratio = cs.aspect_ratio > 0.0f && ( axis == 1 || cs.height.kind == length::unit::pixels );
+        if( it.alignment[ axis ] == align::stretch && !written.sized_by_content() && !from_ratio && !it.auto_start[ axis ] && !it.auto_end[ axis ] )
         {
             return clamp( room, lo, hi );
         }
@@ -770,9 +773,9 @@ namespace ne::ui
             }
             compute( it.index, { size, cell_size }, true );
             node_data& c = m_doc.m_nodes[ it.index ];
-            c.position = origin + offset + relative_offset( c.layout );   // relative は置いた位置からずらす
+            c.position = origin + offset + relative_offset( c.layout, cell_size );   // relative は置いた位置からずらす
             extent = glm::max( extent, c.position + size );
-            if( c.layout.overflow == overflow::visible )
+            if( !c.layout.overflow.clips() )
             {
                 extent = glm::max( extent, c.position + c.content_extent );
             }

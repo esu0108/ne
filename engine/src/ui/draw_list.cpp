@@ -1,21 +1,25 @@
 #include "ne/ui/draw_list.h"
 
-#include "ne/core/hash.h"
-
-#include "ne/ui/bezier.h"
-
 #include "ne/core/assert.h"
+#include "ne/core/hash.h"
+#include "ne/interop/ui_gradient.h"
+#include "ne/interop/ui_shapes.h"
+#include "ne/ui/bezier.h"
 #include "ne/ui/plot.h"
 #include "ne/ui/text.h"
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <limits>
 
 namespace ne::ui
 {
+    // このファイルの決まり
+    // - 図形は m_primitives.emplace_back() で足し(すべて 0 で始まる)、使う値だけを書く
+    // - 今の変形は、スタイルの scaled() と transformed() で掛ける。スタイルにピクセルの項目を足したら scaled() にも足す
+    // - 表を増やすときは draw_table・table_refs()、図形が指す番号の付け直し(ui_shift_tables())、シェーダーへ渡す位置(ui_constants)に足す
+
     namespace
     {
         constexpr float no_limit = std::numeric_limits<float>::max() * 0.25f;   // 切り抜きなしの範囲(足しても溢れない大きさ)
@@ -28,11 +32,15 @@ namespace ne::ui
             return std::max( { r.top_left, r.top_right, r.bottom_right, r.bottom_left } );
         }
 
-        // 影の形の角: 広げた分だけ半径も大きくする(半径 0 の角は尖ったまま。CSS と同じ)
-        corner_radii spread_radii( const corner_radii& r, float spread ) noexcept
+        rect to_rect( const glm::vec4& r ) noexcept
         {
-            const auto grow = [ spread ]( float v ) { return v > 0.0f ? std::max( v + spread, 0.0f ) : 0.0f; };
-            return { grow( r.top_left ), grow( r.top_right ), grow( r.bottom_right ), grow( r.bottom_left ) };
+            return { glm::vec2( r ), glm::vec2( r.z, r.w ) };
+        }
+
+        // 外側の影を描く範囲(影の形と、ぼかしの広がり)
+        rect drawn_shadow( const shader::ui_shadow& s ) noexcept
+        {
+            return to_rect( shader::ui_shape_of( s, false ).rect ).expanded( shader::ui_shadow_reach( s ) );
         }
 
         // 見えない辺(太さ 0 か透明)を太さ 0・透明にそろえる(4 辺同じかを比べられるように)
@@ -81,6 +89,19 @@ namespace ne::ui
         bool active = false;
     };
 
+    // 今の変形(軸に沿ったもの)があれば外して add( 変形 ) を呼び、true を返す。add は変形を掛けた値で同じ関数を呼び直す
+    template <class Add>
+    bool draw_list::transformed( Add&& add )
+    {
+        if( m_transform.identity() )
+        {
+            return false;
+        }
+        const draw_list_identity_scope scope( m_transform );
+        add( scope.saved );
+        return true;
+    }
+
     corner_radii fit_radii( const corner_radii& r, const glm::vec2& size ) noexcept
     {
         const corner_radii clamped{ std::max( r.top_left, 0.0f ), std::max( r.top_right, 0.0f ), std::max( r.bottom_right, 0.0f ),
@@ -106,18 +127,14 @@ namespace ne::ui
 
     void draw_list::clear() noexcept
     {
-        m_primitives.clear();
+        std::apply( []( auto&... t ) { ( t.clear(), ... ); }, table_refs() );
         m_clip_stack.clear();
         m_transform = {};
         m_transform_index = 0;
         m_transform_stack.clear();
-        m_transforms.clear();
         m_transforms.push_back( { .axes = glm::vec4( 1.0f, 0.0f, 0.0f, 1.0f ), .offsets = glm::vec4( 0.0f ), .inverse = glm::vec4( 1.0f, 0.0f, 0.0f, 1.0f ) } );
         m_frame = 0;
         m_frame_transform = {};
-        m_clips.clear();
-        m_plot_columns.clear();
-        m_borders.clear();
         m_borders.push_back( { .widths = glm::vec4( 0.0f ), .colors = glm::uvec4( 0u ) } );   // 0 番: 使わない(4 辺同じ枠線)
         m_culled = 0;
         m_atlas = nullptr;
@@ -134,6 +151,18 @@ namespace ne::ui
     rect draw_list::to_list( const rect& drawn ) const noexcept
     {
         return m_frame != 0 ? m_frame_transform.apply( drawn ) : drawn;
+    }
+
+    rect draw_list::bounds_of( const shader::ui_primitive& p ) const noexcept
+    {
+        rect r = p.kind == shader::ui_kind_shadow ? drawn_shadow( shader::ui_shadow_of( p ) ) : to_rect( p.rect );
+        if( const u32 index = p.clip >> shader::ui_transform_shift )
+        {
+            const shader::ui_transform& t = m_transforms[ index ];
+            r = transform_2d{ glm::vec2( t.axes ), glm::vec2( t.axes.z, t.axes.w ), glm::vec2( t.offsets ) }.apply( r );
+        }
+        const glm::vec4& clip = m_clips[ p.clip & shader::ui_clip_mask ].bounds;
+        return r.intersection( { glm::vec2( clip ), glm::vec2( clip.z, clip.w ) } );
     }
 
     u32 draw_list::transform_index()
@@ -199,22 +228,198 @@ namespace ne::ui
         }
     }
 
-    void draw_list::add_box( const rect& original_bounds, const box_style& original_style )
+    // --- グラデーション ---
+
+    gradient_style gradient_style::linear( color from, color to, float angle )
+    {
+        gradient_style g;
+        g.stops = { { .fill = from, .position = {} }, { .fill = to, .position = {} } };
+        g.angle = angle;
+        return g;
+    }
+
+    gradient_style gradient_style::radial( color from, color to )
+    {
+        gradient_style g = linear( from, to );
+        g.kind = shape::radial;
+        return g;
+    }
+
+    bool gradient_style::visible() const noexcept
+    {
+        return std::ranges::any_of( stops, []( const gradient_stop& s ) { return s.fill.visible(); } );
+    }
+
+    gradient_style gradient_style::scaled( float k ) const
+    {
+        const auto scale = [ k ]( offset_length& v ) { v.pixels *= k; };
+        gradient_style g = *this;
+        for( gradient_stop& s : g.stops )
+        {
+            if( s.position )
+            {
+                scale( *s.position );
+            }
+        }
+        for( offset_2d* v : { &g.center, &g.radius } )
+        {
+            scale( v->x );
+            scale( v->y );
+        }
+        return g;
+    }
+
+    gradient_style gradient_style::with_alpha( float alpha ) const
+    {
+        gradient_style g = *this;
+        for( gradient_stop& s : g.stops )
+        {
+            s.fill = s.fill.with_alpha( alpha );
+        }
+        return g;
+    }
+
+    namespace
+    {
+        // シェーダーに渡す形(gradient::parameter() の geometry)と、100% に当たる長さ(ピクセル。色の位置のピクセルの基準)
+        struct gradient_geometry
+        {
+            glm::vec4 values = glm::vec4( 0.0f );
+            float length = 0.0f;
+        };
+
+        // CSS の linear-gradient: 角度の向きの線上で、四角の角を通る長さだけ色を変える
+        gradient_geometry linear_geometry( const rect& bounds, const gradient_style& g )
+        {
+            const float angle = glm::radians( g.angle );
+            glm::vec2 direction( std::sin( angle ), -std::cos( angle ) );
+            if( g.corner != glm::vec2( 0.0f ) && !bounds.empty() )
+            {
+                direction = glm::normalize( glm::sign( g.corner ) * glm::vec2( bounds.height(), bounds.width() ) );
+            }
+            const float length = std::abs( bounds.width() * direction.x ) + std::abs( bounds.height() * direction.y );
+            const glm::vec2 center = ( bounds.min + bounds.max ) * 0.5f;
+            return { glm::vec4( center - direction * ( length * 0.5f ), center + direction * ( length * 0.5f ) ), length };
+        }
+
+        glm::vec2 radial_radius( const rect& bounds, const gradient_style& g, glm::vec2 center )
+        {
+            using extent = gradient_style::extent;
+            if( g.size == extent::lengths )
+            {
+                const glm::vec2 r = g.radius.resolve( bounds.size(), 1.0f );
+                return g.circle ? glm::vec2( r.x ) : r;
+            }
+            const bool closest = g.size == extent::closest_side || g.size == extent::closest_corner;
+            const bool to_corner = g.size == extent::closest_corner || g.size == extent::farthest_corner;
+            const glm::vec2 low = glm::abs( center - bounds.min );
+            const glm::vec2 high = glm::abs( bounds.max - center );
+            const glm::vec2 sides = closest ? glm::min( low, high ) : glm::max( low, high );
+            if( g.circle )
+            {
+                return glm::vec2( to_corner ? glm::length( sides ) : closest ? std::min( sides.x, sides.y ) : std::max( sides.x, sides.y ) );
+            }
+            // 楕円は、角までなら辺までの楕円と同じ比で角を通るもの(√2 倍)
+            return to_corner ? sides * std::sqrt( 2.0f ) : sides;
+        }
+
+        gradient_geometry geometry_of( const rect& bounds, const gradient_style& g )
+        {
+            if( g.kind == gradient_style::shape::linear )
+            {
+                return linear_geometry( bounds, g );
+            }
+            const glm::vec2 center = bounds.min + g.center.resolve( bounds.size(), 1.0f );
+            if( g.kind == gradient_style::shape::conic )
+            {
+                const float turns = g.angle / 360.0f;
+                return { glm::vec4( center, turns - std::floor( turns ), 0.0f ), 0.0f };
+            }
+            const glm::vec2 radius = glm::max( radial_radius( bounds, g, center ), glm::vec2( 1e-3f ) );   // 大きさ 0 は最後の色だけになる(CSS と同じ)
+            return { glm::vec4( center, radius ), radius.x };
+        }
+
+        // 色の位置を決める(gradient_stop の説明)
+        void resolve_stops( std::span<const gradient_stop> stops, float length, std::vector<shader::ui_gradient_stop>& out )
+        {
+            const std::size_t first = out.size();
+            constexpr float unknown = std::numeric_limits<float>::quiet_NaN();
+            float reached = -std::numeric_limits<float>::infinity();
+            for( std::size_t i = 0; i < stops.size(); ++i )
+            {
+                float position = unknown;
+                if( const std::optional<offset_length>& p = stops[ i ].position )
+                {
+                    position = p->ratio * 0.01f + ( length > 0.0f ? p->pixels / length : 0.0f );
+                }
+                else if( i == 0 || i + 1 == stops.size() )
+                {
+                    position = i == 0 ? 0.0f : 1.0f;
+                }
+                if( !std::isnan( position ) )
+                {
+                    reached = std::max( reached, position );
+                    position = reached;
+                }
+                out.push_back( { .color = stops[ i ].fill.packed(), .position = position } );
+            }
+            // 位置の無い並びを、前後の位置の間で等しく分ける
+            const std::span<shader::ui_gradient_stop> made = std::span( out ).subspan( first );
+            for( std::size_t i = 1; i < made.size(); ++i )
+            {
+                if( !std::isnan( made[ i ].position ) )
+                {
+                    continue;
+                }
+                std::size_t end = i;
+                while( std::isnan( made[ end ].position ) )
+                {
+                    ++end;   // 最後の位置は決まっている
+                }
+                const float before = made[ i - 1 ].position;
+                const float gap = ( made[ end ].position - before ) / static_cast<float>( end - i + 1 );
+                for( std::size_t k = i; k < end; ++k )
+                {
+                    made[ k ].position = before + gap * static_cast<float>( k - i + 1 );
+                }
+                i = end;
+            }
+        }
+    }
+
+    void draw_list::set_gradient( shader::ui_primitive& p, const rect& bounds, const gradient_style& gradient )
+    {
+        if( gradient.stops.size() < 2 )
+        {
+            p.color = gradient.stops.empty() ? 0u : gradient.stops[ 0 ].fill.packed();   // 単色
+            return;
+        }
+        const gradient_geometry geometry = geometry_of( bounds, gradient );
+        const u32 first = static_cast<u32>( m_gradient_stops.size() );
+        const std::size_t count = std::min<std::size_t>( gradient.stops.size(), shader::ui_gradient_count_mask );
+        resolve_stops( std::span( gradient.stops ).first( count ), geometry.length, m_gradient_stops );
+        // 始まりと終わりが同じ位置なら繰り返せない
+        const bool repeats = gradient.repeating && m_gradient_stops.back().position - m_gradient_stops[ first ].position > 1e-5f;
+        p.extra = geometry.values;
+        p.color = 0;
+        p.color2 = static_cast<u32>( count ) | ( static_cast<u32>( gradient.kind ) << shader::ui_gradient_shape_shift ) | ( repeats ? shader::ui_gradient_repeats : 0u );
+        p.texture = first;
+        p.kind = shader::ui_kind_gradient;
+    }
+
+    static_assert( static_cast<u32>( gradient_style::shape::linear ) == shader::gradient::shape_linear &&
+                   static_cast<u32>( gradient_style::shape::radial ) == shader::gradient::shape_radial &&
+                   static_cast<u32>( gradient_style::shape::conic ) == shader::gradient::shape_conic );
+
+    void draw_list::add_box( const rect& bounds, const box_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        const bool transformed = !m_transform.identity();
-        const rect bounds = transformed ? m_transform.apply( original_bounds ) : original_bounds;
-        box_style transformed_style;
-        if( transformed )
+        if( transformed( [ & ]( const transform_2d& t ) { add_box( t.apply( bounds ), style.scaled( t.length_scale() ) ); } ) )
         {
-            const float k = m_transform.length_scale();
-            transformed_style = original_style;
-            transformed_style.radius = original_style.radius.scaled( k );
-            transformed_style.border = original_style.border.scaled( k );
+            return;
         }
-        const box_style& style = transformed ? transformed_style : original_style;
         const bool bordered = style.border.visible();
-        const bool filled = style.gradient ? ( style.gradient->from.visible() || style.gradient->to.visible() ) : style.fill.visible();
+        const bool filled = style.gradient ? style.gradient->visible() : style.fill.visible();
         if( ( !filled && !bordered ) || !visible( bounds.expanded( 1.0f ) ) )
         {
             if( !filled && !bordered )
@@ -227,9 +432,7 @@ namespace ne::ui
         shader::ui_primitive& p = m_primitives.emplace_back();
         p.rect = to_vec4( bounds );
         p.radii = to_vec4( fit_radii( style.radius, bounds.size() ) );
-        p.extra = glm::vec4( 0.0f );
         p.color = style.fill.packed();
-        p.color2 = 0;
         p.texture = shader::invalid_index;
         p.clip = clip_for( bounds.expanded( 1.0f ) );
         p.kind = shader::ui_kind_box;
@@ -237,34 +440,17 @@ namespace ne::ui
 
         if( style.gradient )
         {
-            // CSS の linear-gradient: 角度の向きの線上で、四角の角を通る長さだけ色を変える
-            const float angle = glm::radians( style.gradient->angle );
-            const glm::vec2 direction( std::sin( angle ), -std::cos( angle ) );
-            const float length = std::abs( bounds.width() * direction.x ) + std::abs( bounds.height() * direction.y );
-            const glm::vec2 center = ( bounds.min + bounds.max ) * 0.5f;
-            const glm::vec2 start = center - direction * ( length * 0.5f );
-            const glm::vec2 end = center + direction * ( length * 0.5f );
-            p.extra = glm::vec4( start, end );
-            p.color = style.gradient->from.packed();
-            p.color2 = style.gradient->to.packed();
-            p.kind = shader::ui_kind_gradient;
+            set_gradient( p, bounds, *style.gradient );
         }
     }
 
-    void draw_list::add_image( const rect& original_bounds, u32 texture, const image_style& original_style )
+    void draw_list::add_image( const rect& bounds, u32 texture, const image_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        const bool transformed = !m_transform.identity();
-        const rect bounds = transformed ? m_transform.apply( original_bounds ) : original_bounds;
-        image_style transformed_style;
-        if( transformed )
+        if( transformed( [ & ]( const transform_2d& t ) { add_image( t.apply( bounds ), texture, style.scaled( t.length_scale() ) ); } ) )
         {
-            const float k = m_transform.length_scale();
-            transformed_style = original_style;
-            transformed_style.radius = original_style.radius.scaled( k );
-            transformed_style.border = original_style.border.scaled( k );
+            return;
         }
-        const image_style& style = transformed ? transformed_style : original_style;
         if( texture == shader::invalid_index || !visible( bounds.expanded( 1.0f ) ) )
         {
             if( texture == shader::invalid_index )
@@ -278,68 +464,127 @@ namespace ne::ui
         p.radii = to_vec4( fit_radii( style.radius, bounds.size() ) );
         p.extra = to_vec4( style.uv );
         p.color = style.tint.packed();
-        p.color2 = 0;
+        p.color2 = ( style.repeat_x ? shader::ui_repeat_x : 0u ) | ( style.repeat_y ? shader::ui_repeat_y : 0u );
         p.texture = texture;
         p.clip = clip_for( bounds.expanded( 1.0f ) );
         p.kind = shader::ui_kind_image;
         set_border( p, style.border );
     }
 
+    void draw_list::add_nine_slice( const rect& bounds, u32 texture, const nine_slice_style& style )
+    {
+        const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
+        if( transformed( [ & ]( const transform_2d& t ) { add_nine_slice( t.apply( bounds ), texture, style.scaled( glm::abs( t.scale() ) ) ); } ) )
+        {
+            return;
+        }
+        if( texture == shader::invalid_index || bounds.empty() || !visible( bounds.expanded( 1.0f ) ) )
+        {
+            if( texture == shader::invalid_index || bounds.empty() )
+            {
+                ++m_culled;
+            }
+            return;
+        }
+        glm::vec4 widths = glm::max( style.widths, glm::vec4( 0.0f ) );
+        // 向かい合う太さの和が枠より大きければ、全体を同じ割合で縮める(CSS と同じ)
+        const glm::vec2 total( widths.x + widths.z, widths.y + widths.w );
+        const glm::vec2 room = bounds.size() / glm::max( total, glm::vec2( 1e-6f ) );
+        widths *= std::min( { room.x, room.y, 1.0f } );
+
+        shader::ui_primitive& p = m_primitives.emplace_back();
+        p.rect = to_vec4( bounds );
+        p.color = style.tint.packed();
+        p.texture = texture;
+        p.clip = clip_for( bounds.expanded( 1.0f ) );
+        p.kind = shader::ui_kind_nine_slice;
+        p = shader::ui_pack_nine_slice( p, { .widths = widths,
+                                             .source = glm::clamp( style.source, glm::vec4( 0.0f ), glm::vec4( 1.0f ) ),
+                                             .tiles = glm::max( style.tiles, glm::vec2( 0.0f ) ),
+                                             .fill = style.fill ? 1u : 0u } );
+    }
+
     void draw_list::set_border( shader::ui_primitive& p, const border_style& original )
     {
         const border_style b = visible_sides( original );
-        p.reserved = 0;
         if( b.uniform() )
         {
             p.border_width = b.top.width;
             p.border_color = b.top.fill.packed();
             return;
         }
-        p.border_width = 0.0f;
-        p.border_color = 0;
         p.reserved = static_cast<u32>( m_borders.size() );
         m_borders.push_back( { .widths = glm::vec4( b.top.width, b.right.width, b.bottom.width, b.left.width ),
                                .colors = glm::uvec4( b.top.fill.packed(), b.right.fill.packed(), b.bottom.fill.packed(), b.left.fill.packed() ) } );
     }
 
-    void draw_list::add_shadow( const rect& original_box, const shadow_style& original_style )
+    void draw_list::add_backdrop( const rect& bounds, const backdrop_style& style, const corner_radii& radius, float opacity )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        const bool transformed = !m_transform.identity();
-        const rect box = transformed ? m_transform.apply( original_box ) : original_box;
-        shadow_style transformed_style;
-        if( transformed )
+        if( transformed( [ & ]( const transform_2d& t ) { add_backdrop( t.apply( bounds ), style.scaled( t.length_scale() ), radius.scaled( t.length_scale() ), opacity ); } ) )
         {
-            const float k = m_transform.length_scale();
-            transformed_style = original_style;
-            transformed_style.offset = m_transform.linear( original_style.offset );
-            transformed_style.blur *= k;
-            transformed_style.spread *= k;
-            transformed_style.radius = original_style.radius.scaled( k );
+            return;
         }
-        const shadow_style& style = transformed ? transformed_style : original_style;
-        const float sigma = std::max( style.blur, 0.0f ) * 0.5f;
-        const rect shape = box.translated( style.offset ).expanded( style.spread );
-        if( !style.shadow.visible() || shape.empty() || !visible( shape.expanded( std::ceil( 3.0f * sigma ) + 1.0f ) ) )
+        const float scale = m_frame != 0 ? m_frame_transform.length_scale() : 1.0f;   // ぼかすのは画面のピクセルの上
+        const color tint = color::white().with_alpha( opacity );
+        if( !style.visible() || !tint.visible() || bounds.empty() )
         {
-            if( !style.shadow.visible() || shape.empty() )
-            {
-                ++m_culled;
-            }
+            ++m_culled;
+            return;
+        }
+        if( !visible( bounds.expanded( 1.0f ) ) )
+        {
             return;
         }
         shader::ui_primitive& p = m_primitives.emplace_back();
-        p.rect = to_vec4( shape );
-        p.radii = to_vec4( fit_radii( spread_radii( style.radius, style.spread ), shape.size() ) );
-        p.extra = glm::vec4( 0.0f );
-        p.color = style.shadow.packed();
-        p.color2 = 0;
-        p.border_color = 0;
+        p.rect = to_vec4( bounds );
+        p.radii = to_vec4( fit_radii( radius, bounds.size() ) );
+        p.color = tint.packed();
         p.texture = shader::invalid_index;
-        p.border_width = sigma;
-        p.clip = clip_for( shape.expanded( std::ceil( 3.0f * sigma ) + 1.0f ) );
-        p.kind = shader::ui_kind_shadow;
-        p.reserved = 0;
+        p.clip = clip_for( bounds.expanded( 1.0f ) );
+        p.kind = shader::ui_kind_backdrop;
+        p = shader::ui_pack_backdrop( p, { .sigma = style.blur * scale,
+                                           .brightness = style.brightness,
+                                           .saturation = style.saturation,
+                                           .scale = 0.0f,
+                                           .origin = glm::uvec2( 0u ),
+                                           .texels = glm::uvec2( 0u ) } );   // ぼかした範囲は ne.ui が決める
+    }
+
+    void draw_list::add_shadow( const rect& box, const shadow_style& style )
+    {
+        const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
+        if( transformed( [ & ]( const transform_2d& t ) {
+                shadow_style s = style.scaled( t.length_scale() );
+                s.offset = t.linear( style.offset );   // 縦横の倍率が違う・裏返しのときも合う
+                add_shadow( t.apply( box ), s );
+            } ) )
+        {
+            return;
+        }
+        const shader::ui_shadow shadow{ .box = to_vec4( box ),
+                                        .radii = to_vec4( fit_radii( style.radius, box.size() ) ),
+                                        .offset = style.offset,
+                                        .spread = style.spread,
+                                        .sigma = std::max( style.blur, 0.0f ) * 0.5f };
+        // 外側の影は広げてぼかした形、内側の影は四角の中だけに描く。外側の形が無くなるほど縮めたら、影は無い
+        const bool nothing = style.inset ? box.empty() : box.expanded( style.spread ).empty();
+        if( !style.shadow.visible() || nothing )
+        {
+            ++m_culled;
+            return;
+        }
+        const rect drawn = ( style.inset ? box : drawn_shadow( shadow ) ).expanded( 1.0f );
+        if( !visible( drawn ) )
+        {
+            return;
+        }
+        shader::ui_primitive& p = m_primitives.emplace_back();
+        p.color = style.shadow.packed();
+        p.texture = shader::invalid_index;
+        p.clip = clip_for( drawn );
+        p.kind = style.inset ? shader::ui_kind_inset_shadow : shader::ui_kind_shadow;
+        p = shader::ui_pack_shadow( p, shadow );
     }
 
     void draw_list::add_text( const glm::vec2& position, const text_layout& text, const text_style& style )
@@ -347,8 +592,6 @@ namespace ne::ui
         add_text( position, text, std::span<const text_style>( &style, 1 ) );
     }
 
-    // 字の影 → 縁取りと光彩 → 下線・取り消し線と字の塗りの順に、文字列すべてを描く(隣の字の縁取りが字の本体に重ならない)。
-    // 字のスタイルは styles[ text_glyph::style ](範囲の外なら styles[ 0 ])
     namespace
     {
         // 範囲ごとのスタイル(番号が範囲の外なら 0 番の要素のスタイル)
@@ -358,7 +601,8 @@ namespace ne::ui
         }
     }
 
-    // 影 → 縁取りと光彩(distance_field) → 下線・取り消し線 → 字 の順に足す
+    // 字の影 → 縁取りと光彩(distance_field)→ 下線・取り消し線 → 字の塗り の順に、それぞれ文字列すべてを足す
+    // (隣の字の縁取りが字の本体に重ならない)
     void draw_list::add_text( const glm::vec2& position, const text_layout& text, std::span<const text_style> styles )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
@@ -413,16 +657,11 @@ namespace ne::ui
         }
         shader::ui_primitive& p = m_primitives.emplace_back();
         p.rect = to_vec4( bounds );
-        p.radii = glm::vec4( 0.0f );
         p.extra = g.em;
         p.color = c.packed();
-        p.color2 = 0;
-        p.border_color = 0;
         p.texture = g.data;
-        p.border_width = 0.0f;
         p.clip = clip_for( bounds.expanded( 1.0f ) );
         p.kind = shader::ui_kind_glyph;
-        p.reserved = 0;
     }
 
     // 下線・取り消し線(太さは 1 ピクセルより細くしない。変形は add_box が掛ける)。shadow なら影の色と位置で
@@ -481,16 +720,15 @@ namespace ne::ui
             const float glow_radius = std::clamp( s.glow_radius * k, 0.0f, reach - outline_width );
             shader::ui_primitive& p = m_primitives.emplace_back();
             p.rect = to_vec4( bounds );
-            p.radii = glm::vec4( glow_radius, pixels_per_texel, 0.0f, 0.0f );
-            p.extra = glm::vec4( 0.0f );
             p.color = outline.packed();
-            p.color2 = g.field_size;
             p.border_color = glow.packed();
-            p.texture = g.field;
-            p.border_width = outline_width;
             p.clip = clip_for( bounds.expanded( 1.0f ) );
             p.kind = shader::ui_kind_glyph_effect;
-            p.reserved = 0;
+            p = shader::ui_pack_glyph_effect( p, { .outline_width = outline_width,
+                                                   .glow_radius = glow_radius,
+                                                   .texel = pixels_per_texel,
+                                                   .field = g.field,
+                                                   .size = g.field_size } );
         }
     }
 
@@ -535,34 +773,25 @@ namespace ne::ui
         shader::ui_primitive& p = m_primitives.emplace_back();
         p.rect = to_vec4( rect{ glm::min( from, to ), glm::max( from, to ) }.expanded( half_width ) );
         const bool dashed = piece.gap > 0.0f;
-        p.radii = glm::vec4( static_cast<float>( piece.start_cap ), static_cast<float>( piece.end_cap ), dashed ? std::max( piece.dash, 0.0f ) : 0.0f,
-                             dashed ? piece.gap : 0.0f );
-        p.extra = glm::vec4( from, to );
         p.color = piece.start.packed();
-        p.color2 = std::bit_cast<u32>( piece.phase );
-        p.border_color = 0;
         p.texture = shader::invalid_index;
-        p.border_width = half_width;
         p.clip = clip_for( drawn );
         p.kind = shader::ui_kind_line;
-        p.reserved = 0;
+        p = shader::ui_pack_line( p, { .from = from,
+                                       .to = to,
+                                       .half_width = half_width,
+                                       .start_cap = piece.start_cap,
+                                       .end_cap = piece.end_cap,
+                                       .dash = dashed ? std::max( piece.dash, 0.0f ) : 0.0f,
+                                       .gap = dashed ? piece.gap : 0.0f,
+                                       .phase = piece.phase } );
     }
 
     void draw_list::add_line( const glm::vec2& from, const glm::vec2& to, const line_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        if( !m_transform.identity() )
+        if( transformed( [ & ]( const transform_2d& t ) { add_line( t.apply( from ), t.apply( to ), style.scaled( t.length_scale() ) ); } ) )
         {
-            const float k = m_transform.length_scale();
-            line_style s = style;
-            s.width *= k;
-            s.dash *= k;
-            s.gap *= k;
-            s.dash_offset *= k;
-            const glm::vec2 a = m_transform.apply( from );
-            const glm::vec2 b = m_transform.apply( to );
-            draw_list_identity_scope identity( m_transform );
-            add_line( a, b, s );
             return;
         }
         const auto [ half_width, stroke ] = visible_width( style.width, style.stroke );
@@ -585,21 +814,15 @@ namespace ne::ui
     void draw_list::add_polyline( std::span<const glm::vec2> points, const line_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        if( !m_transform.identity() )
+        if( transformed( [ & ]( const transform_2d& t ) {
+                m_points.clear();
+                for( const glm::vec2& p : points )
+                {
+                    m_points.push_back( t.apply( p ) );
+                }
+                add_polyline( m_points, style.scaled( t.length_scale() ) );
+            } ) )
         {
-            const float k = m_transform.length_scale();
-            line_style s = style;
-            s.width *= k;
-            s.dash *= k;
-            s.gap *= k;
-            s.dash_offset *= k;
-            m_points.clear();
-            for( const glm::vec2& p : points )
-            {
-                m_points.push_back( m_transform.apply( p ) );
-            }
-            draw_list_identity_scope identity( m_transform );
-            add_polyline( m_points, s );
             return;
         }
         const auto [ half_width, stroke ] = visible_width( style.width, style.stroke );
@@ -649,16 +872,21 @@ namespace ne::ui
         shader::ui_primitive& p = m_primitives.emplace_back();
         p.rect = to_vec4( hull.expanded( reach ) );
         const bool dashed = piece.gap > 0.0f;
-        p.radii = glm::vec4( p1, dashed ? std::max( piece.dash, 0.0f ) : 0.0f, dashed ? piece.gap : 0.0f );
-        p.extra = glm::vec4( p0, p2 );
         p.color = piece.start.packed();
-        p.color2 = std::bit_cast<u32>( piece.phase );
         p.border_color = piece.end.packed();
-        p.texture = piece.start_cap | ( piece.end_cap << 8 ) | ( static_cast<u32>( piece.dash_cap ) << 16 );
-        p.border_width = half_width;
         p.clip = clip_for( drawn );
         p.kind = shader::ui_kind_bezier;
-        p.reserved = std::bit_cast<u32>( length );
+        p = shader::ui_pack_bezier( p, { .from = p0,
+                                         .control = p1,
+                                         .to = p2,
+                                         .half_width = half_width,
+                                         .start_cap = piece.start_cap,
+                                         .end_cap = piece.end_cap,
+                                         .dash_cap = static_cast<u32>( piece.dash_cap ),
+                                         .dash = dashed ? std::max( piece.dash, 0.0f ) : 0.0f,
+                                         .gap = dashed ? piece.gap : 0.0f,
+                                         .phase = piece.phase,
+                                         .arc = length } );
     }
 
     void draw_list::add_quadratic( const glm::vec2& p0, const glm::vec2& p1, const glm::vec2& p2, const bezier_style& style )
@@ -670,21 +898,11 @@ namespace ne::ui
     void draw_list::add_bezier( const glm::vec2& p0, const glm::vec2& p1, const glm::vec2& p2, const glm::vec2& p3, const bezier_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        if( !m_transform.identity() )
+        // 変形は拡大・縮小と移動なので、制御点に掛ければ曲線にも正しく掛かる
+        if( transformed( [ & ]( const transform_2d& t ) {
+                add_bezier( t.apply( p0 ), t.apply( p1 ), t.apply( p2 ), t.apply( p3 ), style.scaled( t.length_scale() ) );
+            } ) )
         {
-            // 変形は拡大・縮小と移動なので、制御点に掛ければ曲線にも正しく掛かる
-            const float k = m_transform.length_scale();
-            bezier_style s = style;
-            s.width *= k;
-            s.dash *= k;
-            s.gap *= k;
-            s.dash_offset *= k;
-            const glm::vec2 a = m_transform.apply( p0 );
-            const glm::vec2 b = m_transform.apply( p1 );
-            const glm::vec2 c = m_transform.apply( p2 );
-            const glm::vec2 d = m_transform.apply( p3 );
-            draw_list_identity_scope identity( m_transform );
-            add_bezier( a, b, c, d, s );
             return;
         }
         const auto [ half_width, stroke ] = visible_width( style.width, style.stroke );
@@ -740,14 +958,9 @@ namespace ne::ui
     void draw_list::add_plot_transformed( const rect& bounds, const Source& source, const plot_style& style )
     {
         const draw_list_frame_scope frame( *this );   // 回っていれば自分の座標のまま足す
-        if( !m_transform.identity() )
+        // 変形した四角の物理ピクセルの列で表を作る(線の太さだけ倍率を掛ける)
+        if( transformed( [ & ]( const transform_2d& t ) { add_plot_impl( t.apply( bounds ), source, style.scaled( t.length_scale() ) ); } ) )
         {
-            // 変形した四角の物理ピクセルの列で表を作る(線の太さだけ倍率を掛ける)
-            plot_style s = style;
-            s.line_width *= m_transform.length_scale();
-            const rect b = m_transform.apply( bounds );
-            draw_list_identity_scope identity( m_transform );
-            add_plot_impl( b, source, s );
             return;
         }
         add_plot_impl( bounds, source, style );
@@ -915,7 +1128,6 @@ namespace ne::ui
         p.border_width = half_width;
         p.clip = clip_for( drawn.expanded( 1.0f ) );
         p.kind = shader::ui_kind_plot;
-        p.reserved = 0;
     }
 
     void draw_list::push_clip( const rect& original_bounds, const corner_radii& original_radius )
@@ -969,11 +1181,7 @@ namespace ne::ui
 
     draw_list::marker draw_list::mark() const noexcept
     {
-        return { .primitives = static_cast<u32>( m_primitives.size() ),
-                 .clips = static_cast<u32>( m_clips.size() ),
-                 .borders = static_cast<u32>( m_borders.size() ),
-                 .transforms = static_cast<u32>( m_transforms.size() ),
-                 .plot_columns = static_cast<u32>( m_plot_columns.size() ),
+        return { .sizes = std::apply( []( const auto&... t ) { return std::array{ static_cast<u32>( t.size() )... }; }, table_refs() ),
                  .culled = m_culled,
                  .entry_clip = m_clip_stack.empty() ? 0u : m_clip_stack.back().index };
     }
@@ -997,57 +1205,54 @@ namespace ne::ui
         }
         m_culled += to.culled - from.culled;
         const marker here = mark();
-        // 区間の中の切り抜き・変形・枠線・グラフの列は区間の中で足したもの(区間の外の切り抜きは入るときのものだけ)
-        const u32 clip_base = here.clips;
-        const u32 transform_base = here.transforms;
-        const u32 border_base = here.borders;
-        const u32 plot_base = here.plot_columns;
-        const auto copy_range = []( auto& out, const auto& in, u32 first, u32 last ) { out.insert( out.end(), in.begin() + first, in.begin() + last ); };
-        copy_range( m_clips, source.m_clips, from.clips, to.clips );
-        copy_range( m_transforms, source.m_transforms, from.transforms, to.transforms );
-        copy_range( m_borders, source.m_borders, from.borders, to.borders );
-        copy_range( m_plot_columns, source.m_plot_columns, from.plot_columns, to.plot_columns );
-        copy_range( m_primitives, source.m_primitives, from.primitives, to.primitives );
-        if( clip_base == from.clips && transform_base == from.transforms && border_base == from.borders && plot_base == from.plot_columns &&
-            here.entry_clip == from.entry_clip )
+        const auto copy = [ & ]<std::size_t... I>( std::index_sequence<I...> ) {
+            const auto out = table_refs();
+            const auto in = source.table_refs();
+            ( std::get<I>( out ).insert( std::get<I>( out ).end(), std::get<I>( in ).begin() + from.sizes[ I ], std::get<I>( in ).begin() + to.sizes[ I ] ), ... );
+        };
+        copy( std::make_index_sequence<draw_table_count>{} );
+
+        // 番号を付け直す。区間の中の図形が指す表の値は、区間の中で足したもの(区間の外の切り抜きは入るときのものだけ)
+        const bool same_numbers = std::equal( here.sizes.begin() + 1, here.sizes.end(), from.sizes.begin() + 1 );   // 図形そのものの番号は使わない
+        if( same_numbers && here.entry_clip == from.entry_clip )
         {
-            return;   // 番号がすべて同じ(コピーしたままでよい)
+            return;   // コピーしたままでよい
         }
-        const auto transform_of = [ & ]( u32 t ) { return t == 0 ? 0u : t - from.transforms + transform_base; };
+        const auto shift_of = [ & ]( draw_table t ) { return here[ t ] - from[ t ]; };
+        const shader::ui_table_shift shift{ .borders = shift_of( draw_table::borders ),
+                                            .gradient_stops = shift_of( draw_table::gradient_stops ),
+                                            .plot_columns = shift_of( draw_table::plot_columns ) };
+        const auto transform_of = [ & ]( u32 t ) { return t == 0 ? 0u : t + shift_of( draw_table::transforms ); };
         const auto clip_of = [ & ]( u32 c ) {
             if( c == 0 )
             {
                 return 0u;
             }
-            return c < from.clips ? here.entry_clip : c - from.clips + clip_base;   // 区間の前の切り抜きは入るときのものだけ
+            return c < from[ draw_table::clips ] ? here.entry_clip : c + shift_of( draw_table::clips );   // 区間の前の切り抜きは入るときのものだけ
         };
-        for( auto it = m_clips.begin() + clip_base; it != m_clips.end(); ++it )
+        for( shader::ui_clip& c : std::span( m_clips ).subspan( here[ draw_table::clips ] ) )
         {
-            it->transform = transform_of( it->transform );
+            c.transform = transform_of( c.transform );
         }
-        for( auto it = m_primitives.begin() + here.primitives; it != m_primitives.end(); ++it )
+        for( shader::ui_primitive& p : std::span( m_primitives ).subspan( here[ draw_table::primitives ] ) )
         {
-            shader::ui_primitive& p = *it;
             p.clip = clip_of( p.clip & shader::ui_clip_mask ) | ( transform_of( p.clip >> shader::ui_transform_shift ) << shader::ui_transform_shift );
-            if( ( p.kind == shader::ui_kind_box || p.kind == shader::ui_kind_gradient || p.kind == shader::ui_kind_image ) && p.reserved != 0 )
-            {
-                p.reserved = p.reserved - from.borders + border_base;
-            }
-            else if( p.kind == shader::ui_kind_plot )
-            {
-                p.texture = p.texture - from.plot_columns + plot_base;
-            }
+            p = shader::ui_shift_tables( p, shift );
         }
+    }
+
+    std::array<std::span<const std::byte>, draw_table_count> draw_list::tables() const noexcept
+    {
+        return std::apply( []( const auto&... t ) { return std::array{ std::as_bytes( std::span( t ) )... }; }, table_refs() );
     }
 
     u64 draw_list::content_hash() const noexcept
     {
         fnv1a64 h;
-        h.update( hash_bytes( std::as_bytes( std::span( m_primitives ) ) ) );
-        h.update( hash_bytes( std::as_bytes( std::span( m_clips ) ) ) );
-        h.update( hash_bytes( std::as_bytes( std::span( m_transforms ) ) ) );
-        h.update( hash_bytes( std::as_bytes( std::span( m_plot_columns ) ) ) );
-        h.update( hash_bytes( std::as_bytes( std::span( m_borders ) ) ) );
+        for( const std::span<const std::byte> table : tables() )
+        {
+            h.update( hash_bytes( table ) );
+        }
         return h.value();
     }
 }

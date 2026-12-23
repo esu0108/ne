@@ -5,6 +5,7 @@
 #include "ne/core/ascii.h"
 #include "ne/core/log.h"
 #include "ne/core/utf8.h"
+#include "ui/markup_text.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -18,68 +19,6 @@ namespace ne::ui
         bool is_name_char( char c ) noexcept
         {
             return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '-' || c == '_';
-        }
-
-        // 空白と改行の続きを1つの空白にし、前後の空白を除く
-        std::string collapse_spaces( std::string_view s )
-        {
-            std::string out;
-            out.reserve( s.size() );
-            bool space = false;
-            for( const char c : s )
-            {
-                if( ascii::is_space( c ) )
-                {
-                    space = true;
-                    continue;
-                }
-                if( space && !out.empty() )
-                {
-                    out.push_back( ' ' );
-                }
-                space = false;
-                out.push_back( c );
-            }
-            return out;
-        }
-
-        // &lt; &gt; &amp; &quot; &apos; &#10;(only_newline なら &#10; だけ)
-        std::string decode_entities( std::string_view s, bool only_newline )
-        {
-            std::string out;
-            out.reserve( s.size() );
-            for( std::size_t i = 0; i < s.size(); )
-            {
-                if( s[ i ] == '&' )
-                {
-                    struct entity
-                    {
-                        std::string_view name;
-                        char value;
-                        bool always;
-                    };
-                    constexpr entity entities[] = { { "&#10;", '\n', true }, { "&lt;", '<', false },  { "&gt;", '>', false },
-                                                    { "&amp;", '&', false }, { "&quot;", '"', false }, { "&apos;", '\'', false } };
-                    bool replaced = false;
-                    for( const entity& e : entities )
-                    {
-                        if( ( e.always || !only_newline ) && s.substr( i ).starts_with( e.name ) )
-                        {
-                            out.push_back( e.value );
-                            i += e.name.size();
-                            replaced = true;
-                            break;
-                        }
-                    }
-                    if( replaced )
-                    {
-                        continue;
-                    }
-                }
-                out.push_back( s[ i ] );
-                ++i;
-            }
-            return out;
         }
 
         std::optional<markup_kind> kind_of( std::string_view tag ) noexcept
@@ -195,7 +134,7 @@ namespace ne::ui
         // 要素の外の文字: box の中なら text の要素にする
         void add_loose_text( std::string_view raw, u32 at )
         {
-            const std::string content = decode_entities( collapse_spaces( raw ), false );
+            const std::string content = markup_text( raw, white_space_collapse::collapse, false );
             if( content.empty() )
             {
                 return;
@@ -209,6 +148,7 @@ namespace ne::ui
             e.kind = markup_kind::text;
             e.tag = "text";
             e.text = content;
+            e.raw_text = raw;
             e.line = at;
             add_element( std::move( e ) );
         }
@@ -265,7 +205,7 @@ namespace ne::ui
                         {
                             advance();
                         }
-                        value = decode_entities( text.substr( start, i - start ), false );
+                        value = decode_markup_entities( text.substr( start, i - start ), false );
                         range = { start, i - start };
                         advance();
                     }
@@ -276,7 +216,7 @@ namespace ne::ui
                         {
                             advance();
                         }
-                        value = decode_entities( text.substr( start, i - start ), false );
+                        value = decode_markup_entities( text.substr( start, i - start ), false );
                         range = { start, i - start };
                     }
                 }
@@ -466,6 +406,10 @@ namespace ne::ui
                 {
                     e.language = value;
                 }
+                else if( key == "tooltip" )
+                {
+                    e.tooltip = value;
+                }
                 else if( key == "name" && e.kind == markup_kind::icon )
                 {
                     e.icon = value;
@@ -498,7 +442,8 @@ namespace ne::ui
                 return false;
             }
             const std::string_view raw = text.substr( i, end - i );
-            e.text = e.kind == markup_kind::text ? decode_entities( collapse_spaces( raw ), false ) : decode_entities( collapse_spaces( raw ), true );
+            e.text = markup_text( raw, white_space_collapse::collapse, e.kind == markup_kind::rich );
+            e.raw_text = raw;
             advance( end - i );
             const std::size_t gt = text.find( '>', i );
             advance( ( gt == std::string_view::npos ? text.size() : gt + 1 ) - i );
@@ -664,11 +609,13 @@ namespace ne::ui
             }
             else if( e.kind == markup_kind::text )
             {
-                n = doc.create_text( parent, e.text );
+                n = doc.create_text( parent, {} );
+                doc.set_markup_text( n, e.raw_text, false );
             }
             else if( e.kind == markup_kind::rich )
             {
-                n = doc.create_rich_text( parent, e.text );
+                n = doc.create_text( parent, {} );
+                doc.set_markup_text( n, e.raw_text, true );
             }
             else
             {
@@ -685,6 +632,11 @@ namespace ne::ui
                 doc.set_classes( n, e.classes );
             }
             break;
+        }
+        if( !e.tooltip.empty() )
+        {
+            doc.set_tooltip( n, e.tooltip );
+            doc.edit_visual( n ).hit_testable = true;   // 文字・アイコンにも乗れるように
         }
         if( !e.style.empty() )
         {

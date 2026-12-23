@@ -288,7 +288,7 @@ TEST_CASE_FIXTURE( fixture, "描く: 背景・影・切り抜き・スクロー�
     panel.direction = flex_direction::column;
     visual_style look;
     look.background = { .fill = color::rgb( 0x202020 ), .radius = corner_radii::all( 8 ) };
-    look.shadow = shadow_style{ .blur = 10 };
+    look.shadows = { shadow_style{ .blur = 10 } };
     const node p = doc.create( doc.root(), panel, look );
     std::vector<node> rows;
     for( int i = 0; i < 5; ++i )
@@ -315,6 +315,20 @@ TEST_CASE_FIXTURE( fixture, "描く: 背景・影・切り抜き・スクロー�
     CHECK( list.primitives()[ 1 ].radii == glm::vec4( 16 ) );
     CHECK( list.clips().size() == 2 );
     CHECK( list.culled_count() >= 2 );
+}
+
+TEST_CASE_FIXTURE( fixture, "当たり判定: 不透明度 0 の要素も選ぶ(CSS と同じ。フェードの始めのクリックが後ろに抜けない)。visible が false なら選ばない" )
+{
+    const node back = box( doc.root(), sized( 100, 100 ) );
+    layout_style over = sized( 50, 50 );
+    over.position = position::absolute;
+    const node front = box( back, over );
+    doc.edit_visual( front ).opacity = 0.0f;
+    update();
+    CHECK( doc.hit_test( glm::vec2( 10, 10 ) ) == front );
+    doc.edit_visual( front ).visible = false;
+    update();
+    CHECK( doc.hit_test( glm::vec2( 10, 10 ) ) == back );
 }
 
 TEST_CASE_FIXTURE( fixture, "当たり判定: 一番手前の要素。切り抜きの外と hit_testable が false の要素は選ばない" )

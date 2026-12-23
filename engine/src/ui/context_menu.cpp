@@ -250,7 +250,7 @@ namespace ne::ui
         }
         box.inset = { p.anchor.x / scale, p.anchor.y / scale, 0.0f, 0.0f };
         visual_style look;
-        look.opacity = 0.0f;   // 置くまで見せない(after_layout)
+        look.visible = false;   // 置くまで見せない(after_layout)
         look.transform_origin = glm::vec2( 0.0f );
         look.scrollbar.width = 4.0f;
         look.scrollbar.hover_width = 8.0f;
@@ -858,11 +858,7 @@ namespace ne::ui
     {
         float opacity = 1.0f;
         float scale = 1.0f;
-        if( !p.placed )
-        {
-            opacity = 0.0f;
-        }
-        else if( m_style.open_time > 0.0f && p.age < m_style.open_time )
+        if( p.placed && m_style.open_time > 0.0f && p.age < m_style.open_time )
         {
             const float t = std::clamp( p.age / m_style.open_time, 0.0f, 1.0f );
             const float e = 1.0f - ( 1.0f - t ) * ( 1.0f - t ) * ( 1.0f - t );   // ease-out
@@ -870,7 +866,8 @@ namespace ne::ui
             scale = 0.96f + 0.04f * e;
         }
         visual_style& v = m_doc.edit_visual( p.box );
-        v.opacity = std::max( opacity, p.placed ? 0.01f : 0.0f );   // 0 だと当たり判定から外れる
+        v.visible = p.placed ? std::nullopt : std::optional( false );
+        v.opacity = opacity;
         v.transform.scale = glm::vec2( scale );
         v.transform_origin = glm::vec2( p.flip_x ? 1.0f : 0.0f, p.flip_y ? 1.0f : 0.0f );
     }

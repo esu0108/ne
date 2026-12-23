@@ -167,10 +167,10 @@ namespace ne::ui
         }
 
         // 字の大きさに依る宣言(em など)がある(自分の字の大きさを先に求める)
-        bool uses_font_relative( std::span<const matched_rule> rules, const style_patch* inline_patch ) noexcept
+        bool uses_context_relative( std::span<const matched_rule> rules, const style_patch* inline_patch ) noexcept
         {
-            return ( inline_patch && inline_patch->has_font_relative() ) ||
-                   std::ranges::any_of( rules, []( const matched_rule& m ) { return m.rule->patch.has_font_relative(); } );
+            return ( inline_patch && inline_patch->has_context_relative() ) ||
+                   std::ranges::any_of( rules, []( const matched_rule& m ) { return m.rule->patch.has_context_relative(); } );
         }
 
         // 受け継がない項目を inherit で書いた(親のスタイルが変わったら計算し直す)
@@ -472,7 +472,6 @@ namespace ne::ui
         return ancestors_match( ancestors_match, s.parts.size() - 1, parent_node );
     }
 
-
     // --- スタイルの計算 ---
 
     // スタイルの結果(規則を重ねたもの)
@@ -484,6 +483,7 @@ namespace ne::ui
         std::span<const transition_spec> transitions;   // 一番強い規則のもの
         std::span<const animation_spec> animations;
         bool uses_parent = false;   // 受け継がない項目を inherit で書いた
+        bool uses_viewport = false;   // vw・vh を使った
     };
 
     void document::set_inline_style( node n, const style_patch& patch )
@@ -518,8 +518,12 @@ namespace ne::ui
             n.written_dirty = false;
         }
         computed_style style = cascade( index );
-        start_transitions( index, style.visual, style.transitions );
-        hold_transitioning_values( index, style.visual );
+        if( n.layout.display == display::none && style.layout.display != display::none )
+        {
+            mark_appearing( index );
+        }
+        start_transitions( index, style.layout, style.visual, style.transitions );
+        hold_transitioning_values( index, style.layout, style.visual );
         update_animations( index, style.animations );
         bool relayout = style.layout != n.layout || !style.visual.background.border.same_widths( n.visual.background.border );
         if( n.text )
@@ -533,6 +537,7 @@ namespace ne::ui
         n.text_format = std::move( style.text );
         n.uses_parent = style.uses_parent;
         m_parent_dependents = m_parent_dependents || style.uses_parent;
+        m_viewport_styles = m_viewport_styles || style.uses_viewport;
         if( relayout )
         {
             mark_dirty( index );
@@ -609,10 +614,13 @@ namespace ne::ui
                                .parent_visual = parent_data ? &parent_data->visual : nullptr,
                                .parent_text = parent_data ? &parent_data->text_format : nullptr,
                                .parent_font_size = parent_data ? parent_data->text_format.size : rem_pixels,
-                               .root_font_size = index == m_root.index ? rem_pixels : m_nodes[ m_root.index ].text_format.size };
+                               .root_font_size = index == m_root.index ? rem_pixels : m_nodes[ m_root.index ].text_format.size,
+                               .viewport = logical_viewport() };
         context.font_size = context.parent_font_size;
-        if( uses_font_relative( rules, inline_patch ) )
+        if( uses_context_relative( rules, inline_patch ) )
         {
+            style.uses_viewport = ( inline_patch && inline_patch->uses_viewport() ) ||
+                                  std::ranges::any_of( rules, []( const matched_rule& m ) { return m.rule->patch.uses_viewport(); } );
             // em はほかの項目では自分の字の大きさが基準なので、先に字の大きさを求める(font-size の em は親が基準)
             computed_style sizing = style;
             apply_cascade( rules, inline_patch, { sizing.layout, sizing.visual, sizing.text }, context, nullptr );
@@ -632,8 +640,13 @@ namespace ne::ui
         node_data& n = m_nodes[ index ];
         const text_content& old = n.text_format;
         bool relayout = content.size != old.size || content.line_height != old.line_height || content.align != old.align || content.wrap != old.wrap ||
-                        content.weight != old.weight || content.family != old.family ||
+                        content.ellipsis != old.ellipsis || content.weight != old.weight || content.family != old.family ||
+                        content.line_clamp != old.line_clamp || content.italic != old.italic || content.letter_spacing != old.letter_spacing ||
                         content.style.has_effects() != old.style.has_effects();   // 距離の表を作るかが変わる(並べ直す)
+        if( !n.text->source.empty() && content.collapse != n.text->source_collapse )
+        {
+            show_markup_text( index, content.collapse );   // 範囲も変わるので、下で範囲のスタイルを求める前に
+        }
         // リッチテキストの範囲ごとのスタイル(並べ方に効く値が変わったら並べ直す)
         std::vector<text_node::span_format> old_formats = std::move( n.text->formats );
         resolve_span_formats( index, content );
@@ -687,13 +700,16 @@ namespace ne::ui
                 const style_context context{ .parent_text = &content,
                                              .parent_font_size = content.size,
                                              .font_size = content.size,
-                                             .root_font_size = m_nodes[ m_root.index ].text_format.size };
+                                             .root_font_size = m_nodes[ m_root.index ].text_format.size,
+                                             .viewport = logical_viewport() };
                 apply_cascade( std::span( matched, count ), nullptr, { unused_layout, paint_style, c }, context, nullptr );
                 fill = paint_style.text_color;
             }
             text_node::span_format& out = t.formats.emplace_back();
             out.size = c.size * f.scale;
             out.weight = f.weight ? *f.weight : c.weight;
+            out.italic = f.italic.value_or( c.italic );
+            out.letter_spacing = c.letter_spacing;
             out.fill = f.fill ? f.fill : fill;
             out.style = c.style;
             out.style.underline = f.underline.value_or( c.style.underline );
@@ -704,16 +720,12 @@ namespace ne::ui
             {
                 out.object = true;
                 out.object_size = glm::vec2( out.size );
-                for( const inline_image& picture : m_inline_images )
+                if( const inline_image* picture = find_inline_image( f.image ) )
                 {
-                    if( picture.name == f.image )
+                    out.texture = picture->texture;
+                    if( picture->size.x > 0.0f && picture->size.y > 0.0f )
                     {
-                        out.texture = picture.texture;
-                        if( picture.size.x > 0.0f && picture.size.y > 0.0f )
-                        {
-                            out.object_size = picture.size;
-                        }
-                        break;
+                        out.object_size = picture->size;
                     }
                 }
             }

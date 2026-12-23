@@ -66,7 +66,7 @@ namespace ne::editor
         m_doc.set_classes( m_note, "mesh-note mesh-hidden" );
         m_apply = m_doc.create( body, "mesh-button mesh-apply", row_layout() );
         m_doc.create_text( m_apply, m_texts( "mesh.save_apply" ) );
-        m_doc.set_state( m_apply, ui::state_bit::disabled, true );
+        m_doc.set_enabled( m_apply, false );
     }
 
     mesh_settings_panel::~mesh_settings_panel()
@@ -97,7 +97,7 @@ namespace ne::editor
     {
         m_shown = settings;
         m_limits = limits;
-        m_doc.set_state( m_apply, ui::state_bit::disabled, !can_apply );
+        m_doc.set_enabled( m_apply, can_apply );
         m_optimize->set_checked( settings.optimize );
         m_lod_count->set_value( settings.lod_count );
         m_lod_reduction->set_value( settings.lod_reduction );
