@@ -22,6 +22,13 @@ namespace ne::job
     {
         u32 begin = 0;
         u32 end = 0;
+
+        constexpr range() noexcept = default;
+        constexpr range( u32 first, u32 last ) noexcept : begin( first ), end( last ) {}
+        // コピーを自分で書くのは、値で渡すときにメモリで渡させるため。レジスタ 1 つに入れて渡すと、MSVC 14.52 の /O2 が
+        // begin を配列の番号に使う所で上位 32 ビットの end を消さず、範囲の外を読むことがある(job_tests.cpp で起きた)
+        constexpr range( const range& other ) noexcept : begin( other.begin ), end( other.end ) {}
+        constexpr range& operator=( const range& ) noexcept = default;
     };
 
     struct scheduler_desc

@@ -233,12 +233,12 @@ TEST_CASE( "gpu_shallow_water: 崖を流れ落ちる水から滝を見つける"
 {
     rhi::device* device = test::gpu();
     REQUIRE( device != nullptr );
-    // 南へ 1% で下る台地(z < 40)から 8 m の崖、その下も 1% で下る。台地の上に湧き水
+    // 南へ 1% で下る台地(z < 40)から 8 m の崖、その下も 1% で下る。湧き水は、水が 60 秒のうちに崖から十分に落ちるように、崖の 20 m 手前に置く
     terrain::height_field field = make_field( 96, []( u32, u32 z ) { return ( z < 40 ? 10.0f : 2.0f ) - 0.02f * float( z ); } );
     gpu_water runner( *device, field );
     terrain::gpu_shallow_water gpu( *device, field.samples_x(), field.samples_z(), field.spacing(), same_steps() );
     gpu.fall_settings().interval = 10;
-    const terrain::water_source source{ .x = 48, .z = 5, .flow = 3.0f };
+    const terrain::water_source source{ .x = 48, .z = 30, .flow = 3.0f };
     gpu.set_sources( std::span( &source, 1 ) );
     for( int i = 0; i < 1200; ++i )   // 60 秒
     {
@@ -250,6 +250,10 @@ TEST_CASE( "gpu_shallow_water: 崖を流れ落ちる水から滝を見つける"
         runner.frame( gpu, 0.0f );
     }
     REQUIRE_FALSE( gpu.falls().empty() );
+    if( gpu.falls().empty() )
+    {
+        return;   // 例外を使わないので、REQUIRE が失敗しても続きが動く
+    }
     const terrain::waterfall& fall = *std::ranges::max_element( gpu.falls(), {}, []( const terrain::waterfall& f ) { return f.width; } );
     MESSAGE( std::format( "滝 {} 個、最初: 幅 {:.1f} m 落差 {:.2f} m 位置 ({:.1f}, {:.2f}, {:.1f}) 向き ({}, {})", gpu.falls().size(), fall.width, fall.height,
                           fall.top.x, fall.top.y, fall.top.z, fall.direction.x, fall.direction.y ) );

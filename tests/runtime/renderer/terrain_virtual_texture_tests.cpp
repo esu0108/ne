@@ -75,7 +75,7 @@ TEST_CASE( "shader::terrain_vt: ページの番号、窓、表の場所、表の
 
     // 表の値: 同じページなら枠の番号。table_size ずれた(同じ場所に入る別の窓の)ページとは見分ける
     const shader::uint2 page = center;
-    const uint entry = vt::make_entry( 0u, page );
+    const u32 entry = vt::make_entry( 0u, page );
     CHECK( entry != 0u );   // 枠 0 でも空と見分ける
     CHECK( vt::entry_slot( entry, page ) == 0u );
     CHECK( vt::entry_slot( vt::make_entry( 1234u, page ), page ) == 1234u );

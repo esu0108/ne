@@ -1720,6 +1720,7 @@ TEST_CASE( "app::physics_module: 物理のコンポーネントを登録し、�
     entt::entity ball = entt::null;
 
     const int code = run_test_app( desc, [ & ]( app::runtime& rt, test_app& a ) {
+        rt.simulation().set_time_scale( 100.0 );   // フレームが速くても、フレームの上限までに落ちるように
         registered = rt.components().find( "collider" ) != nullptr && rt.components().find( "rigid_body" ) != nullptr;
         entt::registry& registry = rt.scene().registry();
         const entt::entity ground = registry.create();
