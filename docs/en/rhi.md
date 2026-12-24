@@ -377,7 +377,7 @@ Implementation (only inside engine/src/rhi)
 - `format view_format() const noexcept` — Format of the back buffer views
 - `u32 bindless_index() const noexcept` — Bindless index of the current back buffer (no sRGB conversion: reads the values as written). Keep it in the shader_resource state while reading
 - `result<void> resize( u32 pixel_width, u32 pixel_height )` — Resizes. Waits only for the last frame that used this swap chain
-- `void set_vsync( bool enabled ) noexcept` — Changes whether to wait for vertical sync
+- `void set_vsync( bool enabled ) noexcept` — Changes whether to wait for vertical sync (from the next Present; callable from any thread)
 - `bool vsync() const noexcept` — Wait for vertical sync
 - `void set_hdr( bool enabled ) noexcept` — Whether to output HDR10 (only when the monitor's HDR is enabled). Takes effect from the next update_display()
 - `bool hdr_requested() const noexcept` — HDR10 output has been requested

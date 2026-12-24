@@ -34,10 +34,12 @@ namespace ne::test
             meshes->update();
             materials->update();
             textures->update();
+            materials->sync_textures();
             std::this_thread::yield();
         } while( meshes->loading_count() > 0 || materials->loading_count() > 0 || textures->loading_count() > 0 );
         meshes->update();
         materials->update();
         textures->update();
+        materials->sync_textures();
     }
 }

@@ -41,6 +41,7 @@ Asset formats (converted files) and the loading foundation.
 - [`ne/asset/material_file.h`](#ne-asset-material_file-h) — Material files (.nmat)
 - [`ne/asset/material_format.h`](#ne-asset-material_format-h) — Material values
 - [`ne/asset/memory_assets.h`](#ne-asset-memory_assets-h) — Storage that turns in-memory values into assets
+- [`ne/asset/mesh_data.h`](#ne-asset-mesh_data-h) — Meshes built at run time, and conversion to .nmesh contents
 - [`ne/asset/mesh_file.h`](#ne-asset-mesh_file-h) — A view for reading .nmesh
 - [`ne/asset/mesh_format.h`](#ne-asset-mesh_format-h) — Mesh (.nmesh) format
 - [`ne/asset/meta_file.h`](#ne-asset-meta_file-h) — Reading and writing meta files (.nmeta)
@@ -294,7 +295,7 @@ Converted asset list (asset_manifest.txt written by ne_cook). Assets are specifi
 
 ## `ne/asset/asset_loader.h`
 
-Base of asset loading. Requesting by GUID returns an asset<T> in the loading state; file reading and staging (stage) happen on workers, and finishing (finish) happens in the owner thread's update(). The same GUID is read once and shared by all references. Those with no references are discarded in update() (after loading finishes if in progress). reload() rereads loaded ones (after reconversion). The old value stays until finishing completes, then update() swaps it in (the old value is destroy()ed). replace() reloads from given contents instead of the file (the editor shows unsaved values). For reloads of the same GUID, the later request wins (an earlier request finishing later does not swap in). If reloading fails, the old value stays (logged). Because values are swapped, use it with types whose values only the owner thread reads.
+Base of asset loading. Requesting by GUID returns an asset<T> in the loading state; file reading and staging (stage) happen on workers, and finishing (finish) happens in the owner thread's update(). The same GUID is read once and shared by all references. Those with no references are discarded in update() (after loading finishes if in progress). reload() rereads loaded ones (after reconversion). The old value stays until finishing completes, then update() swaps it in (the old value is destroy()ed). replace() reloads from given contents instead of the file (the editor shows unsaved values). For reloads of the same GUID, the later request wins (an earlier request finishing later does not swap in). create() makes an asset that has no file from given contents (shapes a game builds at run time, for example); the rest of the flow is the same as load(). If reloading fails, the old value stays (logged). Because values are swapped, use it with types whose values only the owner thread reads.
 
 Per-type differences are written by the derived class in these functions:
 
@@ -333,10 +334,12 @@ template <class T, class Staged> class asset_loader : public asset_storage<T>
 Base of asset loading (staged on workers, finished on the owner thread)
 
 - `asset<T> load( const guid& asset_id )` — GUIDs not found or of a different type are returned failed (errors are logged)
+- `asset<T> create( const guid& asset_id, std::string name, std::vector<std::byte> contents )` — Makes an asset not in the list from contents (same form as the file; the GUID inside is asset_id). name appears in logs. asset_id must be unique (guid::generate(); returns empty if already loaded). Any thread
 - `void reload( const guid& asset_id )` — Reloads (does nothing for unloaded GUIDs or GUIDs not in the list). Any thread
+- `void reload_all()` — Reloads everything loaded or being loaded (when a setting that affects loading changed). Any thread
 - `void replace( const guid& asset_id, std::vector<std::byte> contents )` — Reloads from contents (same form as the file) instead of the file (does nothing for unloaded GUIDs or GUIDs not in the list). Any thread
 - `void update()` — Called from the owner thread. Finishes loaded items into ready and discards those with no references
-- `u64 revision() const noexcept` — Number of times update() set a value (including reload swaps) or marked a failure. From the update() thread. If it differs from the last seen value, loaded content's appearance changed
+- `u64 revision() const noexcept` — Number of times update() set a value (including reload swaps), marked a failure, or edited values through edit_loaded(). From the update() thread. If it differs from the last seen value, loaded content's appearance changed
 - `u32 loading_count() const noexcept` — Number in progress (including those awaiting finishing). Any thread
 
 <a id="ne-asset-asset_references-h"></a>
@@ -1183,6 +1186,39 @@ Storage that turns values at hand directly into assets (immediately ready)
 
 - `asset<T> add( T loaded )` — Inserts value and returns a ready asset (empty if it could not be inserted)
 - `void collect()` — Discards assets with no references left
+
+<a id="ne-asset-mesh_data-h"></a>
+
+## `ne/asset/mesh_data.h`
+
+Meshes built at run time from vertices and triangles, and conversion to .nmesh contents.
+
+```cpp
+asset::mesh_data data;
+const u32 stone = data.add_slot( "stone", stone_material_guid );
+data.positions.push_back( { 0.0f, 0.0f, 0.0f } ); ...                    // vertices, and triangles per slot (counterclockwise is the front)
+data.slots[ stone ].indices.insert( data.slots[ stone ].indices.end(), { 0, 1, 2 } );
+const guid id = guid::generate();
+render::mesh_asset mesh = rt.meshes().create( id, "wall", asset::write_mesh( data, id ) );
+```
+
+Has no LODs, skin, blend shapes, or lightmap UVs. Models with source files are converted by ne_cook.
+
+### `ne::asset::mesh_data` (struct)
+
+```cpp
+struct mesh_data
+```
+
+- `std::vector<glm::vec3> positions`
+- `std::vector<mesh_format::vertex_attributes> attributes` — Same order as positions
+- `std::vector<slot> slots` — Material slots and the triangles drawn with them (`name`, `material` (GUID of the default material), `indices`)
+- `u32 add_slot( std::string name, const guid& material )` — Adds a slot and returns its number
+- `bool empty() const noexcept` — No triangles
+
+### Functions
+
+- `std::vector<std::byte> write_mesh( const mesh_data& data, const guid& id )` — Converts to .nmesh contents (pass to mesh_assets::create()). Slots without triangles do not become submeshes. data must not be empty
 
 <a id="ne-asset-mesh_file-h"></a>
 

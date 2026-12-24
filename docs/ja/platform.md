@@ -619,6 +619,7 @@ struct window_desc
 - `u32 height = 720` — クライアント領域の高さ(DPI によらない論理ピクセル)
 - `bool resizable = true` — 大きさを変えられる
 - `bool custom_title_bar = false` — タイトルバーを自分で描く(標準のタイトルバーと上の枠を消し、クライアント領域を上端まで広げる。左右と下の縁、影、角の丸みは Windows のまま)。帯の当たり判定は set_title_bar_layout() で渡す
+- `bool fullscreen = false` — 全画面で作る(set_fullscreen()。width と height は、全画面をやめたときの大きさ)
 - `void* owner = nullptr` — 所有者のウィンドウ(HWND。native_handle())。あれば持ち物になる: 所有者より手前に出て、所有者を最小化すると一緒に隠れ、タスクバーには出ない(ツールウィンドウ。app::sub_windows)
 - `bool visible = true` — false なら作っても出さない(show() で出す)。最初の絵を Present してから出すと、作った直後の白い画面が見えない
 - `bool accept_files = false` — エクスプローラーからファイルを落とせる(input_state::file_drops。エディタ)
@@ -680,6 +681,8 @@ struct size
 - `void wake()` — 再描画を求め、メッセージを待って眠っているメインスレッドを起こす(どのスレッドからでもよい。ゲームパッドの状態が変わったときなど、ウィンドウのメッセージ以外のイベントで使う)
 - `void forward_wake_to( window& other ) noexcept` — このウィンドウの入力で other の wait_for_events() も起こす(ツールウィンドウ。other はこちらより長く生きること)
 - `void set_title( std::string_view title )` — UTF-8。メインスレッド以外から呼んだ場合は、メインスレッドへ送って非同期に反映する(SetWindowText はウィンドウのスレッドの応答を待つため、描画スレッドから直接呼ぶとデッドロックしうる)
+- `void set_fullscreen( bool enabled )` — 全画面: 枠を消して、今いるモニターいっぱいに広げる(枠の無いウィンドウ。モニターの解像度は変えず、ほかのウィンドウへすぐ移れる)。やめると、前の位置と大きさ(最大化していたならその状態)に戻る。どのスレッドからでもよい。クライアント領域の大きさは少し後に変わる(consume_resize())
+- `bool fullscreen() const noexcept` — 全画面にしているか(最後に求めた状態)
 - `void set_custom_title_bar( bool enabled )` — --- タイトルバーを自分で描く(platform/title_bar.h) ---実行中に切り替えてよい(クライアント領域の大きさが変わる)。どのスレッドからでもよい
 - `bool custom_title_bar() const noexcept` — 自分で描くタイトルバーを使う
 - `void set_title_bar_layout( const title_bar_layout& layout )` — 帯の当たり判定(UI を並べた後に毎フレーム渡してよい。変わったときだけコピーする)。メインスレッドは WM_NCHITTEST でコピーしたものを読む(ほかのスレッドを待たない)。まだ渡していなければ、上端の標準のタイトルバーの高さを帯とみなす

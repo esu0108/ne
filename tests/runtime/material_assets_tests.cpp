@@ -362,3 +362,62 @@ TEST_CASE_FIXTURE( fixture, "gpu_scene: 空のフィールドはメッシュの�
     CHECK( fallback[ 0 ].material_index == 0u );
     CHECK( fallback[ 2 ].material_index != 0u );
 }
+
+TEST_CASE_FIXTURE( test::gpu_assets_fixture, "texture_assets::set_skipped_mips(): 大きい方の mip を省いて読み直し、マテリアルと描画の表が新しい番号を指す。小さいものと keep_full_resolution() は省かない" )
+{
+    folder.add_material_mesh( id( 1 ) );
+    folder.add_texture( id( 10 ), 256 );
+    folder.add_texture( id( 11 ), 64 );
+    folder.add_texture( id( 12 ), 256 );
+    folder.add_texture( id( 13 ), 256 );
+    folder.add( id( 20 ), "material", "20.nmat", bytes_of( std::format( "base_color_texture = {}\n", id( 10 ).to_string() ) ) );
+    load();
+    const texture_asset large = textures->load( id( 10 ) );
+    const texture_asset small = textures->load( id( 11 ) );
+    const texture_asset image = textures->load( id( 12 ) );
+    const material_asset material = materials->load( id( 20 ) );
+    textures->keep_full_resolution( id( 12 ) );
+    scene::scene world;
+    gpu_scene gpu( *device, {} );
+    const entt::entity e = world.registry().create();
+    world.registry().emplace<scene::transform>( e );
+    world.registry().emplace<scene::mesh_renderer>( e, scene::mesh_renderer{ .mesh = meshes->load( id( 1 ) ), .materials = { material } } );
+    const auto drawn_texture = [ & ] {
+        gpu.apply( world.extract_changes() );
+        return gpu.materials().size() == 2 ? gpu.materials()[ 1 ].base_color_texture : 0u;
+    };
+    update_until_loaded();
+    CHECK( drawn_texture() == large.get()->bindless );
+    REQUIRE( material.ready() );
+    CHECK( large.get()->width == 256u );
+    CHECK( large.get()->mip_count == 7u );
+    const u64 content = material.get()->content_hash;
+    const u32 full_index = large.get()->bindless;
+
+    textures->set_skipped_mips( 2 );
+    CHECK( large.get()->width == 256u );   // 読み直しが終わるまで前のまま
+    const u64 revision = materials->revision();
+    update_until_loaded();
+    CHECK( large.get()->width == 64u );
+    CHECK( large.get()->height == 64u );
+    CHECK( large.get()->mip_count == 5u );
+    CHECK( small.get()->width == 32u );    // 32 より小さくはしない
+    CHECK( image.get()->width == 256u );
+    CHECK( large.get()->bindless != full_index );
+    CHECK( material.get()->gpu.base_color_texture == large.get()->bindless );
+    CHECK( material.get()->texture_changes == 1u );
+    CHECK( material.get()->content_hash == content );   // 中身は同じ(焼いた光などは作り直さない)
+    CHECK( materials->revision() != revision );
+    CHECK( drawn_texture() == large.get()->bindless );
+
+    const texture_asset later = textures->load( id( 13 ) );   // 後から読むものにも効く
+    textures->keep_full_resolution( id( 11 ) );               // 省いて読んだ後に頼んでも元に戻る
+    update_until_loaded();
+    CHECK( later.get()->width == 64u );
+    CHECK( small.get()->width == 64u );
+
+    textures->set_skipped_mips( 0 );
+    update_until_loaded();
+    CHECK( large.get()->width == 256u );
+    CHECK( material.get()->gpu.base_color_texture == large.get()->bindless );
+}

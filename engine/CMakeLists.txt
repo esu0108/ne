@@ -6,6 +6,7 @@ add_library( ne_core STATIC
     src/asset/asset_references.cpp
     src/asset/gltf_references.cpp
     src/asset/material_file.cpp
+    src/asset/mesh_data.cpp
     src/asset/shading_models.cpp
     src/asset/meta_file.cpp
     src/asset/radiance_hdr.cpp
@@ -48,6 +49,7 @@ target_sources( ne_core
         include/ne/asset/lightmap_file.h
         include/ne/asset/lightmap_format.h
         include/ne/asset/font_format.h
+        include/ne/asset/mesh_data.h
         include/ne/asset/mesh_file.h
         include/ne/asset/mesh_format.h
         include/ne/asset/skeleton_file.h

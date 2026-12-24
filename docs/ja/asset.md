@@ -41,6 +41,7 @@
 - [`ne/asset/material_file.h`](#ne-asset-material_file-h) — マテリアルのファイル(.nmat)
 - [`ne/asset/material_format.h`](#ne-asset-material_format-h) — マテリアルの値
 - [`ne/asset/memory_assets.h`](#ne-asset-memory_assets-h) — 手元の値をそのままアセットにするストレージ
+- [`ne/asset/mesh_data.h`](#ne-asset-mesh_data-h) — 実行中に作るメッシュの形と、.nmesh の中身への変換
 - [`ne/asset/mesh_file.h`](#ne-asset-mesh_file-h) — .nmesh を読むビュー
 - [`ne/asset/mesh_format.h`](#ne-asset-mesh_format-h) — メッシュ(.nmesh)の形式
 - [`ne/asset/meta_file.h`](#ne-asset-meta_file-h) — メタファイル(.nmeta)の読み書き
@@ -294,7 +295,7 @@ class asset_database
 
 ## `ne/asset/asset_loader.h`
 
-アセットの読み込みの土台。GUID で要求すると loading 状態の asset<T> を返し、ファイルの読み込みと前処理(stage)はワーカーで、最終処理(finish)は所有スレッドの update() で行う。同じ GUID は1回だけ読み、全参照で共有する。参照が無くなったものは update() で捨てる(読み込み中なら終わってから)。reload() は読んであるものを読み直す(変換し直したとき)。最終処理が終わるまで前の値のまま、最終処理が終わったら update() で入れ替える(前の値は destroy())。replace() は、ファイルの代わりに渡した中身で読み直す(エディタが保存していない値を見せる)。同じ GUID の読み直しは、後から頼んだものが勝つ(先に頼んだものが後に最終処理が終わっても入れ替えない)。読み直せなければ前の値のまま(ログに出す)。入れ替えるので、値を読むのは所有スレッドだけにする型で使う。
+アセットの読み込みの土台。GUID で要求すると loading 状態の asset<T> を返し、ファイルの読み込みと前処理(stage)はワーカーで、最終処理(finish)は所有スレッドの update() で行う。同じ GUID は1回だけ読み、全参照で共有する。参照が無くなったものは update() で捨てる(読み込み中なら終わってから)。reload() は読んであるものを読み直す(変換し直したとき)。最終処理が終わるまで前の値のまま、最終処理が終わったら update() で入れ替える(前の値は destroy())。replace() は、ファイルの代わりに渡した中身で読み直す(エディタが保存していない値を見せる)。同じ GUID の読み直しは、後から頼んだものが勝つ(先に頼んだものが後に最終処理が終わっても入れ替えない)。create() は、ファイルの無いアセットを、渡した中身から作る(ゲームが実行中に作る形など)。後の流れは load() と同じ。読み直せなければ前の値のまま(ログに出す)。入れ替えるので、値を読むのは所有スレッドだけにする型で使う。
 
 型ごとの違いは、継承した側が次の関数で書く:
 
@@ -333,10 +334,12 @@ template <class T, class Staged> class asset_loader : public asset_storage<T>
 アセットの読み込みの土台(ワーカーで前処理し、所有スレッドで最終処理する)
 
 - `asset<T> load( const guid& asset_id )` — 見つからない GUID・種類の違う GUID は failed 状態で返す(エラーはログに出す)
+- `asset<T> create( const guid& asset_id, std::string name, std::vector<std::byte> contents )` — 一覧に無いアセットを、contents(ファイルと同じ形。中の GUID は asset_id)から作る。name はログに出す名前。asset_id はほかと重ならないもの(guid::generate()。もう読んであるなら空を返す)。どのスレッドから呼んでもよい
 - `void reload( const guid& asset_id )` — 読み直す(読んでいない GUID・一覧に無い GUID は何もしない)。どのスレッドから呼んでもよい
+- `void reload_all()` — 読んである(読んでいる途中の)ものを全部読み直す(読み方の設定を変えたとき)。どのスレッドから呼んでもよい
 - `void replace( const guid& asset_id, std::vector<std::byte> contents )` — ファイルの代わりに contents(ファイルと同じ形)で読み直す(読んでいない GUID・一覧に無い GUID は何もしない)。どのスレッドから呼んでもよい
 - `void update()` — 所有スレッドから呼ぶ。読み終わったものを最終処理して ready にし、参照が無くなったものを捨てる
-- `u64 revision() const noexcept` — update() で値を入れた(読み直しで入れ替えたものを含む)・失敗にした回数。update() のスレッドから。前に見た値と違えば、読み込んであるものの見た目が変わった
+- `u64 revision() const noexcept` — update() で値を入れた(読み直しで入れ替えたものを含む)・失敗にした・edit_loaded() で書き換えた回数。update() のスレッドから。前に見た値と違えば、読み込んであるものの見た目が変わった
 - `u32 loading_count() const noexcept` — 読み込み中(最終処理を待っているものを含む)の数。どのスレッドから呼んでもよい
 
 <a id="ne-asset-asset_references-h"></a>
@@ -1183,6 +1186,39 @@ template <class T> class memory_assets final : public asset_storage<T>
 
 - `asset<T> add( T loaded )` — value を入れて ready のアセットを返す(入れられなければ空)
 - `void collect()` — 参照が無くなったアセットを捨てる
+
+<a id="ne-asset-mesh_data-h"></a>
+
+## `ne/asset/mesh_data.h`
+
+実行中に頂点と三角形から作るメッシュの形と、.nmesh の中身への変換。
+
+```cpp
+asset::mesh_data data;
+const u32 stone = data.add_slot( "stone", stone_material_guid );
+data.positions.push_back( { 0.0f, 0.0f, 0.0f } ); ...                    // 頂点と、スロットごとの三角形(反時計回りが表)
+data.slots[ stone ].indices.insert( data.slots[ stone ].indices.end(), { 0, 1, 2 } );
+const guid id = guid::generate();
+render::mesh_asset mesh = rt.meshes().create( id, "wall", asset::write_mesh( data, id ) );
+```
+
+LOD・スキン・ブレンドシェイプ・ライトマップの UV は持たない。元ファイルのあるモデルは ne_cook が変換する。
+
+### `ne::asset::mesh_data`(構造体)
+
+```cpp
+struct mesh_data
+```
+
+- `std::vector<glm::vec3> positions`
+- `std::vector<mesh_format::vertex_attributes> attributes` — positions と同じ並び
+- `std::vector<slot> slots` — マテリアルのスロットと、それで描く三角形(`name`・`material`(既定のマテリアルの GUID)・`indices`)
+- `u32 add_slot( std::string name, const guid& material )` — スロットを足し、番号を返す
+- `bool empty() const noexcept` — 三角形が無い
+
+### 関数
+
+- `std::vector<std::byte> write_mesh( const mesh_data& data, const guid& id )` — .nmesh の中身にする(mesh_assets::create() に渡す)。三角形の無いスロットはサブメッシュにしない。data は空でないこと
 
 <a id="ne-asset-mesh_file-h"></a>
 

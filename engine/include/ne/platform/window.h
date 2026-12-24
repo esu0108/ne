@@ -25,6 +25,8 @@ namespace ne::platform
         // タイトルバーを自分で描く(標準のタイトルバーと上の枠を消し、クライアント領域を上端まで広げる。
         // 左右と下の縁、影、角の丸みは Windows のまま)。帯の当たり判定は set_title_bar_layout() で渡す
         bool custom_title_bar = false;
+        // 全画面で作る(set_fullscreen()。width と height は、全画面をやめたときの大きさ)
+        bool fullscreen = false;
         // 所有者のウィンドウ(HWND。native_handle())。あれば持ち物になる: 所有者より手前に出て、所有者を最小化すると一緒に隠れ、
         // タスクバーには出ない(ツールウィンドウ。app::sub_windows)
         void* owner = nullptr;
@@ -115,6 +117,12 @@ namespace ne::platform
         // (SetWindowText はウィンドウのスレッドの応答を待つため、描画スレッドから直接呼ぶとデッドロックしうる)
         void set_title( std::string_view title );
 
+        // 全画面: 枠を消して、今いるモニターいっぱいに広げる(枠の無いウィンドウ。モニターの解像度は変えず、ほかのウィンドウへすぐ移れる)。
+        // やめると、前の位置と大きさ(最大化していたならその状態)に戻る。どのスレッドからでもよい。クライアント領域の大きさは
+        // 少し後に変わる(consume_resize())
+        void set_fullscreen( bool enabled );
+        bool fullscreen() const noexcept { return m_fullscreen.load( std::memory_order_acquire ); }   // 最後に求めた状態
+
         // --- タイトルバーを自分で描く(platform/title_bar.h) ---
         // 実行中に切り替えてよい(クライアント領域の大きさが変わる)。どのスレッドからでもよい
         void set_custom_title_bar( bool enabled );
@@ -134,7 +142,7 @@ namespace ne::platform
         std::intptr_t handle_message( u32 message, std::uintptr_t wparam, std::intptr_t lparam );
 
     private:
-        window() = default;
+        window();
         // handle_message() が種類ごとに振り分ける。値を返さなければ DefWindowProc に渡す
         using message_result = std::optional<std::intptr_t>;
         message_result handle_window_message( u32 message, std::uintptr_t wparam, std::intptr_t lparam );
@@ -153,6 +161,8 @@ namespace ne::platform
         void update_double_click();   // OS のダブルクリックの設定を入力に入れる
         void update_client_size();
         void apply_frame_change();
+        void apply_fullscreen();
+        void cover_monitor();   // 今いるモニターいっぱいに広げる(メインスレッド)
         i32 top_resize_border() const noexcept;   // 上の縁の太さ(物理ピクセル。最大化中は 0)
         title_bar_hit hit_test_title_bar( i32 x, i32 y );   // クライアント領域の点(メインスレッド)
         bool cursor_in_client_or_maximize_button();
@@ -167,6 +177,10 @@ namespace ne::platform
         std::atomic<bool> m_active = false;
         std::atomic<bool> m_custom_title_bar = false;
         bool m_frame_custom = false;              // 枠に反映した状態(メインスレッドだけが使う)
+        std::atomic<bool> m_fullscreen = false;   // 求められている状態
+        // 全画面にする前の枠と位置(全画面の間だけある。メインスレッドだけが使う)
+        struct windowed_state;
+        std::unique_ptr<windowed_state> m_windowed;
         bool m_tracking_leave_nonclient = false;  // WM_NCMOUSELEAVE を待っている(メインスレッド)
         std::mutex m_title_bar_mutex;
         title_bar_layout m_title_bar;

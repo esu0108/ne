@@ -6,6 +6,7 @@
 // reload() は読んであるものを読み直す(変換し直したとき)。最終処理が終わるまで前の値のまま、最終処理が終わったら update() で入れ替える(前の値は destroy())。
 // replace() は、ファイルの代わりに渡した中身で読み直す(エディタが保存していない値を見せる)。同じ GUID の読み直しは、
 // 後から頼んだものが勝つ(先に頼んだものが後に最終処理が終わっても入れ替えない)。
+// create() は、ファイルの無いアセットを、渡した中身から作る(ゲームが実行中に作る形など)。後の流れは load() と同じ。
 // 読み直せなければ前の値のまま(ログに出す)。入れ替えるので、値を読むのは所有スレッドだけにする型で使う。
 //
 // 型ごとの違いは、継承した側が次の関数で書く:
@@ -91,20 +92,51 @@ namespace ne::asset
             }
 
             auto request = std::make_unique<load_request>();
-            request->owner = this;
-            request->index = index;
-            request->id = asset_id;
             request->path = entry->path;
             request->source = entry->source;
-            m_jobs.submit( *request );
-            m_requests.push_back( std::move( request ) );
-            count_loading();
+            submit( std::move( request ), index, asset_id );
+            return reference;
+        }
+
+        // 一覧に無いアセットを、contents(ファイルと同じ形。中の GUID は asset_id)から作る。name はログに出す名前。
+        // asset_id はほかと重ならないもの(guid::generate()。もう読んであるなら空を返す)。どのスレッドから呼んでもよい
+        asset<T> create( const guid& asset_id, std::string name, std::vector<std::byte> contents )
+        {
+            std::scoped_lock lock( m_mutex );
+            if( this->find( asset_id ) != asset_storage_base::invalid_index )
+            {
+                log_error( "{}の GUID がほかのアセットと重なっています: {}", m_label, name );
+                return {};
+            }
+            const u32 index = this->allocate_slot( asset_id );
+            if( index == asset_storage_base::invalid_index )
+            {
+                log_error( "{}のスロットが足りません: {}", m_label, name );
+                return {};
+            }
+            asset<T> reference = this->make_reference( index );
+            auto request = std::make_unique<load_request>();
+            request->source = std::move( name );
+            request->contents = std::move( contents );
+            submit( std::move( request ), index, asset_id );
             return reference;
         }
 
         // 読み直す(読んでいない GUID・一覧に無い GUID は何もしない)。どのスレッドから呼んでもよい
         void reload( const guid& asset_id ) { request_reload( asset_id, std::nullopt ); }
 
+        // 読んである(読んでいる途中の)ものを全部読み直す(読み方の設定を変えたとき)。どのスレッドから呼んでもよい
+        void reload_all()
+        {
+            std::scoped_lock lock( m_mutex );
+            for( u32 index = 0; index < this->slot_count(); ++index )
+            {
+                if( this->allocated( index ) && this->state( index ) != asset_state::failed )
+                {
+                    submit_reload( index, std::nullopt );
+                }
+            }
+        }
         // ファイルの代わりに contents(ファイルと同じ形)で読み直す(読んでいない GUID・一覧に無い GUID は何もしない)。
         // どのスレッドから呼んでもよい
         void replace( const guid& asset_id, std::vector<std::byte> contents ) { request_reload( asset_id, std::move( contents ) ); }
@@ -196,7 +228,7 @@ namespace ne::asset
             } );
         }
 
-        // update() で値を入れた(読み直しで入れ替えたものを含む)・失敗にした回数。update() のスレッドから。
+        // update() で値を入れた(読み直しで入れ替えたものを含む)・失敗にした・edit_loaded() で書き換えた回数。update() のスレッドから。
         // 前に見た値と違えば、読み込んであるものの見た目が変わった
         u64 revision() const noexcept { return m_revision; }
 
@@ -240,6 +272,24 @@ namespace ne::asset
             m_shut_down = true;
         }
 
+        // 読んである値ごとに fn( 値 )。fn は値を書き換えたら true を返す(1 つでもあれば revision() が進む)。update() のスレッドから
+        template <class Fn>
+        void edit_loaded( Fn&& fn )
+        {
+            bool edited = false;
+            {
+                std::scoped_lock lock( m_mutex );
+                for( u32 index = 0; index < this->slot_count(); ++index )
+                {
+                    if( T* loaded = this->allocated( index ) ? this->mutable_value( index ) : nullptr )
+                    {
+                        edited = fn( *loaded ) || edited;
+                    }
+                }
+            }
+            m_revision += edited ? 1 : 0;
+        }
+
         virtual result<Staged> stage( std::vector<std::byte>&& file, const guid& asset_id ) = 0;
         virtual result<std::optional<T>> finish( Staged& staged, std::string_view source ) = 0;
         virtual void destroy( T& ) {}
@@ -257,7 +307,7 @@ namespace ne::asset
             std::string error;
             bool reload = false;            // reload() / replace() の要求(失敗しても前の値のまま)
             u64 serial = 0;                 // 頼んだ順(同じスロットでは大きいものが勝つ)
-            std::optional<std::vector<std::byte>> contents;   // replace() の中身(無ければファイルを読む)
+            std::optional<std::vector<std::byte>> contents;   // replace()・create() の中身(無ければファイルを読む)
 
             void execute( job::range, u32 ) override
             {
@@ -298,21 +348,36 @@ namespace ne::asset
         void request_reload( const guid& asset_id, std::optional<std::vector<std::byte>> contents )
         {
             std::scoped_lock lock( m_mutex );
-            const u32 index = this->find( asset_id );
-            const asset_entry* entry = index != asset_storage_base::invalid_index ? m_database.find( asset_id ) : nullptr;
+            if( const u32 index = this->find( asset_id ); index != asset_storage_base::invalid_index )
+            {
+                submit_reload( index, std::move( contents ) );
+            }
+        }
+
+        // m_mutex を持って呼ぶ(一覧に無いアセットは何もしない)
+        void submit_reload( u32 index, std::optional<std::vector<std::byte>> contents )
+        {
+            const guid asset_id = this->id( index );
+            const asset_entry* entry = m_database.find( asset_id );
             if( !entry || entry->type != m_type )
             {
                 return;
             }
             auto request = std::make_unique<load_request>();
-            request->owner = this;
-            request->index = index;
-            request->id = asset_id;
             request->path = entry->path;
             request->source = entry->source;
             request->reload = true;
             request->serial = ++m_serial;
             request->contents = std::move( contents );
+            submit( std::move( request ), index, asset_id );
+        }
+
+        // 要求をスロットに結び付けて、ワーカーへ出す(m_mutex を持って呼ぶ)
+        void submit( std::unique_ptr<load_request> request, u32 index, const guid& asset_id )
+        {
+            request->owner = this;
+            request->index = index;
+            request->id = asset_id;
             m_jobs.submit( *request );
             m_requests.push_back( std::move( request ) );
             count_loading();

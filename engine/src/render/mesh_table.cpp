@@ -56,6 +56,21 @@ namespace ne::render::detail
             return hash;
         }
 
+        // materials_hash() に、テクスチャの番号の入れ直しも加えたもの(描画の表を書き直す目安)
+        u64 materials_version( const mesh_record& record ) noexcept
+        {
+            u64 version = materials_hash( record );
+            for( const std::vector<material_asset>* list : { &record.materials, &record.defaults } )
+            {
+                for( const material_asset& m : *list )
+                {
+                    const gpu_material* value = m.get();
+                    version = version * 0x100000001b3ull ^ ( value ? value->texture_changes : 0u );
+                }
+            }
+            return version;
+        }
+
         // スロットの描くマテリアル: mesh_renderer のフィールド、空ならメッシュの既定。読めていなければ無し(既定のマテリアル)
         const material_asset* slot_material( const mesh_record& record, u32 slot ) noexcept
         {
@@ -121,7 +136,7 @@ namespace ne::render::detail
                 became_ready.push_back( i );
                 m_changed = true;
             }
-            else if( record.ready && materials_hash( record ) != record.material_hash )
+            else if( record.ready && materials_version( record ) != record.material_version )
             {
                 m_changed = true;   // マテリアルを読み直した(描画グループが指す値とフラグを書き直す)
             }
@@ -183,6 +198,7 @@ namespace ne::render::detail
         for( mesh_record& record : m_records )
         {
             record.material_hash = materials_hash( record );
+            record.material_version = materials_version( record );
             for( const std::vector<material_asset>* list : { &record.materials, &record.defaults } )
             {
                 for( const material_asset& m : *list )

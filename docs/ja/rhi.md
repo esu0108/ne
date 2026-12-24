@@ -377,7 +377,7 @@ struct impl
 - `format view_format() const noexcept` — バックバッファのビューの形式
 - `u32 bindless_index() const noexcept` — 今のバックバッファのバインドレス番号(sRGB の変換をしない: 書いた値がそのまま読める)。読む間は shader_resource の状態にする
 - `result<void> resize( u32 pixel_width, u32 pixel_height )` — サイズを変える。このスワップチェーンを最後に使ったフレームの完了だけを待つ
-- `void set_vsync( bool enabled ) noexcept` — 垂直同期を待つかを変える
+- `void set_vsync( bool enabled ) noexcept` — 垂直同期を待つかを変える(次の Present から。どのスレッドからでもよい)
 - `bool vsync() const noexcept` — 垂直同期を待つ
 - `void set_hdr( bool enabled ) noexcept` — HDR10 で出すか(モニターの HDR が有効なときだけ)。次の update_display() から
 - `bool hdr_requested() const noexcept` — HDR10 で出すように頼まれている

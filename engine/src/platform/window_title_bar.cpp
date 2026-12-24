@@ -121,7 +121,7 @@ namespace ne::platform
         {
             return false;
         }
-        if( !m_frame_custom )
+        if( !m_frame_custom || m_windowed )
         {
             return true;
         }
@@ -133,7 +133,7 @@ namespace ne::platform
     // 自分で描くタイトルバー: 上の枠を消し、タイトルバーの当たり判定を返し、最大化のボタンの上の入力を普段のポインタの入力にする
     window::message_result window::handle_title_bar_message( u32 message, std::uintptr_t wparam, std::intptr_t lparam )
     {
-        if( !m_frame_custom )
+        if( !m_frame_custom || m_windowed )   // 全画面の間は、枠もタイトルバーも無い
         {
             return std::nullopt;
         }

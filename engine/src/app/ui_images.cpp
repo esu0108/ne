@@ -70,6 +70,7 @@ namespace ne::app
             log_warning( "{}: 画像 {} がアセットにありません", origin, source );
             return;
         }
+        m_textures.keep_full_resolution( entry->id );   // 画面の画像は、テクスチャの解像度の設定で粗くしない
         next.push_back( image{ .source = std::string( source ), .texture = m_textures.load( entry->id ) } );
     }
 

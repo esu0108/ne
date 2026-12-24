@@ -24,12 +24,19 @@ namespace ne::platform
         std::atomic<int> g_cancelled_compositions = 0;
     }
 
+    struct window::windowed_state
+    {
+    };
+
+    window::window() = default;
+
     result<std::unique_ptr<window>> window::create( const window_desc& desc )
     {
         std::unique_ptr<window> self( new window() );
         self->m_size = ( static_cast<u64>( desc.width ) << 32 ) | desc.height;
         self->m_custom_title_bar = desc.custom_title_bar;
         self->m_frame_custom = desc.custom_title_bar;
+        self->m_fullscreen = desc.fullscreen;
         self->m_active = true;
         self->m_visible = desc.visible;
         return self;
@@ -54,6 +61,7 @@ namespace ne::platform
 
     void window::cancel_composition() { ++g_cancelled_compositions; }
     void window::wake() {}
+    void window::set_fullscreen( bool enabled ) { m_fullscreen.store( enabled, std::memory_order_release ); }
     void window::set_custom_title_bar( bool enabled ) { m_custom_title_bar.store( enabled, std::memory_order_release ); }
 
     void window::set_title_bar_layout( const title_bar_layout& layout )

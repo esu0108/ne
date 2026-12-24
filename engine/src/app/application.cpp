@@ -386,6 +386,7 @@ namespace ne::app
                 m_runtime.meshes().update();     // 読み込みの終わったメッシュを GPU へ送り、参照の無いものを解放する
                 m_runtime.materials().update();  // 読み込み・読み直しの終わったマテリアル(テクスチャを待つ)
                 m_runtime.textures().update();   // マテリアルが手放したテクスチャもここで解放される
+                m_runtime.materials().sync_textures();   // 読み直したテクスチャの新しい番号をマテリアルへ
                 m_runtime.for_each_module( []( runtime_module& added ) { added.update_assets(); } );
                 const bool instances = !slot.delta.empty();
                 m_runtime.gpu_scene().apply( slot.delta );

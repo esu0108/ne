@@ -619,6 +619,7 @@ Settings for creating a window
 - `u32 height = 720` — Height of the client area (logical pixels, independent of DPI)
 - `bool resizable = true` — Resizable
 - `bool custom_title_bar = false` — Draw the title bar yourself (removes the standard title bar and top frame and extends the client area to the top; the side and bottom borders, shadow and rounded corners stay as Windows draws them). Pass the bar hit testing with set_title_bar_layout()
+- `bool fullscreen = false` — Create it in fullscreen (set_fullscreen(); width and height are the size used when leaving fullscreen)
 - `void* owner = nullptr` — Owner window (HWND; native_handle()). If set, the window is owned: it stays in front of the owner, hides when the owner is minimized and does not appear on the taskbar (tool windows; app::sub_windows)
 - `bool visible = true` — If false, the window is created hidden (show it with show()). Showing after presenting the first frame avoids a white screen right after creation
 - `bool accept_files = false` — Accept files dropped from Explorer (input_state::file_drops; the editor)
@@ -680,6 +681,8 @@ Client area size (physical pixels). Width and height are read as a pair from the
 - `void wake()` — Requests a repaint and wakes the main thread sleeping on messages (callable from any thread; for events other than window messages, such as gamepad state changes)
 - `void forward_wake_to( window& other ) noexcept` — Input in this window also wakes other's wait_for_events() (tool windows; other must outlive this)
 - `void set_title( std::string_view title )` — UTF-8. When called from a thread other than the main thread, the change is forwarded to the main thread and applied asynchronously (SetWindowText waits for the window thread to respond, so calling it directly from the render thread could deadlock)
+- `void set_fullscreen( bool enabled )` — Fullscreen: removes the frame and covers the current monitor (a borderless window; the display mode does not change, so switching to other windows is instant). Leaving it restores the previous position and size (or the maximized state). Callable from any thread. The client area size changes shortly afterwards (consume_resize())
+- `bool fullscreen() const noexcept` — Whether it is in fullscreen (the last requested state)
 - `void set_custom_title_bar( bool enabled )` — --- Custom-drawn title bar (platform/title_bar.h) --- May be switched at run time (the client area size changes). Callable from any thread
 - `bool custom_title_bar() const noexcept` — Uses a custom-drawn title bar
 - `void set_title_bar_layout( const title_bar_layout& layout )` — Bar hit testing (may be passed every frame after laying out the UI; copied only when it changes). The main thread reads the copy in WM_NCHITTEST (without waiting for other threads). Until it is passed, the standard title bar height at the top is treated as the bar

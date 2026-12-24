@@ -53,6 +53,7 @@ namespace ne::app
         std::vector<terrain::foliage_kind> kinds;
         std::vector<u8> kinds_resolved;   // 種類ごと: メッシュの既定のマテリアルを読み始めた
         u64 kinds_revision = 0;           // 種類か読み込みの具合が変わるたびに進む(terrain::foliage_view::kinds_revision)
+        u64 materials_revision = 0;       // kinds_revision を進めたときの material_assets::revision()
         std::atomic<u32> loading = 0;
 
         void push( foliage_change change )
@@ -171,6 +172,11 @@ namespace ne::app
                         }
                     }
                 }
+            }
+            if( const u64 now = rt.materials().revision(); now != materials_revision )
+            {
+                materials_revision = now;
+                ++kinds_revision;   // マテリアルの値を入れ替えた(種類の表に写してある)
             }
             if( waiting != loading.exchange( waiting, std::memory_order_relaxed ) )
             {

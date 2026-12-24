@@ -376,8 +376,9 @@ namespace ne::rhi
 
     void swap_chain::impl::present()
     {
-        const UINT interval = vsync ? 1 : 0;
-        const UINT present_flags = ( !vsync && tearing ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
+        const bool wait = vsync.load( std::memory_order_relaxed );   // 途中で変わっても、間隔とフラグが食い違わないように 1 回だけ読む
+        const UINT interval = wait ? 1 : 0;
+        const UINT present_flags = ( !wait && tearing ) ? DXGI_PRESENT_ALLOW_TEARING : 0;
         const HRESULT hr = native->Present( interval, present_flags );
         waited = false;
 
@@ -420,12 +421,12 @@ namespace ne::rhi
 
     void swap_chain::set_vsync( bool enabled ) noexcept
     {
-        m_impl->vsync = enabled;
+        m_impl->vsync.store( enabled, std::memory_order_relaxed );
     }
 
     bool swap_chain::vsync() const noexcept
     {
-        return m_impl->vsync;
+        return m_impl->vsync.load( std::memory_order_relaxed );
     }
 
     void swap_chain::set_hdr( bool enabled ) noexcept

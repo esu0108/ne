@@ -53,8 +53,8 @@ namespace ne::test
     // ライトマップ(.nlmap)。色のブロックはページの番号、向きは RGBA8(元ファイル)か BC7(変換後)のバイト 0x80
     std::vector<std::byte> make_lightmap_file( const guid& id, u32 page_count, u32 resolution, bool cooked = true );
 
-    // BC7 sRGB の 4x4 のテクスチャ(mip 1 つ)
-    std::vector<std::byte> make_texture_file( const guid& id );
+    // BC7 sRGB の size × size のテクスチャ(size は 4 以上の 2 の累乗。mip は 4x4 まで。既定は 4x4 の 1 つだけ)
+    std::vector<std::byte> make_texture_file( const guid& id, u32 size = 4 );
 
     // アセットのフォルダ(ファイルとマニフェスト asset_manifest.txt)を作る
     class asset_folder final
@@ -69,7 +69,7 @@ namespace ne::test
         void add_skinned_mesh( const guid& id, const guid& skeleton, u32 joint_count );
         // 三角形とブレンドシェイプ 2 つ(open: 頂点 2 を +Y へ 2、既定 0 / wide: 頂点 1 を +X へ 1、既定 0.5)。skeleton があればスキンも
         void add_morph_mesh( const guid& id, const guid& skeleton = {}, u32 joint_count = 0 );
-        void add_texture( const guid& id );
+        void add_texture( const guid& id, u32 size = 4 );
         // 環境(.nibl): BC6H のキューブマップ 8²・mip 4、BRDF の表 4²、SH は i 番目の係数が ( i + 1 ) × ( 1, 2, 3 ) / 10
         void add_environment( const guid& id );
         void add_lightmap( const guid& id, u32 page_count = 2, u32 resolution = 8 );   // make_lightmap_file()(変換後)

@@ -8,8 +8,10 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cstring>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace ne::render
 {
@@ -86,6 +88,23 @@ namespace ne::render
         shutdown();
     }
 
+    namespace
+    {
+        // 読めているテクスチャの番号
+        std::vector<texture_binding> bindings_of( std::span<const texture_asset> textures )
+        {
+            std::vector<texture_binding> out;
+            for( const texture_asset& t : textures )
+            {
+                if( const gpu_texture* texture = t.get() )
+                {
+                    out.push_back( { texture->id, texture->bindless } );
+                }
+            }
+            return out;
+        }
+    }
+
     // ワーカー: 文字を読む
     result<staged_material> material_assets::stage( std::vector<std::byte>&& file, const guid& asset_id )
     {
@@ -112,24 +131,37 @@ namespace ne::render
         {
             return std::optional<gpu_material>();   // まだ
         }
-        std::vector<texture_binding> bindings;
         fnv1a64 content;
         content.update( std::as_bytes( std::span( &staged.value, 1 ) ) );
         for( const texture_asset& t : staged.textures )
         {
             const gpu_texture* texture = t.get();
-            if( texture )
-            {
-                bindings.push_back( { texture->id, texture->bindless } );
-            }
             content.update( texture ? texture->content_hash : 0 );
         }
         gpu_material material{ .id = staged.id,
                                .source = staged.value,
-                               .gpu = gpu_material_of( staged.value, bindings ),
+                               .gpu = gpu_material_of( staged.value, bindings_of( staged.textures ) ),
                                .group_flags = material_group_flags( staged.value ),
                                .textures = std::move( staged.textures ),
                                .content_hash = content.value() };
         return std::optional<gpu_material>( std::move( material ) );
+    }
+
+    void material_assets::sync_textures()
+    {
+        if( std::exchange( m_textures_revision, m_textures.revision() ) == m_textures.revision() )
+        {
+            return;
+        }
+        edit_loaded( []( gpu_material& material ) {
+            const shader::material now = gpu_material_of( material.source, bindings_of( material.textures ) );
+            if( std::memcmp( &now, &material.gpu, sizeof( now ) ) == 0 )
+            {
+                return false;
+            }
+            material.gpu = now;
+            ++material.texture_changes;
+            return true;
+        } );
     }
 }

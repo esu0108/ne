@@ -1185,7 +1185,8 @@ Record of one mesh
 - `u32 instance_count = 0` — Number of instances of this mesh
 - `u32 first_group = 0` — Draw group indices (per LOD level, in submesh order; level 1 first). Valid only when ready
 - `bool ready = false` — Present in the draw group table (loaded and drawable)
-- `u64 material_hash = 0` — Material content when the table was built (rebuilt if changed; also used for static object changes)
+- `u64 material_hash = 0` — Material content when the table was built (used to detect static object changes)
+- `u64 material_version = 0` — The same plus texture index updates (the table is rebuilt if it changes)
 
 #### `instance_change`(struct)
 
@@ -1284,7 +1285,7 @@ Textures uploaded to the GPU (gpu_texture) and texture asset loading (texture_as
 struct gpu_texture
 ```
 
-Texture uploaded to the GPU (all mips). Shaders read it from g_textures[] by bindless index
+Texture uploaded to the GPU (all mips, or the remaining ones when texture_assets::set_skipped_mips() leaves out the largest). Shaders read it from g_textures[] by bindless index
 
 - `static constexpr std::string_view asset_type = "texture"` — Asset type name
 - `guid id` — Asset GUID
@@ -1319,10 +1320,13 @@ Texture assets (validated on workers, sent to the GPU in the render thread's upd
 
 - `texture_assets( rhi::device& device, const asset::asset_database& database, job::scheduler& jobs )` — Creates it with a device, the asset list and the job system
 - `~texture_assets()` — Waits for loading jobs and destroys all remaining textures
+- `void set_skipped_mips( u32 count )` — Lowers texture resolution: the largest count mips are not sent to the GPU (1 halves width and height and uses about a quarter of the VRAM). The largest remaining mip never gets smaller than 32 pixels. Changing it reloads what is already loaded (the old textures are drawn until then). Any thread
+- `u32 skipped_mips() const noexcept` — The current count
+- `void keep_full_resolution( const guid& asset_id )` — Never lowers the resolution of this texture (the engine asks this for UI images). It need not come before load(). Any thread
 
 ### Functions, constants, type aliases and macros
 
-- `result<gpu_texture> create_gpu_texture( rhi::device& device, const asset::texture_file_view& file, std::string_view debug_name )` — Creates a GPU texture from .ntex
+- `result<gpu_texture> create_gpu_texture( rhi::device& device, const asset::texture_file_view& file, std::string_view debug_name, u32 skipped_mips = 0 )` — Creates a GPU texture from .ntex (skipped_mips: number of largest mips to leave out)
 - `void destroy_gpu_texture( rhi::device& device, gpu_texture& texture )` — Destroys a GPU texture
 - `using texture_asset = asset::asset<gpu_texture>` — Texture asset reference
 
@@ -2001,6 +2005,7 @@ Material assets (.nmat; ne/asset/material_file.h). mesh_renderer::materials poin
 
 - Requesting by GUID returns an asset<gpu_material> in the loading state; text is read on a worker, update() requests textures, and it becomes ready once all have loaded (failed ones treated as absent)
 - reload() (asset_loader): reloads reconverted materials (saved in the editor). Keeps the old value until done. Only the owner thread (render thread; gpu_scene) reads values. gpu_scene rewrites its draw tables when content_hash changes
+- When only a texture was reloaded and its index changed, sync_textures() updates the materials
 
 Threads: load() / reload() from any thread. update() from the render thread (uses texture bindless indices).
 
@@ -2030,6 +2035,7 @@ Material sent to the GPU (location in the material buffer)
 - `u32 group_flags = 0` — Draw group flags that come from the material (double-sided, cutout)
 - `std::vector<texture_asset> textures` — Textures used (held while the material is alive)
 - `u64 content_hash = 0` — Hash of values and texture contents (changes on reload)
+- `u32 texture_changes = 0` — Number of times texture indices were updated after loading (sync_textures(); content_hash does not change)
 
 ### `ne::render::staged_material`(struct)
 
@@ -2053,6 +2059,7 @@ class material_assets final : public asset::asset_loader<gpu_material, staged_ma
 Material assets (sent to the GPU once textures are ready)
 
 - `material_assets( const asset::asset_database& database, job::scheduler& jobs, texture_assets& textures )` — Creates it with the asset list, the job system and the texture assets
+- `void sync_textures()` — Puts the new indices of reloaded textures into the materials that use them (revision() advances too). Call after textures.update() and before drawing, on the update() thread (application calls it every frame)
 
 ### Functions, constants, type aliases and macros
 

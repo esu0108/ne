@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -312,14 +313,22 @@ namespace ne::test
         return writer.finish( sf::magic, sf::version, id );
     }
 
-    std::vector<std::byte> make_texture_file( const guid& id )
+    std::vector<std::byte> make_texture_file( const guid& id, u32 size )
     {
+        const u32 mip_count = static_cast<u32>( std::bit_width( size ) ) - 2;   // 4x4 まで
         byte_writer out;
-        out.put( tf::file_header{ tf::magic, tf::version, id, tf::pixel_format::bc7_srgb, 4, 4, 1, tf::usage::base_color, {} } );
-        out.put( tf::mip_entry{ sizeof( tf::file_header ) + sizeof( tf::mip_entry ), 16, 4, 4, 16, 1 } );
-        for( int i = 0; i < 16; ++i )
+        out.put( tf::file_header{ tf::magic, tf::version, id, tf::pixel_format::bc7_srgb, size, size, mip_count, tf::usage::base_color, {} } );
+        u64 offset = sizeof( tf::file_header ) + sizeof( tf::mip_entry ) * mip_count;
+        for( u32 i = 0; i < mip_count; ++i )
         {
-            out.put( std::byte{ 0 } );   // BC7 のブロック1つ
+            const u32 blocks = ( size >> i ) / 4;
+            const u32 bytes = blocks * blocks * 16;
+            out.put( tf::mip_entry{ offset, bytes, size >> i, size >> i, blocks * 16, blocks } );
+            offset += bytes;
+        }
+        for( u64 i = sizeof( tf::file_header ) + sizeof( tf::mip_entry ) * mip_count; i < offset; ++i )
+        {
+            out.put( std::byte{ 0 } );
         }
         return out.take();
     }
@@ -367,9 +376,9 @@ namespace ne::test
         add( id, "sound", id.to_string() + ".nsound", make_sound_file( id, sample_rate, channels, frame_count ) );
     }
 
-    void asset_folder::add_texture( const guid& id )
+    void asset_folder::add_texture( const guid& id, u32 size )
     {
-        add( id, "texture", id.to_string() + ".ntex", make_texture_file( id ) );
+        add( id, "texture", id.to_string() + ".ntex", make_texture_file( id, size ) );
     }
 
     std::vector<std::byte> make_lightmap_file( const guid& id, u32 page_count, u32 resolution, bool cooked )

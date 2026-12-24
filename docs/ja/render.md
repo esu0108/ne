@@ -1185,7 +1185,8 @@ struct mesh_record
 - `u32 instance_count = 0` — このメッシュのインスタンスの数
 - `u32 first_group = 0` — 描画グループの番号(LOD ごとに、サブメッシュの順に並ぶ。LOD 0 が先頭)。ready のときだけ有効
 - `bool ready = false` — 描画グループの表に入っている(読み終わり、描ける)
-- `u64 material_hash = 0` — 表を作ったときのマテリアルの中身(変われば作り直す。静的な物の変化にも使う)
+- `u64 material_hash = 0` — 表を作ったときのマテリアルの中身(静的な物の変化を見分ける)
+- `u64 material_version = 0` — 同じく、テクスチャの番号の入れ直しも加えたもの(変われば表を作り直す)
 
 #### `instance_change`(構造体)
 
@@ -1284,7 +1285,7 @@ GPU に転送したテクスチャ(gpu_texture)と、テクスチャのアセッ
 struct gpu_texture
 ```
 
-GPU に転送したテクスチャ(全 mip)。シェーダーはバインドレス番号で g_textures[] から読む
+GPU に転送したテクスチャ(全 mip。texture_assets::set_skipped_mips() で大きい方を省いたものは、残りの mip)。シェーダーはバインドレス番号で g_textures[] から読む
 
 - `static constexpr std::string_view asset_type = "texture"` — アセットの種類の名前
 - `guid id` — アセットの GUID
@@ -1319,10 +1320,13 @@ class texture_assets final : public asset::asset_loader<gpu_texture, staged_text
 
 - `texture_assets( rhi::device& device, const asset::asset_database& database, job::scheduler& jobs )` — デバイス・アセットの一覧・ジョブシステムを受け取って作る
 - `~texture_assets()` — 読み込み中のジョブを待ち、残っているテクスチャをすべて破棄する
+- `void set_skipped_mips( u32 count )` — テクスチャの解像度を下げる: 大きい方から count 個の mip を GPU へ送らない(1 で縦横が半分、VRAM は約 4 分の 1)。一番大きい mip が 32 ピクセルより小さくなる分は省かない。変えると、読んであるものも読み直す(終わるまで前のまま描く)。どのスレッドから呼んでもよい
+- `u32 skipped_mips() const noexcept` — 省いている数
+- `void keep_full_resolution( const guid& asset_id )` — このテクスチャは解像度を下げない(UI の画像はエンジンが頼む)。load() より前でなくてもよい。どのスレッドから呼んでもよい
 
 ### 関数・定数・型の別名・マクロ
 
-- `result<gpu_texture> create_gpu_texture( rhi::device& device, const asset::texture_file_view& file, std::string_view debug_name )` — .ntex から GPU のテクスチャを作る
+- `result<gpu_texture> create_gpu_texture( rhi::device& device, const asset::texture_file_view& file, std::string_view debug_name, u32 skipped_mips = 0 )` — .ntex から GPU のテクスチャを作る(skipped_mips は大きい方から省く mip の数)
 - `void destroy_gpu_texture( rhi::device& device, gpu_texture& texture )` — GPU のテクスチャを壊す
 - `using texture_asset = asset::asset<gpu_texture>` — テクスチャのアセット参照
 
@@ -2001,6 +2005,7 @@ class local_shadow_planner final : non_copyable
 
 - GUID で要求すると loading の asset<gpu_material> を返し、ワーカーで文字を読み、update() でテクスチャを要求して、全部読み終わってから(失敗したものは無しとして)ready にする
 - reload()(asset_loader): 変換し直したもの(エディタでマテリアルを保存した)を読み直す。終わるまで前の値のまま。値を読むのは所有スレッド(描画スレッド。gpu_scene)だけ。gpu_scene は content_hash の変化で描画の表を書き直す
+- テクスチャだけが読み直されて番号が変わったときは、sync_textures() が入れ直す
 
 スレッド: load() / reload() はどのスレッドからでもよい。update() は描画スレッド(テクスチャのバインドレス番号を使う)。
 
@@ -2030,6 +2035,7 @@ GPU に送ったマテリアル(マテリアルのバッファの中の場所)
 - `u32 group_flags = 0` — 描画グループのフラグのうち、マテリアルから決まるもの(両面・切り抜き)
 - `std::vector<texture_asset> textures` — 使うテクスチャ(マテリアルが生きている間は持っておく)
 - `u64 content_hash = 0` — 値とテクスチャの中身のハッシュ(読み直すと変わる)
+- `u32 texture_changes = 0` — 読んだ後にテクスチャの番号を入れ直した回数(sync_textures()。content_hash は変わらない)
 
 ### `ne::render::staged_material`(構造体)
 
@@ -2053,6 +2059,7 @@ class material_assets final : public asset::asset_loader<gpu_material, staged_ma
 マテリアルのアセット(テクスチャがそろってから GPU に送る)
 
 - `material_assets( const asset::asset_database& database, job::scheduler& jobs, texture_assets& textures )` — アセットの一覧・ジョブシステム・テクスチャのアセットを受け取って作る
+- `void sync_textures()` — テクスチャを読み直して番号が変わっていれば、使っているマテリアルに入れる(revision() も進む)。textures.update() の後、描く前に、update() と同じスレッドから呼ぶ(application が毎フレーム呼ぶ)
 
 ### 関数・定数・型の別名・マクロ
 

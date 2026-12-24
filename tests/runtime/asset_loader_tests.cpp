@@ -6,12 +6,15 @@
 
 #include "ne/asset/asset_database.h"
 #include "ne/asset/asset_loader.h"
+#include "ne/asset/mesh_data.h"
+#include "ne/asset/mesh_file.h"
 #include "ne/job/job.h"
 
 #include <doctest/doctest.h>
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <vector>
 
@@ -216,4 +219,52 @@ TEST_CASE_FIXTURE( loader_fixture, "asset_loader: 破棄は読み込み中のジ
     a.reset();
     b.reset();
     CHECK( assets.destroyed == 0 );   // まだ update() していない(捨てるのは破棄のとき)
+}
+
+TEST_CASE_FIXTURE( loader_fixture, "asset_loader: 渡した中身から、一覧に無いアセットを作る(create)。重なる GUID は空、失敗は failed" )
+{
+    blob_assets assets( database, *jobs );
+    asset::asset<blob> made = assets.create( id( 100 ), "作ったもの", std::vector<std::byte>( 7, std::byte{ 1 } ) );
+    CHECK( made.state() == asset::asset_state::loading );
+    CHECK_FALSE( assets.create( id( 100 ), "重なる", std::vector<std::byte>( 3, std::byte{ 1 } ) ) );
+    const asset::asset<blob> broken = assets.create( id( 101 ), "壊れている", std::vector<std::byte>( 3, std::byte{ 0xFF } ) );
+    settle( assets );
+    REQUIRE( made.get() != nullptr );
+    CHECK( made.get()->size == 7u );
+    CHECK( broken.state() == asset::asset_state::failed );
+    // 参照が無くなれば捨て、同じ GUID をまた使える
+    made = {};
+    assets.update();
+    CHECK( assets.destroyed == 1u );
+    CHECK( assets.create( id( 100 ), "もう一度", std::vector<std::byte>( 9, std::byte{ 1 } ) ).id() == id( 100 ) );
+    settle( assets );
+}
+
+TEST_CASE( "mesh_data: 実行中に作った形を .nmesh の中身にして読める。三角形の無いスロットはサブメッシュにしない" )
+{
+    asset::mesh_data data;
+    const guid stone{ 1, 2 };
+    CHECK( data.empty() );
+    const u32 unused = data.add_slot( "unused", {} );
+    const u32 wall = data.add_slot( "wall", stone );
+    CHECK( unused == 0u );
+    data.positions = { { 0.0f, 0.0f, 0.0f }, { 4.0f, 0.0f, 0.0f }, { 4.0f, 2.0f, 0.0f }, { 0.0f, 2.0f, 0.0f } };
+    data.attributes.assign( 4, { .normal = { 0.0f, 0.0f, 1.0f }, .tangent = { 1.0f, 0.0f, 0.0f, 1.0f }, .uv = { 0.0f, 0.0f } } );
+    data.slots[ wall ].indices = { 0, 1, 2, 0, 2, 3 };
+    CHECK_FALSE( data.empty() );
+
+    const guid id{ 3, 4 };
+    const std::vector<std::byte> bytes = asset::write_mesh( data, id );
+    const auto file = asset::mesh_file_view::open( bytes );
+    REQUIRE( file );
+    CHECK( file.value().asset_guid() == id );
+    CHECK( file.value().info().vertex_count == 4u );
+    CHECK( file.value().info().index_count == 6u );
+    REQUIRE( file.value().submeshes().size() == 1u );
+    CHECK( file.value().submeshes()[ 0 ].material_index == wall );
+    CHECK( file.value().material_slots().size() == 2u );
+    CHECK( file.value().material_slot_name( wall ) == "wall" );
+    CHECK( file.value().material_slot_default( wall ) == stone );
+    CHECK( file.value().info().mesh_bounds.center[ 0 ] == doctest::Approx( 2.0f ) );
+    CHECK( file.value().info().mesh_bounds.radius == doctest::Approx( std::sqrt( 5.0f ) ) );
 }

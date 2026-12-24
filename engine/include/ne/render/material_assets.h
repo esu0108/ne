@@ -6,6 +6,7 @@
 //   全部読み終わってから(失敗したものは無しとして)ready にする
 // - reload()(asset_loader): 変換し直したもの(エディタでマテリアルを保存した)を読み直す。終わるまで前の値のまま。
 //   値を読むのは所有スレッド(描画スレッド。gpu_scene)だけ。gpu_scene は content_hash の変化で描画の表を書き直す
+// - テクスチャだけが読み直されて番号が変わったときは、sync_textures() が入れ直す
 //
 // スレッド: load() / reload() はどのスレッドからでもよい。update() は描画スレッド(テクスチャのバインドレス番号を使う)。
 
@@ -50,6 +51,7 @@ namespace ne::render
         u32 group_flags = 0;                        // 描画グループのフラグのうち、マテリアルから決まるもの(両面・切り抜き)
         std::vector<texture_asset> textures;        // 使うテクスチャ(マテリアルが生きている間は持っておく)
         u64 content_hash = 0;                       // 値とテクスチャの中身のハッシュ(読み直すと変わる)
+        u32 texture_changes = 0;                    // 読んだ後にテクスチャの番号を入れ直した回数(sync_textures()。content_hash は変わらない)
     };
 
     using material_asset = asset::asset<gpu_material>;
@@ -68,10 +70,15 @@ namespace ne::render
         material_assets( const asset::asset_database& database, job::scheduler& jobs, texture_assets& textures );
         ~material_assets();
 
+        // テクスチャを読み直して番号が変わっていれば、使っているマテリアルに入れる(revision() も進む)。textures.update() の後、
+        // 描く前に呼ぶ(前の番号のテクスチャは、もう捨ててある)。update() と同じスレッドから
+        void sync_textures();
+
     private:
         result<staged_material> stage( std::vector<std::byte>&& file, const guid& asset_id ) override;
         result<std::optional<gpu_material>> finish( staged_material& staged, std::string_view source ) override;
 
         texture_assets& m_textures;
+        u64 m_textures_revision = 0;   // sync_textures() で見た texture_assets::revision()
     };
 }

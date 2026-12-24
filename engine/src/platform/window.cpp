@@ -19,6 +19,7 @@ namespace ne::platform
     using detail::default_procedure;
     using detail::message_cancel_composition;
     using detail::message_frame_change;
+    using detail::message_fullscreen;
     using detail::message_set_cursor;
     using detail::message_set_title;
     using detail::message_text_input;
@@ -136,6 +137,14 @@ namespace ne::platform
         }
     }
 
+    struct window::windowed_state
+    {
+        LONG_PTR frame = 0;   // 枠のスタイル(WS_OVERLAPPEDWINDOW の分)
+        WINDOWPLACEMENT placement = { .length = sizeof( WINDOWPLACEMENT ) };
+    };
+
+    window::window() = default;
+
     result<std::unique_ptr<window>> window::create( const window_desc& desc )
     {
         if( auto r = register_window_class(); !r )
@@ -178,6 +187,7 @@ namespace ne::platform
         SetWindowPos( hwnd, nullptr, 0, 0, rect.right - rect.left, rect.bottom - rect.top,
                       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | ( desc.custom_title_bar ? SWP_FRAMECHANGED : 0 ) );
 
+        self->set_fullscreen( desc.fullscreen );
         self->update_client_size();
         self->update_double_click();
         self->m_resized = false;   // 作成時のサイズはスワップチェーンの作成に使うので、リサイズ扱いにしない
@@ -238,6 +248,67 @@ namespace ne::platform
         if( post )
         {
             PostMessageW( static_cast<HWND>( m_hwnd ), message_set_title, 0, 0 );
+        }
+    }
+
+    void window::set_fullscreen( bool enabled )
+    {
+        if( m_fullscreen.exchange( enabled, std::memory_order_acq_rel ) == enabled || !m_hwnd )
+        {
+            return;
+        }
+        if( GetCurrentThreadId() == m_thread_id )
+        {
+            apply_fullscreen();
+        }
+        else
+        {
+            PostMessageW( static_cast<HWND>( m_hwnd ), message_fullscreen, 0, 0 );
+        }
+    }
+
+    void window::apply_fullscreen()
+    {
+        const HWND hwnd = static_cast<HWND>( m_hwnd );
+        const bool enabled = m_fullscreen.load( std::memory_order_acquire );
+        if( enabled == ( m_windowed != nullptr ) )
+        {
+            return;   // 送られている間に元へ戻された
+        }
+        const LONG_PTR style = GetWindowLongPtrW( hwnd, GWL_STYLE );
+        if( enabled )
+        {
+            if( IsIconic( hwnd ) )
+            {
+                ShowWindow( hwnd, SW_RESTORE );
+            }
+            auto before = std::make_unique<windowed_state>();
+            before->frame = style & static_cast<LONG_PTR>( WS_OVERLAPPEDWINDOW );
+            GetWindowPlacement( hwnd, &before->placement );
+            m_windowed = std::move( before );
+            SetWindowLongPtrW( hwnd, GWL_STYLE, style & ~static_cast<LONG_PTR>( WS_OVERLAPPEDWINDOW ) );
+            cover_monitor();
+        }
+        else
+        {
+            const std::unique_ptr<windowed_state> before = std::move( m_windowed );   // 下のメッセージの処理から、もう全画面でないと分かるように先に外す
+            SetWindowLongPtrW( hwnd, GWL_STYLE, style | before->frame );
+            SetWindowPlacement( hwnd, &before->placement );
+            SetWindowPos( hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED );
+        }
+        update_client_size();
+        m_redraw_requested = true;
+        m_input.wake();   // 眠って待っているゲームスレッドを起こす(wait_for_events())
+    }
+
+    void window::cover_monitor()
+    {
+        const HWND hwnd = static_cast<HWND>( m_hwnd );
+        MONITORINFO monitor = { .cbSize = sizeof( MONITORINFO ) };
+        if( GetMonitorInfoW( MonitorFromWindow( hwnd, MONITOR_DEFAULTTONEAREST ), &monitor ) )
+        {
+            const RECT& area = monitor.rcMonitor;
+            SetWindowPos( hwnd, HWND_TOP, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED );
         }
     }
 
@@ -479,13 +550,27 @@ namespace ne::platform
         {
             m_dpi = HIWORD( wparam );
             update_double_click();
-            const auto* suggested = reinterpret_cast<const RECT*>( lparam );
-            SetWindowPos( hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
-                          suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE );
+            if( m_windowed )
+            {
+                cover_monitor();   // 全画面のまま、倍率の違うモニターへ移った
+            }
+            else
+            {
+                const auto* suggested = reinterpret_cast<const RECT*>( lparam );
+                SetWindowPos( hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
+                              suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE );
+            }
             m_redraw_requested = true;
             m_input.wake();   // 眠って待っているゲームスレッドを起こす(wait_for_events())
             return 0;
         }
+
+        case WM_DISPLAYCHANGE:   // モニターの解像度か並びが変わった
+            if( m_windowed )
+            {
+                cover_monitor();
+            }
+            return std::nullopt;
 
         case WM_DEVICECHANGE:
             detail::notify_device_change();
@@ -504,6 +589,10 @@ namespace ne::platform
 
         case message_frame_change:
             apply_frame_change();
+            return 0;
+
+        case message_fullscreen:
+            apply_fullscreen();
             return 0;
 
         case message_wake:

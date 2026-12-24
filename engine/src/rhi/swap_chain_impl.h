@@ -4,6 +4,7 @@
 
 #include "rhi/device_impl.h"
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,7 @@ namespace ne::rhi
         format sdr_view_format = format::unknown;   // SDR のときの view_format(desc のもの)
         DXGI_FORMAT dxgi_view_format = DXGI_FORMAT_UNKNOWN;
         UINT flags = 0;
-        bool vsync = true;
+        std::atomic<bool> vsync = true;   // ゲームスレッドが変え、描画スレッドが読む
         bool tearing = false;
         bool waited = false;
 

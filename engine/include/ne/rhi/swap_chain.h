@@ -50,7 +50,7 @@ namespace ne::rhi
         // サイズを変える。このスワップチェーンを最後に使ったフレームの完了だけを待つ
         result<void> resize( u32 pixel_width, u32 pixel_height );
 
-        void set_vsync( bool enabled ) noexcept;
+        void set_vsync( bool enabled ) noexcept;   // 次の Present から。どのスレッドからでもよい
         bool vsync() const noexcept;
 
         // HDR10 で出すか(モニターの HDR が有効なときだけ)。次の update_display() から
