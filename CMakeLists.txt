@@ -8,7 +8,7 @@ if( CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR )
     set( CMAKE_CONFIGURATION_TYPES "Debug;Release;Profile" CACHE STRING "" FORCE )
 endif()
 
-project( ne VERSION 0.3.0 LANGUAGES CXX )
+project( ne VERSION 0.4.0 LANGUAGES CXX )
 
 option( NE_BUILD_TOOLS "ne_cook などのツールをビルドする(アセットの変換 ne_add_assets() に要る)" ON )
 option( NE_BUILD_TESTS "テストをビルドする(tests/)" ${PROJECT_IS_TOP_LEVEL} )

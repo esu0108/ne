@@ -14,7 +14,7 @@ ne は 3 つの考え方で作ったゲームエンジンです。
 - **ECS で動くシーン。** シーンは [EnTT](https://github.com/skypjack/entt) の registry と、データだけのコンポーネントです。ゲームのロジック・アニメーション・物理・音・ナビゲーションが、同じエンティティの上で動きます。
 - **エンジン自身の UI で作ったエディタ。** エディタは Dear ImGui などの UI のライブラリを使っていません。ドッキングするパネル、インスペクタ、各タブのすべてを、ゲームが使うのと同じ保持型の UI(Flexbox と Grid のレイアウト、`.nss` のスタイルシート)で作っています。エディタほどの規模の UI を作れる仕組みを、そのままゲームで使えます。
 
-> ne はまだ初期のバージョン(v0.3.0)です。API とファイルの形式は、バージョンの間で変わることがあります。
+> ne はまだ初期のバージョン(v0.4.0)です。API とファイルの形式は、バージョンの間で変わることがあります。
 
 ## 機能
 
@@ -88,7 +88,7 @@ out\build\windows-debug\bin\Debug\ne_launcher.exe
 
 ```cmake
 include( FetchContent )
-FetchContent_Declare( ne GIT_REPOSITORY https://github.com/esu0108/ne.git GIT_TAG v0.3.0 GIT_SHALLOW TRUE )
+FetchContent_Declare( ne GIT_REPOSITORY https://github.com/esu0108/ne.git GIT_TAG v0.4.0 GIT_SHALLOW TRUE )
 FetchContent_MakeAvailable( ne )
 
 ne_add_assets( my_game_assets SOURCE_ROOT assets DIRECTORY )   # assets/ の下を全部変換する

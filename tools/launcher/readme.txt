@@ -1,4 +1,4 @@
-ne launcher v0.3.0
+ne launcher v0.4.0
 ==================
 
 The ne launcher creates game projects for the ne game engine, builds them,
@@ -103,7 +103,7 @@ and the *.OFL.txt files in editor\fonts.
 
 ======================================================================
 
-ne ランチャー v0.3.0
+ne ランチャー v0.4.0
 ====================
 
 ne ランチャーは、ゲームエンジン ne のゲームのプロジェクトを作り、ビルドし、
