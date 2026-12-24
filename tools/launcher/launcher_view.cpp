@@ -313,7 +313,7 @@ namespace launcher
         ne::ui::text_field_options options{ .placeholder = std::string( placeholder ) };
         options.board = board;
         options.text.size = 14.0f;
-        options.text.style.fill = ne::ui::color::rgb( 0xE6E8EB );
+        options.text_color = ne::ui::color::rgb( 0xE6E8EB );
         options.placeholder_color = ne::ui::color::rgb( 0x5B6270 );
         options.caret = ne::ui::color::rgb( 0xE6E8EB );
         options.selection = ne::ui::color::rgba( 0x4C8DFF66 );

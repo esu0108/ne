@@ -3,18 +3,19 @@
 // ui::style_sheet: 名前の付いたスタイルの規則(CSS のクラスと状態の一部)。
 //
 // - 要素にはクラスの名前を付け(document::add_class() など)、状態(乗っている・押している・フォーカス・選んでいる…)を持つ。
-//   hover / pressed / focus / focus-visible は ui::interaction が付け、selected / disabled / checked などはゲームが付ける。
+//   hover / pressed / focus / focus-visible / focus-within は ui::interaction が付け、selected / disabled / checked などはゲームが付ける。
 // - 規則は「セレクター」と「スタイルの差分」(style_patch。書いた項目だけを上書きする)。セレクターは
 //   `.card`、`.card.big:hover`、`.panel:focus-visible`、`:disabled`、`.button:hover .label`(先祖の条件。空白で区切る)、
 //   `.list > .row`(直接の親の条件。> で区切る)、`.row:not( .selected )`・`:not( :hover, .a )`(.クラス か :状態 を 1 つずつ)、
-//   `:enabled`(= :not( :disabled ))。型・#id・属性・兄弟(+ ~)・擬似要素・:first-child などは対応していない(知らせる)。
+//   `:enabled`(= :not( :disabled ))、親の子の中の順番(`:first-child`・`:last-child`・`:only-child`・`:nth-child( 2n + 1 )`・
+//   `:nth-last-child( odd )`。CSS と同じく、隠した要素も数える)。型・#id・属性・兄弟(+ ~)・擬似要素などは対応していない(知らせる)。
 // - 要素のスタイル(CSS の重ねる順と同じ): C++ で書いたスタイル(document::create / edit_layout / edit_visual / set_text_content。
 //   ブラウザーの既定に当たる)から始め、受け継ぐ文字の項目は親の値(C++ で既定と違う値を書いた項目は除く)。
 //   合う規則を「レイヤー(style_layer。ウィジェット < アプリ)→ 詳しさ(クラスと状態の数の合計)→ シートの順 → 規則の順」に重ね(後が勝つ)、
 //   インラインの style(markup の style="" = document::set_inline_style)を重ね、!important の宣言をレイヤーを逆にして重ねる
 //   (インラインの !important が最後)。
 // - 受け継ぐのは文字の項目(font-size・line-height・text-align・white-space・font-weight・font-family・text-outline・text-glow)と
-//   文字の色・カーソル・visibility。文字の項目は文字でない要素にも書け、子孫の文字の要素へ受け継ぐ。text-decoration は受け継がない。
+//   文字の色・キャレットと選択範囲の色・カーソル・visibility。文字の項目は文字でない要素にも書け、子孫の文字の要素へ受け継ぐ。text-decoration は受け継がない。
 //
 // ファイル(.nss。parse_style_sheet())。CSS で書ける書き方は、できるだけ CSS と同じ意味で読む。CSS では書けるが nss では
 // 対応していない物は、書き間違いと分けて「CSS では書けるが nss では対応していない: …」と知らせる(unsupported_prefix)。
@@ -30,7 +31,7 @@
 //   項目:
 //   レイアウト: display(flex / grid / none)、position(static / relative / absolute)、flex-direction、flex-wrap、flex-flow、flex
 //   (none / auto / 伸び [縮み] [基準]。数 1 つなら基準は 0)、flex-grow、flex-shrink、flex-basis、justify-content、align-items、
-//   align-self、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow・overflow-x・overflow-y
+//   align-self(この 2 つは baseline も。横に並べた子の文字の下を揃える)、align-content、justify-items、justify-self、place-items / place-content / place-self(縦 [横])、overflow・overflow-x・overflow-y
 //   (visible / hidden / scroll / auto。auto は scroll と同じ: スクロールバーは溢れたときだけ描く。overflow は 1〜2 個: 横 縦)、scrollbar-gutter(auto / stable)、
 //   width、height(auto / 12px / 50% / fit-content / min-content / max-content)、min-width、min-height(auto / 12px / 50%)、max-width、max-height(none / auto / 長さ)、
 //   aspect-ratio(auto / 16 / 9 / 1.5。幅 ÷ 高さ。使われ方は style.h の layout_style::aspect_ratio)、
@@ -45,13 +46,14 @@
 //   background-position(object-position と同じ書き方。既定は左上)、background-repeat(repeat / repeat-x / repeat-y / no-repeat。1〜2 個)、
 //   border-image(url( パス ) 切る位置 [fill] [/ 太さ] [埋め方])、border-image-source、border-image-slice(画像のピクセルの数か割合 1〜4 個と fill)、
 //   border-image-width(長さか、border-width の何倍かの数。1〜4 個)、border-image-repeat(stretch / repeat / round。1〜2 個)、
-//   url( パス ) は assets/ からのパス(読むのは呼ぶ側: app::ui_images。C++ で登録した名前も書ける)、border-radius(1〜4 個)、
+//   url( パス ) は assets/ からのパス(読むのは呼ぶ側: app::ui_images。C++ で登録した名前も書ける)、border-radius(1〜4 個。画像の要素では画像の角も丸める)、
 //   border・border-top など(太さ・線の種類・色を順不同で。どれも省ける。太さは長さか thin / medium / thick。線の種類は solid、
 //   none / hidden は太さ 0、dashed などは solid で描く。線の種類を省いて太さを書いたら solid(nss だけ。CSS は描かない)、
 //   色を省いたら色は変えない)、border-width・border-color・border-style(1〜4 個)、border-top-width など(辺ごと)、
 //   box-shadow(none / [inset] x y [ぼかし [広げる]] 色。色は前でも後でもよい。, で並べる。前のものほど手前。inset は枠線の内側の影)、
 //   backdrop-filter(none / blur( 長さ ) brightness( 倍率 ) saturate( 倍率 ) grayscale( 0〜1 ) を空白で並べる。後ろに見えるものを変える。
-//   画面の UI だけ。style.h の visual_style::backdrop)、opacity(数か割合)、z-index(auto / 整数。兄弟の中の描く順。style.h の visual_style::z_index)、visibility(visible / hidden / collapse)、color、cursor(default / auto / pointer / text / move / *-resize /
+//   画面の UI だけ。style.h の visual_style::backdrop)、opacity(数か割合)、z-index(auto / 整数。兄弟の中の描く順。style.h の visual_style::z_index)、visibility(visible / hidden / collapse)、color、
+//   caret-color(auto / 色。入力フィールドのキャレット。auto は文字の色)、selection-color(auto / 色。入力フィールドの選択範囲。nss だけ)、cursor(default / auto / pointer / text / move / *-resize /
 //   not-allowed / none)、pointer-events(auto / none)、focusable、draggable(true / false。nss だけ)、
 //   object-fit(fill / contain / cover / none / scale-down)、object-position(長さか割合か left / center / right と top / center / bottom。
 //   1〜2 個)、transform(none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( 角度 ) を空白で並べる。
@@ -114,9 +116,10 @@ namespace ne::ui
         inline constexpr state_flags invalid = 1u << 7;
         // ゲームが自由に使う状態(セレクターでは :state0 〜 :state7)
         constexpr state_flags custom( u32 index ) noexcept { return 1u << ( 8 + ( index & 7 ) ); }
+        inline constexpr state_flags focus_within = 1u << 16;   // 自分か子孫にフォーカスがある
     }
 
-    // セレクターの状態の名前(hover、pressed / active、focus、focus-visible、selected、checked、disabled、invalid、state0〜7)
+    // セレクターの状態の名前(hover、pressed / active、focus、focus-visible、focus-within、selected、checked、disabled、invalid、state0〜7)
     std::optional<state_flags> state_from_name( std::string_view name ) noexcept;
 
     // クラスの名前を番号にする(プロセスで共通。同じ名前は同じ番号。どのスレッドからでもよい)
@@ -225,6 +228,8 @@ namespace ne::ui
     X( opacity, opacity )                                                                                              \
     X( z_index, z_index )                                                                                              \
     X( text_color, text_color )                                                                                        \
+    X( caret_color, caret_color )                                                                                      \
+    X( selection_color, selection_color )                                                                              \
     X( hit_testable, hit_testable )                                                                                    \
     X( focusable, focusable )                                                                                          \
     X( draggable, draggable )                                                                                          \
@@ -400,7 +405,7 @@ namespace ne::ui
     }
 
     // CSS で受け継ぐ項目(書かなければ親の値)。文字の項目はスタイルの計算で親の text_content からコピーする。
-    // 文字の色・カーソル・visibility は「無し」(std::nullopt)が先祖のものを使う(描くとき・当たり判定で先祖をたどる)
+    // 文字の色・キャレットと選択範囲の色・カーソル・visibility は「無し」(std::nullopt)が先祖のものを使う(描くとき・当たり判定で先祖をたどる)
     constexpr bool is_inherited( style_property p ) noexcept
     {
         switch( p )
@@ -419,6 +424,8 @@ namespace ne::ui
         case style_property::text_glow:
         case style_property::text_glow_radius:
         case style_property::text_color:
+        case style_property::caret_color:
+        case style_property::selection_color:
         case style_property::cursor:
         case style_property::visible: return true;
         default: return false;
@@ -551,7 +558,7 @@ namespace ne::ui
         // which の項目を既定の値(layout_style・visual_style・text_content を作ったときの値)にする(CSS の initial)
         style_patch& reset( const style_property_set& which );
         // which の項目を親の計算済みの値にする(CSS の inherit。重ねるときに style_context の親からコピーする。親が無ければ既定の値)。
-        // 文字の色・カーソル・visibility は「無し」にする(先祖のものを使う)
+        // 文字の色・キャレットと選択範囲の色・カーソル・visibility は「無し」にする(先祖のものを使う)
         style_patch& inherit( const style_property_set& which );
         const style_property_set& inherited_properties() const noexcept { return m_inherit; }
         // 受け継がない項目を inherit で書いた(親のスタイルが変わったら計算し直す)
@@ -640,6 +647,24 @@ namespace ne::ui
     };
 
     // セレクター: 左が先祖の条件、右が対象の要素の条件
+    // 親の子の中の順番の条件(:first-child・:nth-child() など): step × n + offset 番目(n は 0 以上。番号は 1 から)
+    struct child_order
+    {
+        enum class origin : u8
+        {
+            first,   // 最初の子から数える
+            last,    // 最後の子から数える
+            only,    // 子が 1 つだけ(step と offset は使わない)
+        };
+        origin from = origin::first;
+        int step = 0;
+        int offset = 1;
+
+        // number は最初の子を 1 とした番号、count は子の数
+        bool matches( u32 number, u32 count ) const noexcept;
+        friend bool operator==( const child_order&, const child_order& ) = default;
+    };
+
     struct selector
     {
         struct part
@@ -648,10 +673,13 @@ namespace ne::ui
             state_flags states = 0;
             std::vector<u32> excluded_classes;   // :not( .a ) で書いたクラス(どれも付いていないこと)
             state_flags excluded_states = 0;     // :not( :hover ) と :enabled の状態(どれも無いこと)
+            std::vector<child_order> orders;            // 順番の条件(すべてに合うこと)
+            std::vector<child_order> excluded_orders;   // :not( :first-child ) などの順番の条件(どれにも合わないこと)
+            bool ordered() const noexcept { return !orders.empty() || !excluded_orders.empty(); }
             bool direct = false;   // 右の部分の要素の親そのもの(> で区切った)。false なら先祖のどれか
         };
         std::vector<part> parts;
-        u32 specificity = 0;   // クラスと状態(:not() は中の 1 つ、:enabled は 1)の数の合計
+        u32 specificity = 0;   // クラスと状態と順番の条件(:not() は中の 1 つ、:enabled は 1)の数の合計
     };
 
     // 規則のセレクターが要素のどの状態・クラスに依るか。状態・クラスが変わったとき、スタイルを計算し直す範囲を document が決める
@@ -663,6 +691,8 @@ namespace ne::ui
         state_flags ancestor_states = 0;     // それより左の先祖の条件にある状態(子孫のスタイルが変わる)
         std::vector<u32> ancestor_classes;   // 先祖の条件にあるクラス(番号の順。変わったら子孫のスタイルが変わる)
         bool ancestor_conditions = false;    // 先祖の条件のある規則がある(親が変わると合い方が変わる)
+        bool target_orders = false;          // 対象の条件に順番がある(子の並びが変わったら、その親の子のスタイルが変わる)
+        bool ancestor_orders = false;        // 先祖の条件に順番がある(子の並びが変わったら、その親の子孫のスタイルが変わる)
 
         void add( const selector& s );
         bool has_ancestor_class( u32 id ) const noexcept;

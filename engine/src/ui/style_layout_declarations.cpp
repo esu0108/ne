@@ -13,7 +13,8 @@ namespace ne::ui::detail
     {
         constexpr keyword<align> align_keywords[] = { { "start", align::start },       { "flex-start", align::start }, { "self-start", align::start },
                                                      { "center", align::center },     { "end", align::end },          { "flex-end", align::end },
-                                                     { "self-end", align::end },      { "stretch", align::stretch },  { "auto", align::automatic } };
+                                                     { "self-end", align::end },      { "stretch", align::stretch },  { "auto", align::automatic },
+                                                     { "baseline", align::baseline } };
 
         constexpr keyword<justify> justify_keywords[] = { { "normal", justify::normal },
                                                          { "stretch", justify::stretch },

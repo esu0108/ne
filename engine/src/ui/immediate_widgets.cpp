@@ -286,7 +286,6 @@ namespace ne::ui
         text_field_options options;
         options.text.size = 12.0f;
         options.text.wrap = false;
-        options.text.style.fill = color::rgb( 0xE8E8EE );
         options.board = m_settings.text_clipboard;
         m_edit.field = std::make_unique<text_field>( m_doc, m_ui, track, options, box );
         m_doc.add_class( m_edit.field->box(), "slider-input" );
@@ -427,7 +426,6 @@ namespace ne::ui
             o.placeholder = std::string( options.placeholder );
             o.text.size = 12.0f;
             o.text.wrap = false;
-            o.text.style.fill = color::rgb( 0xE8E8EE );
             o.board = m_settings.text_clipboard;
             item.field = std::make_unique<text_field>( m_doc, m_ui, item.root, o, box );
             m_doc.add_class( item.field->box(), "input-box" );

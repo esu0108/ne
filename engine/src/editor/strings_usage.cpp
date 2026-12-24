@@ -32,7 +32,7 @@ namespace ne::editor
         const ui::markup_parse_result parsed = ui::parse_markup( text, "<strings_usage>", ui::markup_log::quiet );   // 書き間違いはプレビューが出す
         for( const ui::markup_element& e : parsed.markup.elements() )
         {
-            for( const std::string& written : { std::cref( e.text ), std::cref( e.tooltip ) } )
+            for( const std::string& written : { std::cref( e.text ), std::cref( e.tooltip ), std::cref( e.label ), std::cref( e.widget.placeholder ) } )
             {
                 if( const std::optional<std::string_view> key = ui::localized_key( written ) )
                 {

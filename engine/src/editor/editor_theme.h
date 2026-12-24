@@ -51,7 +51,7 @@ namespace ne::editor
         ui::text_field_options options{ .placeholder = std::string( placeholder ) };
         options.board = board;
         options.text.size = size;
-        options.text.style.fill = theme::text_field;
+        options.text_color = theme::text_field;
         options.placeholder_color = theme::text_off;
         options.caret = theme::text;
         options.selection = theme::selection;

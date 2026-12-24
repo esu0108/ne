@@ -1,4 +1,4 @@
-// ラジオボタンの組・タブ(ne/ui/widgets.h)、確かめる窓(ne/ui/confirm_dialog.h)、フォーカスを動かす範囲(interaction::set_focus_scope)
+// ラジオボタンの組・タブ・キーボードとゲームパッドで使う数のフィールドとドロップダウン(ne/ui/widgets.h)、確かめる窓(ne/ui/confirm_dialog.h)、フォーカスを動かす範囲(interaction::set_focus_scope)
 
 #include "ne/ui/confirm_dialog.h"
 #include "ne/ui/document.h"
@@ -10,6 +10,8 @@
 #include <doctest/doctest.h>
 
 #include <optional>
+#include <string>
+#include <vector>
 
 using namespace ne;
 using namespace ne::ui;
@@ -236,4 +238,152 @@ TEST_CASE_FIXTURE( fixture, "confirm_dialog: 開いている窓の上に別の�
     frame( none(), lower, upper );
     frame( key( platform::key::escape ), lower, upper );
     CHECK_FALSE( lower.is_open() );
+}
+
+TEST_CASE_FIXTURE( fixture, "number_field: キーで選び、左右で変え、Enter で打ち込む。終えると枠にフォーカスが戻り、Esc は戻る操作にならない" )
+{
+    const node before = button( glm::vec2( 200.0f, 0.0f ) );
+    layout_style wide;
+    wide.width = length::px( 120.0f );
+    number_field n( doc, input, doc.root(), { .min = 0.0, .max = 20.0, .step = 0.1, .integer = true }, wide );
+    n.set_value( 5.0 );
+    lay_out();
+    input.set_focus( before, input_source::keyboard );
+    frame( key( platform::key::left ), n );
+    CHECK( input.focused( n.box() ) );
+    CHECK( ( doc.state( n.box() ) & state_bit::focus_visible ) != 0 );
+    frame( none(), n );
+
+    frame( key( platform::key::right ), n );
+    CHECK( n.changed() );
+    CHECK( n.value() == 6.0 );   // 整数なら 1 ずつ(step はドラッグの 1 ピクセルの量)
+    frame( none(), n );
+    CHECK_FALSE( n.changed() );
+    platform::input_state big = key( platform::key::left );
+    big.keys_down.set( static_cast<u8>( platform::key::shift ) );
+    frame( big, n );
+    CHECK( n.value() == 0.0 );   // Shift で 10 倍。min で止まる
+    frame( none(), n );
+    frame( key( platform::key::left ), n );
+    CHECK_FALSE( n.changed() );
+    frame( none(), n );
+
+    frame( key( platform::key::enter ), n );
+    CHECK( n.editing() );
+    CHECK( input.focused( n.field().box() ) );
+    frame( with_text( none(), "12" ), n );
+    frame( key( platform::key::enter ), n );
+    CHECK_FALSE( n.editing() );
+    CHECK( n.changed() );
+    CHECK( n.value() == 12.0 );
+    CHECK( input.focused( n.box() ) );
+    frame( none(), n );
+    CHECK_FALSE( n.editing() );   // 決めた Enter でまた打ち込みに入らない
+
+    frame( key( platform::key::enter ), n );
+    frame( with_text( none(), "7" ), n );
+    frame( key( platform::key::escape ), n );
+    CHECK_FALSE( n.editing() );
+    CHECK( n.value() == 12.0 );
+    CHECK_FALSE( input.cancelled() );
+    CHECK( input.focused( n.box() ) );
+    frame( key( platform::key::escape ), n );
+    CHECK( input.cancelled() );   // 打ち込んでいなければ、戻る操作は画面のもの
+
+    n.set_enabled( false );
+    frame( none(), n );
+    frame( key( platform::key::right ), n );
+    CHECK( n.value() == 12.0 );
+    CHECK( input.focused( before ) );   // 止めている間は、左右でフォーカスが移る
+}
+
+TEST_CASE_FIXTURE( fixture, "number_field: key_step と見せる桁で動く量が決まる。ゲームパッドの決定では打ち込みに入らない" )
+{
+    number_field fine( doc, input, doc.root(), { .step = 0.0001, .decimals = 2 } );
+    number_field coarse( doc, input, doc.root(), { .step = 0.1, .key_step = 0.5 } );
+    lay_out();
+    input.set_focus( fine.box(), input_source::gamepad );
+    frame( key( platform::key::right ), fine, coarse );
+    CHECK( fine.value() == doctest::Approx( 0.01 ) );   // 見せる桁より小さくは動かさない
+    frame( none(), fine, coarse );
+    input.set_focus( coarse.box(), input_source::gamepad );
+    frame( key( platform::key::right ), fine, coarse );
+    CHECK( coarse.value() == doctest::Approx( 0.5 ) );
+
+    platform::gamepad_states pads{};
+    pads[ 0 ].connected = true;
+    pads[ 0 ].buttons = pads[ 0 ].pressed_buttons = static_cast<u16>( platform::gamepad_button::a );
+    input.process( none(), pads, 0.016f );
+    CHECK( input.clicked( coarse.box() ) );
+    coarse.process();
+    CHECK_FALSE( coarse.editing() );
+}
+
+TEST_CASE_FIXTURE( fixture, "dropdown: キー・ゲームパッドで開くと今の値を選んだ状態で、見える位置にある。箱が下端にあれば上に出す" )
+{
+    ui_root root( text );
+    const ui_layer layer = root.add_layer( doc, input, { .default_focus = true } );
+    std::vector<std::string> names;
+    for( int i = 0; i < 40; ++i )
+    {
+        names.push_back( std::string( "項目" ) + std::to_string( i ) );
+    }
+    layout_style place;
+    place.position = position::absolute;
+    place.inset.top = 560.0f;
+    place.width = length::px( 100.0f );
+    dropdown d( doc, input, root, doc.root(), names, place );
+    d.set_selected( 30 );
+    lay_out();
+    platform::gamepad_states pads{};
+    pads[ 0 ].connected = true;
+    const auto step = [ & ]( const platform::input_state& state ) {
+        root.begin_frame( state, pads, 0.016f );
+        input.process( root.input( layer ), root.gamepads( layer ), 0.016f );
+        d.process();
+        lay_out();
+        root.end_frame( glm::vec2( 800.0f, 600.0f ), 1.0f );
+    };
+    const auto press = [ & ]( platform::gamepad_button b ) {
+        pads[ 0 ].buttons = pads[ 0 ].pressed_buttons = static_cast<u16>( b );
+        step( none() );
+        pads[ 0 ].buttons = pads[ 0 ].pressed_buttons = 0;
+        step( none() );
+    };
+    const auto shown = [ & ] {
+        const rect row = root.popup_document().bounds( d.menu().row( 0, static_cast<std::size_t>( d.menu().active( 0 ) ) ) );
+        const rect view = root.popup_document().content_bounds( d.menu().panel( 0 ) );
+        return row.min.y >= view.min.y - 0.5f && row.max.y <= view.max.y + 0.5f;
+    };
+
+    input.set_focus( d.box(), input_source::gamepad );
+    press( platform::gamepad_button::a );
+    REQUIRE( d.menu().is_open() );
+    CHECK( d.menu().active( 0 ) == 30 );
+    CHECK( shown() );
+
+    // 左スティックでも動く。端で回ったら、その行までずらす
+    pads[ 0 ].left_stick = glm::vec2( 0.0f, -1.0f );
+    step( none() );
+    CHECK( d.menu().active( 0 ) == 31 );
+    pads[ 0 ].left_stick = glm::vec2( 0.0f );
+    step( none() );
+    step( key( platform::key::home ) );
+    CHECK( d.menu().active( 0 ) == 0 );
+    CHECK( shown() );
+    step( key( platform::key::end ) );
+    CHECK( d.menu().active( 0 ) == 39 );
+    CHECK( shown() );
+    press( platform::gamepad_button::a );
+    CHECK_FALSE( d.menu().is_open() );
+    CHECK( d.selected() == 39 );
+    CHECK( input.focused( d.box() ) );
+
+    // 短い一覧は dropdown に重ならず上に出る。マウスで開いたら、どれも選んだ状態にしない
+    d.set_items( { "a", "b", "c" } );
+    d.set_selected( 1 );
+    step( click_at( center( d.box() ) ) );
+    REQUIRE( d.menu().is_open() );
+    CHECK( d.menu().active( 0 ) == -1 );
+    CHECK( root.popup_document().bounds( d.menu().panel( 0 ) ).max.y <= doc.bounds( d.box() ).min.y + 0.5f );
 }

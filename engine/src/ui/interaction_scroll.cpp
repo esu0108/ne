@@ -10,6 +10,15 @@ namespace ne::ui::detail
 {
     using platform::mouse_button;
 
+    namespace
+    {
+        // 1 画面分の長さ(論理ピクセル)。前の画面と少し重ねて 90%
+        float page_length( const rect& view, int axis, float scale ) noexcept
+        {
+            return std::max( ( view.max[ axis ] - view.min[ axis ] ) / scale * 0.9f, 1.0f );
+        }
+    }
+
     // --- スクロール ---
 
     // n が見えるよう、スクロールする先祖をずらす(内側から順に)
@@ -58,16 +67,52 @@ namespace ne::ui::detail
             {
                 amount.x = -notches.y;
             }
-            amount *= m_settings.wheel_step;
-            // 続けて回したら、途中の位置ではなく行き先から足す(速く回すと速く進む)
-            const glm::vec2 from = target( p );
-            const glm::vec2 next = glm::clamp( from + amount, glm::vec2( 0.0f ), range );
-            if( next != from )
+            if( shift_target( p, amount * m_settings.wheel_step ) )
             {
-                to( p, next );
                 return;
             }
             // 端まで来ていれば外側へ回す
+        }
+    }
+
+    // 続けてずらしたら、途中の位置ではなく行き先から足す(速く回すと速く進む)
+    bool scroll_controller::shift_target( node n, glm::vec2 amount )
+    {
+        const glm::vec2 from = target( n );
+        const glm::vec2 next = glm::clamp( from + amount, glm::vec2( 0.0f ), m_doc.scroll_range( n ) );
+        if( next == from )
+        {
+            return false;
+        }
+        to( n, next );
+        return true;
+    }
+
+    bool scroll_controller::scrollable( node n ) const noexcept
+    {
+        return m_doc.layout( n ).overflow.scrolls() && m_doc.scroll_range( n ) != glm::vec2( 0.0f );
+    }
+
+    void scroll_controller::by_amount( node from, glm::vec2 amount )
+    {
+        for( node p = from; p.valid(); p = m_doc.parent( p ) )
+        {
+            if( scrollable( p ) && shift_target( p, amount ) )
+            {
+                return;
+            }
+        }
+    }
+
+    void scroll_controller::by_page( node from, float direction )
+    {
+        const float scale = std::max( m_doc.scale(), 1e-6f );
+        for( node p = from; p.valid(); p = m_doc.parent( p ) )
+        {
+            if( scrollable( p ) && shift_target( p, glm::vec2( 0.0f, direction * page_length( m_doc.content_bounds( p ), 1, scale ) ) ) )
+            {
+                return;
+            }
         }
     }
 
@@ -226,9 +271,7 @@ namespace ne::ui::detail
         {
             return;   // つまみがカーソルに届いた
         }
-        const rect view = m_doc.content_bounds( t.target );
-        const float page = std::max( ( view.max[ axis ] - view.min[ axis ] ) / scale * 0.9f, 1.0f );   // 少し重ねて 90%
-        to[ axis ] = std::clamp( to[ axis ] + t.direction * page, 0.0f, range[ axis ] );
+        to[ axis ] = std::clamp( to[ axis ] + t.direction * page_length( m_doc.content_bounds( t.target ), axis, scale ), 0.0f, range[ axis ] );
         m_scroll.to( t.target, to );
     }
 

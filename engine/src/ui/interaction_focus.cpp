@@ -79,10 +79,9 @@ namespace ne::ui::detail
         }
     }
 
-    // 要素の順(前順)にフォーカスできる要素を集める。display::none の部分木と、大きさの無い要素・見えない要素(visibility)は除く
-    void focus_navigator::collect_focusable( std::vector<node>& out ) const
+    template <class F>
+    void focus_navigator::visit_displayed( F&& visit ) const
     {
-        out.clear();
         std::vector<node> stack{ m_scope.valid() ? m_scope : m_doc.root() };
         while( !stack.empty() )
         {
@@ -92,10 +91,7 @@ namespace ne::ui::detail
             {
                 continue;
             }
-            if( m_doc.visual( n ).focusable && !m_doc.bounds( n ).empty() && m_doc.visible( n ) )
-            {
-                out.push_back( n );
-            }
+            visit( n );
             // 子を逆順に積んで、前から取り出す
             const std::size_t first = stack.size();
             for( node c = m_doc.first_child( n ); c.valid(); c = m_doc.next_sibling( c ) )
@@ -104,6 +100,18 @@ namespace ne::ui::detail
             }
             std::reverse( stack.begin() + static_cast<std::ptrdiff_t>( first ), stack.end() );
         }
+    }
+
+    // 要素の順(前順)にフォーカスできる要素を集める。大きさの無い要素・見えない要素(visibility)は除く
+    void focus_navigator::collect_focusable( std::vector<node>& out ) const
+    {
+        out.clear();
+        visit_displayed( [ & ]( node n ) {
+            if( m_doc.visual( n ).focusable && !m_doc.bounds( n ).empty() && m_doc.visible( n ) )
+            {
+                out.push_back( n );
+            }
+        } );
     }
 
     void focus_navigator::move_in_order( bool backward, input_source source )
@@ -197,6 +205,7 @@ namespace ne::ui::detail
         read_gamepads( gamepads, intent );
         step( intent, delta_time );
         activate( intent );
+        scroll( intent, delta_time );
     }
 
     // 右クリックのメニューのキー(Shift+F10、アプリケーションキー): フォーカスのある要素の左下に出す
@@ -245,9 +254,16 @@ namespace ne::ui::detail
         }
         intent.activate_pressed = input.pressed( key::enter ) || input.pressed( key::space );
         intent.activate_down = input.down( key::enter ) || input.down( key::space );
+        for( const platform::text_event& e : input.text_events )   // 押し続けたときの繰り返しも入っている
+        {
+            if( e.type == platform::text_event::kind::key )
+            {
+                intent.pages += ( e.pressed_key == key::page_down ? 1 : 0 ) - ( e.pressed_key == key::page_up ? 1 : 0 );
+            }
+        }
     }
 
-    // 十字キーとスティック(キーボードの方向が優先)、A で決定、B で戻る
+    // 十字キーと左スティック(キーボードの方向が優先)、A で決定、B で戻る、右スティックでスクロール
     void focus_navigator::read_gamepads( std::span<const platform::gamepad_state> gamepads, navigation_intent& intent ) const
     {
         if( !m_settings.gamepad_navigation && !m_scope.valid() )
@@ -291,6 +307,7 @@ namespace ne::ui::detail
             }
             intent.activate_down |= pad.down( gamepad_button::a );
             intent.cancel |= pad.pressed( gamepad_button::b );
+            intent.scroll += glm::vec2( pad.right_stick.x, -pad.right_stick.y );   // スティックは上が正
         }
     }
 
@@ -340,5 +357,44 @@ namespace ne::ui::detail
         {
             m_sink.emit( event_type::cancel, m_focus, intent.source );
         }
+    }
+
+    void focus_navigator::scroll( const navigation_intent& intent, float delta_time )
+    {
+        if( intent.scroll == glm::vec2( 0.0f ) && intent.pages == 0 )
+        {
+            return;
+        }
+        const node start = scroll_start();
+        if( intent.scroll != glm::vec2( 0.0f ) )
+        {
+            m_scroll.by_amount( start, intent.scroll * ( m_settings.stick_scroll_speed * delta_time ) );
+        }
+        if( intent.pages != 0 )
+        {
+            m_scroll.by_page( start, static_cast<float>( intent.pages ) );
+        }
+    }
+
+    node focus_navigator::scroll_start() const
+    {
+        for( node p = m_focus; p.valid() && m_doc.alive( p ); p = m_doc.parent( p ) )
+        {
+            if( m_scroll.scrollable( p ) )
+            {
+                return p;
+            }
+        }
+        node largest;
+        float largest_area = 0.0f;
+        visit_displayed( [ & ]( node n ) {
+            const glm::vec2 size = m_doc.bounds( n ).size();
+            if( size.x * size.y > largest_area && m_scroll.scrollable( n ) && m_doc.visible( n ) )
+            {
+                largest = n;
+                largest_area = size.x * size.y;
+            }
+        } );
+        return largest;
     }
 }

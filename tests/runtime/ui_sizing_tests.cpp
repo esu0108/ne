@@ -1,5 +1,5 @@
 // 比と割合の書式: aspect-ratio(Flexbox・Grid・absolute)、画像の object-fit / object-position、
-// 位置(left など)と translate の割合、文字の text-overflow: ellipsis。どれも .nss の書き方から並べた結果までを確かめる
+// 画像の角丸、位置(left など)と translate の割合、文字の text-overflow: ellipsis、align-items: baseline。どれも .nss の書き方から並べた結果までを確認する
 
 #include "ne/ui/document.h"
 #include "ne/ui/font.h"
@@ -406,4 +406,130 @@ TEST_CASE_FIXTURE( sizing_fixture, "max-width・min-width: 幅が変わったら
     CHECK( size( grown ) == glm::vec2( 100.0f, 40.0f ) );
     update( 2.0f );
     CHECK( size( limited ) == glm::vec2( 200.0f, 80.0f ) );
+}
+
+// --- 画像の border-radius ---
+
+TEST_CASE_FIXTURE( sizing_fixture, "画像の border-radius: 画像そのものも丸くなり、枠線と余白の分だけ小さい。枠いっぱいでなければ中身の四角で切り抜く" )
+{
+    const node picture = doc.create_image( doc.root(), { .texture = 7, .size = glm::vec2( 100.0f, 50.0f ) } );
+    doc.set_classes( picture, "x" );
+    const auto image_primitive = [ & ]( draw_list& list ) {
+        doc.paint( list );
+        for( const auto& p : list.primitives() )
+        {
+            if( p.kind == shader::ui_kind_image )
+            {
+                return p;
+            }
+        }
+        FAIL( "画像が無い" );
+        return shader::ui_primitive{};
+    };
+    {
+        load( ".x { width: 100px; height: 100px; border-radius: 20px 10px 4px 0; padding: 3px; border: 2px solid #ffffff; }" );
+        draw_list list;
+        const shader::ui_primitive p = image_primitive( list );
+        CHECK( p.radii == glm::vec4( 15.0f, 5.0f, 0.0f, 0.0f ) );
+        CHECK( ( p.clip & 0xFFFFu ) == 0u );   // 切り抜きは要らない
+    }
+    {
+        load( ".x { width: 100px; height: 100px; border-radius: 20px; object-fit: contain; }" );
+        draw_list list;
+        const shader::ui_primitive p = image_primitive( list );
+        CHECK( p.radii == glm::vec4( 0.0f ) );
+        CHECK( ( p.clip & 0xFFFFu ) != 0u );
+    }
+    {
+        load( ".x { width: 100px; height: 100px; border-radius: 20px; object-fit: cover; }" );
+        draw_list list;
+        CHECK( image_primitive( list ).radii == glm::vec4( 20.0f ) );
+    }
+}
+
+// --- align-items: baseline ---
+
+TEST_CASE_FIXTURE( sizing_fixture, "align-items: baseline: 大きさ・余白・入れ子の違う文字の下が揃い、行の高さは揃えた分だけ広がる" )
+{
+    use_font();
+    const node row = doc.create( doc.root(), "row" );
+    const node big = doc.create_text( row, "1,200" );
+    const node small_text = doc.create_text( row, "人" );
+    const node box = doc.create( row, "box" );   // 中の 2 行目ではなく、最初の行に揃える
+    const node inner = doc.create_text( box, "a" );
+    doc.create_text( box, "b" );
+    const node grid = doc.create( row, "grid" );
+    const node in_grid = doc.create_text( grid, "g" );
+    const node block = doc.create( row, "block" );   // 文字の無い要素は下端
+    doc.set_classes( big, "big" );
+    doc.set_classes( small_text, "small" );
+    const std::string sheet_text = ".row { flex-direction: row; align-items: baseline; font-size: 12px; } .big { font-size: 40px; } .small { margin-top: 9px; } "
+                                   ".box { flex-direction: column; padding: 5px; border: 2px solid #ffffff; } .grid { display: grid; padding-top: 30px; } "
+                                   ".block { width: 10px; height: 14px; }";
+    load( sheet_text );
+    const auto base = [ & ]( node n ) { return at( n ).y + doc.text_layout_of( n )->lines()[ 0 ].baseline; };
+    for( const float scale : { 1.0f, 1.5f } )
+    {
+        CAPTURE( scale );
+        update( scale );
+        const float line = base( big );
+        CHECK( base( small_text ) == doctest::Approx( line ) );
+        CHECK( base( inner ) == doctest::Approx( line ) );
+        CHECK( base( in_grid ) == doctest::Approx( line ) );
+        CHECK( doc.bounds( block ).max.y == doctest::Approx( line ) );
+        // 行の高さ: 上に一番出る子の上端から、下に一番出る子の下端まで
+        const float bottom = std::max( { doc.bounds( big ).max.y, doc.bounds( box ).max.y, doc.bounds( grid ).max.y } );
+        const float top = std::min( { at( big ).y, at( grid ).y, at( box ).y, at( small_text ).y - 9.0f * scale } );
+        CHECK( at( row ).y == doctest::Approx( top ) );
+        CHECK( doc.bounds( row ).max.y == doctest::Approx( bottom ) );
+    }
+
+    // 文字の大きさが変わると揃え直す
+    load( sheet_text + " .small { font-size: 60px; }" );
+    CHECK( base( small_text ) == doctest::Approx( base( big ) ) );
+}
+
+TEST_CASE_FIXTURE( sizing_fixture, "align-self: baseline: 揃えるのは書いた子だけ。折り返した行ごと・逆向きでも揃い、入れ子の行の位置は揃えた線になる" )
+{
+    use_font();
+    const node row = doc.create( doc.root(), "row" );
+    const auto text = [ & ]( node parent, std::string_view classes ) {
+        const node n = doc.create_text( parent, "a" );
+        doc.set_classes( n, classes );
+        return n;
+    };
+    const auto base = [ & ]( node n ) { return at( n ).y + doc.text_layout_of( n )->lines()[ 0 ].baseline; };
+    const node a = text( row, "s10 line" );
+    const node b = text( row, "s30 line" );
+    const node c = text( row, "s20" );
+    const node d = text( row, "s24 line" );
+    const node e = text( row, "s14 line" );
+    const std::string sizes = ".s10 { font-size: 10px; } .s14 { font-size: 14px; } .s20 { font-size: 20px; } .s24 { font-size: 24px; } .s30 { font-size: 30px; } "
+                              ".line { align-self: baseline; width: 40px; } .s20 { width: 40px; } ";
+    for( const char* wrap : { "wrap", "wrap-reverse" } )
+    {
+        CAPTURE( wrap );
+        load( sizes + ".row { width: 130px; flex-wrap: " + wrap + "; align-items: start; }" );
+        CHECK( base( a ) == doctest::Approx( base( b ) ) );
+        CHECK( base( d ) == doctest::Approx( base( e ) ) );
+        CHECK( base( a ) != doctest::Approx( base( d ) ) );
+        CHECK( base( c ) != doctest::Approx( base( b ) ) );
+        CHECK( doc.bounds( row ).contains( at( b ) + 1.0f ) );
+        CHECK( doc.bounds( row ).contains( doc.bounds( b ).max - 1.0f ) );
+        CHECK( doc.bounds( row ).contains( at( d ) + 1.0f ) );
+        CHECK( doc.bounds( row ).contains( doc.bounds( d ).max - 1.0f ) );
+    }
+
+    // 縦の並びでは start と同じ
+    load( sizes + ".row { flex-direction: column; width: 200px; align-items: baseline; }" );
+    CHECK( at( b ).x == at( row ).x );
+    CHECK( at( d ).x == at( row ).x );
+
+    // 入れ子: 中の行が揃えた線に、外の文字を揃える
+    const node outer = doc.create( doc.root(), "outer" );
+    doc.move( row, outer );
+    const node label = text( outer, "s14" );
+    load( sizes + ".outer, .row { flex-direction: row; align-items: baseline; }" );
+    CHECK( base( a ) == doctest::Approx( base( b ) ) );
+    CHECK( base( label ) == doctest::Approx( base( b ) ) );
 }

@@ -1,5 +1,8 @@
 #include "ne/ui/text_field.h"
 
+#include "ne/ui/style_sheet.h"
+#include "ne/ui/widgets.h"
+
 #include <cmath>
 
 namespace ne::ui
@@ -10,6 +13,8 @@ namespace ne::ui
     namespace
     {
         constexpr std::size_t max_undo = 100;
+        constexpr color default_selection = color::rgba( 0x7F5AF080 );
+        constexpr float composition_alpha = 0.8f;   // 変換中の下線の、文字の色に掛ける不透明度
 
         corner_radii scaled_radii( const corner_radii& r, float s ) noexcept
         {
@@ -178,13 +183,33 @@ namespace ne::ui
         box_look.text_input = true;
         box_look.cursor = platform::cursor_shape::text;
         box_look.scrollbar.visible = options.multiline && look.scrollbar.visible;
-        m_box = doc.create( parent, box_layout, box_look );
+        m_doc.add_style_sheet( widgets_style(), style_layer::component );
+        m_box = doc.create( parent, "ne-text-field", box_layout, box_look );
 
         text_content content = options.text;
         content.wrap = options.multiline;
-        layout_style text_layout_style;
-        text_layout_style.flex_shrink = 0.0f;   // 1 行なら枠より長くなってよい(枠の中をスクロールする)
-        m_text_node = doc.create_text( m_box, "", content, text_layout_style );
+        // 文字とプレースホルダーを、グリッドの同じセルに重ねて置く要素
+        layout_style stack_style;
+        stack_style.display = display::grid;
+        stack_style.flex_shrink = 0.0f;   // 1 行なら枠より長くなってよい(枠の中をスクロールする)
+        const node stack = doc.create( m_box, stack_style );
+        const auto create_part = [ & ]( std::string_view class_names, const std::optional<color>& fill ) {
+            layout_style part_style;
+            part_style.grid_column = grid_placement::at( 1 );
+            part_style.grid_row = grid_placement::at( 1 );
+            const node part = doc.create_text( stack, "", content, part_style );
+            doc.set_classes( part, class_names );
+            if( fill )
+            {
+                style_patch written;   // スタイルシートの規則より強いインラインの宣言
+                written.text_color( *fill );
+                doc.set_inline_style( part, written );
+            }
+            return part;
+        };
+        m_text_node = create_part( "ne-text-field-text", options.text_color );
+        m_placeholder = create_part( "ne-text-field-placeholder", options.placeholder_color );
+        set_placeholder( options.placeholder );
         refresh_display();
         m_doc.add_component( *this );
     }
@@ -196,6 +221,23 @@ namespace ne::ui
     }
 
     // --- 状態 ---
+
+    bool text_field::enabled() const noexcept
+    {
+        return m_doc.enabled( m_box );
+    }
+
+    void text_field::set_enabled( bool on )
+    {
+        if( on == enabled() )
+        {
+            return;
+        }
+        m_doc.set_enabled( m_box, on );
+        visual_style& look = m_doc.edit_visual( m_box );
+        look.text_input = on;   // 止めている間は、キーを受け取るフィールドとして扱わない
+        look.cursor = on ? platform::cursor_shape::text : platform::cursor_shape::arrow;
+    }
 
     std::string_view text_field::selected_text() const noexcept
     {
@@ -234,30 +276,14 @@ namespace ne::ui
 
     void text_field::set_placeholder( std::string_view placeholder )
     {
-        m_options.placeholder = placeholder;
-        refresh_display();
+        m_doc.set_text( m_placeholder, placeholder );
     }
 
-    // 表示する文字列(変換中ならキャレットの位置に差し込む。空ならプレースホルダー)
+    // 表示する文字列(変換中ならキャレットの位置に差し込む)。空の間は枠に .empty を付ける(プレースホルダーが出る)
     void text_field::refresh_display()
     {
-        const bool placeholder = m_text.empty() && !m_composition.active() && !m_options.placeholder.empty();
-        if( placeholder != m_showing_placeholder )
-        {
-            text_content content = m_options.text;
-            content.wrap = m_options.multiline;
-            if( placeholder )
-            {
-                content.style.fill = m_options.placeholder_color;
-            }
-            m_doc.set_text_content( m_text_node, content );
-            m_showing_placeholder = placeholder;
-        }
-        if( placeholder )
-        {
-            m_doc.set_text( m_text_node, m_options.placeholder );
-        }
-        else if( m_composition.active() )
+        m_doc.toggle_class( m_box, "empty", m_text.empty() && !m_composition.active() );
+        if( m_composition.active() )
         {
             std::string display = m_text.substr( 0, m_caret );
             display += m_composition.text;
@@ -395,7 +421,7 @@ namespace ne::ui
         {
             m_preferred_x = -1.0f;
         }
-        const text_layout* layout = m_showing_placeholder ? nullptr : m_doc.text_layout_of( m_text_node );
+        const text_layout* layout = m_doc.text_layout_of( m_text_node );
 
         switch( e.pressed_key )
         {
@@ -561,7 +587,7 @@ namespace ne::ui
 
     u32 text_field::position_at( glm::vec2 point ) const noexcept
     {
-        const text_layout* layout = m_showing_placeholder ? nullptr : m_doc.text_layout_of( m_text_node );
+        const text_layout* layout = m_doc.text_layout_of( m_text_node );
         if( !layout )
         {
             return 0;
@@ -622,7 +648,7 @@ namespace ne::ui
     {
         const platform::input_state& input = m_input.frame_input();
         const bool was_focused = m_focused;
-        m_focused = m_input.focused( m_box );
+        m_focused = enabled() && m_input.focused( m_box );
         if( m_focused != was_focused )
         {
             restart_blink();
@@ -715,15 +741,15 @@ namespace ne::ui
         const rect origin_box = m_doc.content_bounds( m_text_node );
         const u32 caret_index = m_composition.active() ? m_caret + m_composition.caret : to_display( m_caret );
 
-        // キャレットの位置(プレースホルダーを出しているときは先頭)
+        // キャレットの位置
         float x = 0.0f;
         float top = 0.0f;
-        float height = m_options.text.size * m_options.text.line_height * scale;
+        const text_content* settings = m_doc.text_settings( m_text_node );
+        float height = settings ? settings->size * settings->line_height * scale : 0.0f;
         if( layout && !layout->lines().empty() )
         {
-            const u32 position = m_showing_placeholder ? 0 : caret_index;
-            const u32 line = layout->line_of( position );
-            x = layout->caret_x( position, line );
+            const u32 line = layout->line_of( caret_index );
+            x = layout->caret_x( caret_index, line );
             top = layout->lines()[ line ].top;
             height = layout->lines()[ line ].height;
         }
@@ -766,7 +792,7 @@ namespace ne::ui
             return;
         }
         const float scale = std::max( m_doc.scale(), 1e-6f );
-        const text_layout* layout = m_showing_placeholder ? nullptr : m_doc.text_layout_of( m_text_node );
+        const text_layout* layout = m_doc.text_layout_of( m_text_node );
         const rect origin_box = m_doc.content_bounds( m_text_node );
         const border_style& border = m_doc.visual( m_box ).background.border;
         const rect outer = m_doc.bounds( m_box );
@@ -804,24 +830,26 @@ namespace ne::ui
 
         if( has_selection() && !m_composition.active() )
         {
+            const color selection = m_options.selection ? *m_options.selection : m_doc.shown_selection_color( m_text_node ).value_or( default_selection );
             for_each_span( to_display( selection_begin() ), to_display( selection_end() ),
-                           [ & ]( const rect& r ) { list.add_box( r, { .fill = m_options.selection } ); } );
+                           [ & ]( const rect& r ) { list.add_box( r, { .fill = selection } ); } );
         }
         if( m_composition.active() )
         {
+            const color underline = m_options.composition ? *m_options.composition : m_doc.shown_text_color( m_text_node ).with_alpha( composition_alpha );
             const u32 begin = m_caret;
             const u32 end = m_caret + static_cast<u32>( m_composition.text.size() );
             for_each_span( begin, end, [ & ]( const rect& r ) {
                 const float thickness = std::max( 1.0f, scale );
                 list.add_box( rect{ glm::vec2( r.min.x, r.max.y - thickness * 2.0f ), glm::vec2( r.max.x, r.max.y - thickness ) },
-                              { .fill = m_options.composition } );
+                              { .fill = underline } );
             } );
             if( m_composition.target_begin < m_composition.target_end )
             {
                 for_each_span( begin + m_composition.target_begin, begin + m_composition.target_end, [ & ]( const rect& r ) {
                     const float thickness = std::max( 2.0f, 2.0f * scale );
                     list.add_box( rect{ glm::vec2( r.min.x, r.max.y - thickness * 1.5f ), glm::vec2( r.max.x, r.max.y - thickness * 0.5f ) },
-                                  { .fill = m_options.composition } );
+                                  { .fill = underline } );
                 } );
             }
         }
@@ -830,7 +858,8 @@ namespace ne::ui
                              std::fmod( m_time - m_blink_start, m_options.blink_interval * 2.0f ) < m_options.blink_interval;
         if( visible )
         {
-            list.add_box( m_caret_rect, { .fill = m_options.caret } );
+            const std::optional<color> written = m_options.caret ? m_options.caret : m_doc.shown_caret_color( m_text_node );
+            list.add_box( m_caret_rect, { .fill = written ? *written : m_doc.shown_text_color( m_text_node ) } );
         }
         list.pop_clip();
         list.pop_transform();

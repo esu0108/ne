@@ -21,11 +21,12 @@ Threads: used on the game thread; the `draw_list` produced by `paint()` is passe
 - [`ne/ui/draw_list.h`](#ne-ui-draw_list-h) — UI draw command list
 - [`ne/ui/font.h`](#ne-ui-font-h) — Font assets (.nfont)
 - [`ne/ui/font_library.h`](#ne-ui-font_library-h) — Font families and languages
-- [`ne/ui/icons.h`](#ne-ui-icons-h) — Built-in line icons
+- [`ne/ui/icons.h`](#ne-ui-icons-h) — Line icons (built-in ones and ones added by the app)
 - [`ne/ui/immediate.h`](#ne-ui-immediate-h) — Immediate-mode UI (for debugging)
 - [`ne/ui/interaction.h`](#ne-ui-interaction-h) — Input to a document and its events
 - [`ne/ui/localization.h`](#ne-ui-localization-h) — Translation of text in .nui
 - [`ne/ui/markup.h`](#ne-ui-markup-h) — Reads element tree files (.nui)
+- [`ne/ui/markup_widgets.h`](#ne-ui-markup_widgets-h) — Connects input widgets written in .nui to variables
 - [`ne/ui/menu_bar.h`](#ne-ui-menu_bar-h) — Menu bars
 - [`ne/ui/plot.h`](#ne-ui-plot-h) — Precomputed min/max levels for long waveforms (for plotting)
 - [`ne/ui/render_feature.h`](#ne-ui-render_feature-h) — The render feature that draws UI (ne.ui)
@@ -132,7 +133,7 @@ if( const auto id = menu.selected() ) { ... }
 - Items: text, shortcut display (dim on the right; display only), disabled, checked (a mark on the left), separators, submenus (nested).
 - Placement: below-right of the open position. If it would go off screen, flips to the opposite side (left/up). If it still does not fit, the height shrinks and it scrolls. Submenus appear to the right of the owner row (left if no room), aligned with the row's top.
 - Mouse: hovering highlights, releasing selects (either left or right button, as on Windows). Submenus open after hovering submenu_delay seconds (immediately on press). Moving to another row moves the highlight immediately, and the submenu closes after submenu_close_delay seconds. While moving diagonally toward an open submenu (within the triangle formed by the previous frame's cursor and the two corners of the submenu's near edge), touching intermediate rows does not switch (safe triangle). If the cursor stops inside the triangle, it switches after submenu_close_delay seconds.
-- Keyboard (innermost menu): ↑↓ cycle, skipping separators and disabled items; Home / End; → opens a submenu and goes to its first item; ← closes the submenu; Enter / Space chooses (opens if a submenu); Esc goes back one level (closes at the outermost). Gamepad: D-pad (repeats when held), A chooses, B goes back. When opened by keyboard (source is keyboard / gamepad), it appears with the first item selected.
+- Keyboard (innermost menu): ↑↓ cycle, skipping separators and disabled items; Home / End; → opens a submenu and goes to its first item; ← closes the submenu; Enter / Space chooses (opens if a submenu); Esc goes back one level (closes at the outermost). Gamepad: D-pad or left stick (repeats when held), A chooses, B goes back. When opened by keyboard (source is keyboard / gamepad), it appears with the first item selected.
 - Closing: choosing, clicking outside (over any UI), Esc. A click outside also reaches the UI below (pressing a button, right-clicking elsewhere to reopen; with context_menu_style::block_outside it only closes). Focus in the UI that opened the menu stays on the original element.
 - Access keys: the F in "&F" in the text (as on Windows; "&&" is a literal &). While open, pressing a letter key chooses the item with that letter (if two or more share it, they are selected in turn). Items without access keys cycle through items sharing the first letter (alphanumerics only). Underlines appear only when opened with keyboard or gamepad (or with set_show_access_keys).
 - Appearance: the built-in style sheet (builtin_style(); added to the widget layer of the popup layer). Applications change it by adding rules for the same classes with ui_root::add_style_sheet() (the application wins at equal specificity). Classes: menu (panel), menu-item (row; submenu if it has a submenu; states :selected (highlight), :disabled, :checked), menu-separator, menu-mark (check mark; drawn in the text color), menu-label, menu-shortcut, menu-arrow (submenu mark; text color). Only position, the opening animation and the scrollbar are written directly. On opening, it expands over open_time seconds from a faint, slightly smaller state.
@@ -183,7 +184,7 @@ Behavior (appearance comes from the built-in style sheet context_menu::builtin_s
 - `float submenu_delay = 0.3f` — Time before a child menu opens (seconds)
 - `float submenu_close_delay = 0.15f` — Delay before closing a submenu after moving to another row (seconds; lingers briefly as on Windows)
 - `float open_time = 0.12f` — Duration of the opening animation (seconds; 0 is instant)
-- `float repeat_delay = 0.35f` — Delay before repeating starts when the gamepad D-pad is held (seconds)
+- `float repeat_delay = 0.35f` — Delay before repeating starts when the gamepad D-pad or left stick is held (seconds)
 - `float repeat_interval = 0.1f` — Interval for advancing to the next item while a key is held (seconds)
 - `bool block_outside = false` — Clicking outside only closes and does not reach elements below
 
@@ -198,6 +199,7 @@ Context menu (shown on ui_root's popup layer)
 - `explicit context_menu( ui_root& root, const context_menu_style& style = {} )` — Creates it with a ui_root
 - `void open( std::vector<menu_item> items, glm::vec2 position, input_source source = input_source::pointer, const rect& avoid = {} )` — position is in physical pixels (origin top-left of the screen). If open, closes and reopens. With avoid, it does not overlap that rectangle (a menu bar item, ...) and goes above it if it does not fit
 - `void open( std::vector<menu_item> items, const event& request )` — Opens the menu (request is an event such as a right click; decides the position)
+- `void set_active_item( u32 item_id )` — Selects the item with this id in the open menu (so a dropdown opened by keyboard starts at the current value). Does nothing if it is absent or disabled
 - `void set_items( std::vector<menu_item> items )` — Replaces contents while open (does nothing if the same; otherwise rebuilds and closes submenus)
 - `void close()` — Closes
 - `bool is_open() const noexcept` — Open
@@ -529,7 +531,7 @@ A tree of UI elements (retained). Computes layout, draws into a draw_list, and h
 - `node create_rich_text( node parent_node, std::string_view markup, const text_content& content = {}, const layout_style& box_style = {} )` — A text element with rich text (the notation of ne/ui/rich_text.h)
 - `node create_image( node parent_node, const image_content& content, const layout_style& box_style = {} )` — Creates an image element
 - `node create_canvas( node parent_node, canvas_painter painter, const layout_style& box_style = {}, const visual_style& paint_style = {} )` — An element whose contents are drawn directly by painter (graphs, ...). Content size is 0, so size is decided by layout
-- `node create_icon( node parent_node, std::string_view name, const layout_style& box_style = {}, const visual_style& paint_style = {} )` — A canvas element that draws a built-in line icon (ne/ui/icons.h). Color is the text color (from ancestors). Size is decided by layout (or a style sheet). No hit testing (the enclosing element is picked)
+- `node create_icon( node parent_node, std::string_view name, const layout_style& box_style = {}, const visual_style& paint_style = {} )` — A canvas element that draws a line icon (ne/ui/icons.h). Color is the text color (from ancestors). Size is decided by layout (or a style sheet). No hit testing (the enclosing element is picked)
 - `void destroy( node n )` — Destroys an element and its descendants
 - `void move( node n, node parent_node, node before = {} )` — Makes it a child of parent. Before before if given, otherwise last
 - `node parent( node n ) const noexcept` — Parent
@@ -542,6 +544,9 @@ A tree of UI elements (retained). Computes layout, draws into a draw_list, and h
 - `const visual_style& visual( node n ) const noexcept` — Visual style
 - `visual_style& edit_visual( node n )` — Edits the visual style
 - `void set_visual( node n, const visual_style& style )` — Replaces the visual style
+- `color shown_text_color( node n ) const noexcept` — Text color in effect for the element (its own or the nearest ancestor's; the drawn color, including animations). If there is none, the text_content color for text elements and white for others
+- `std::optional<color> shown_caret_color( node n ) const noexcept` — Caret color in effect. std::nullopt if there is none or it is auto
+- `std::optional<color> shown_selection_color( node n ) const noexcept` — Selection color in effect. std::nullopt if there is none or it is auto
 - `void set_inline_style( node n, const style_patch& patch )` — Directly written declarations (markup style=""; like CSS inline styles, stronger than rules and weaker than !important rules; !important declarations in patch are stronger than !important rules). An empty patch clears them
 - `void add_style_sheet( const style_sheet& sheet, style_layer layer = style_layer::application )` — Style sheets (ui/style_sheet.h). Owned by the caller (keep alive longer than the document, or remove before destroying). Many can be stacked. Matching rules stack by "layer (component first) → specificity → sheet order → rule order", later ones winning (like CSS @layer, layers beat specificity; !important declarations stack layers in reverse). They stack over C++ styles (edit_*() etc.), followed by set_inline_style(), then !important rules. Keyframes with the same name in a later layer or later sheet win. Adding the same sheet twice keeps one (changing the layer moves it to the later layer)
 - `void remove_style_sheet( const style_sheet& sheet )` — Removes a style sheet
@@ -552,7 +557,7 @@ A tree of UI elements (retained). Computes layout, draws into a draw_list, and h
 - `void remove_class( node n, std::string_view name )` — Removes a class
 - `void toggle_class( node n, std::string_view name, bool on )` — Adds or removes a class
 - `bool has_class( node n, std::string_view name ) const` — Has the class
-- `void set_state( node n, state_flags flags, bool on )` — States (ui::state_bit). hover / pressed / focus / focus_visible are set by ui::interaction
+- `void set_state( node n, state_flags flags, bool on )` — States (ui::state_bit). hover / pressed / focus / focus_visible / focus_within are set by ui::interaction
 - `bool enabled( node n ) const noexcept` — Whether it can be used (state_bit::disabled, :disabled in .nss, is not set)
 - `void set_enabled( node n, bool on )` — Changes whether it can be used (sets or clears state_bit::disabled)
 - `void skip_transitions( node n )` — The next style computation does not transition and jumps to the target values (also stops running ones). When reusing an element for something else (ui::virtual_grid cells, ...), so it does not start moving from the previous thing's colors
@@ -1193,7 +1198,7 @@ Table of font families and languages (decides the fonts used by text elements)
 
 ## `ne/ui/icons.h`
 
-ui::icons: built-in line icons. Thin line icons drawn on a 24×24 grid with 2-wide strokes (round caps and joins). Drawn with draw_list lines and circles, using neither images nor fonts, so they stay crisp at any size or scale.
+ui::icons: line icons (built-in ones and ones the app adds with add_icons()). Thin line icons drawn on a 24×24 grid with 2-wide strokes (round caps and joins). Drawn with draw_list lines and circles, using neither images nor fonts, so they stay crisp at any size or scale.
 
 ```cpp
 .nui:  <box class="button"><icon name="play" class="icon"/><text class="button-label">@card.run</text></box>
@@ -1201,7 +1206,7 @@ C++:   doc.create_icon( parent, "play" );
 .nss:  .icon { width: 16px; height: 16px; }   size is the element's size (fitted to the inner square). Color is the text color (color; inherited from ancestors)
 ```
 
-Shapes are held in a small path notation (the table in icons.cpp): M x y (start), L x y (line), Q cx cy x y (quadratic), Z (close to start), O cx cy r (circle). Adding an icon is one line in the table.
+Shapes are written in a small path notation: M x y (start), L x y (line), Q cx cy x y (quadratic), Z (close to start), O cx cy r (circle).
 
 ### `ne::ui::icon_shape`(struct)
 
@@ -1236,11 +1241,23 @@ Segment kind (line, curve, circle)
 
 - `std::vector<segment> segments` — Segments
 
+### `ne::ui::icon_source`(struct)
+
+```cpp
+struct icon_source
+```
+
+Name and shape of an icon to add
+
+- `std::string_view name` — Name
+- `std::string_view path` — Shape (path notation)
+
 ### Functions, constants, type aliases and macros
 
 - `inline constexpr float icon_grid = 24.0f` — Size of the icon grid (24 × 24)
 - `inline constexpr float icon_stroke_width = 2.0f` — Stroke width on the grid
-- `std::span<const std::string_view> icon_names() noexcept` — List of built-in icon names
+- `void add_icons( std::span<const icon_source> icons )` — Adds icons of the app (names and shapes are copied). They work with <icon name> and create_icon() like the built-in ones. Call it before creating the screens that use them. To show them in the editor's UI preview too, call it where both the game and the editor pass at startup (such as the function that makes app::runtime_desc). Passing an added name again replaces its shape; a name of a built-in icon is logged and not added
+- `std::span<const std::string_view> icon_names() noexcept` — List of icon names (valid until add_icons() is called)
 - `const icon_shape* find_icon( std::string_view name ) noexcept` — Finds the icon with the name (nullptr if none)
 - `icon_shape parse_icon_path( std::string_view path )` — Parses the path notation (on errors, up to what was parsed)
 - `void paint_icon( draw_list& list, const icon_shape& icon, const rect& box, color stroke )` — Draws in the inner (centered) square of box (physical pixels)
@@ -1474,7 +1491,7 @@ Scrollbars: drag the thumb to scroll; pressing the track scrolls by one page (he
 States: state_bit::hover on the hovered element and its ancestors, state_bit::pressed on the pressed element and its ancestors, state_bit::focus on the focused element
 
 ```cpp
-(plus state_bit::focus_visible if moved by keyboard or gamepad) (used by style sheet :hover etc.).
+(plus state_bit::focus_visible if moved by keyboard or gamepad), and state_bit::focus_within to the focused element and its ancestors (used by style sheet :hover etc.).
 ```
 
 Focus: visual_style::focusable elements. Tab / Shift+Tab move in element order; arrow keys, D-pad and left stick
@@ -1483,6 +1500,8 @@ Focus: visual_style::focusable elements. Tab / Shift+Tab move in element order; 
 move to the nearest element in that direction (repeats when held). Enter / Space / A confirm (delivered as a click),
 Esc / B go back (cancelled()). If the destination is inside a scroll area, it scrolls into view.
 ```
+
+Scrolling: the right stick and PageUp / PageDown scroll the scrollable element around the focused element (or, if there is none, the largest one on screen, so long text with nothing to select can be read). At its end, the scrollable element outside it scrolls.
 
 Right-click menu: releasing the right button over the pressed element, or Shift+F10 / the Application key (on the focused element),
 
@@ -1557,8 +1576,9 @@ Input settings
 - `float repeat_delay = 0.35f` — Delay before repeating when a direction or scrollbar track is held (seconds)
 - `float repeat_interval = 0.1f` — Repeat interval while a key is held (seconds)
 - `float stick_threshold = 0.5f` — How far the left stick must be tilted to count as directional input (0–1)
-- `bool keyboard_navigation = true` — Use arrow keys, Tab, Enter, Space, Esc (false if the game uses them)
-- `bool gamepad_navigation = true` — Move focus with the gamepad
+- `float stick_scroll_speed = 1000.0f` — Scroll speed with the right stick fully tilted (logical pixels per second)
+- `bool keyboard_navigation = true` — Use arrow keys, Tab, Enter, Space, Esc, PageUp, PageDown (false if the game uses them)
+- `bool gamepad_navigation = true` — Move focus and scroll with the gamepad
 - `bool context_menu_keys = true` — Show right-click menus with Shift+F10 / the Application key
 
 ### `ne::ui::interaction`(class)
@@ -1662,6 +1682,7 @@ Turns "@key" text elements of a document into current-language text
 ### Functions, constants, type aliases and macros
 
 - `std::optional<std::string_view> localized_key( std::string_view text ) noexcept` — The key if a text element's text is translatable ("@key" with no spaces or newlines, not starting with "@@"). Also used when the editor collects project keys
+- `std::string localized_text( const text_lookup& texts, std::string_view written )` — Turns written text ("@key", "@@…", plain text) into the text to show (keys not in the table stay as written)
 
 <a id="ne-ui-markup-h"></a>
 
@@ -1676,7 +1697,7 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
     <text class="title">Inventory</text>              text (spaces and newlines collapse to one space unless white-space is pre-line etc.; &lt; &gt; &amp; &quot; &#10; (newline))
     <box id="close" class="control close">×</box>  text written directly inside a box becomes a classless text element
   </box>
-  <slot id="search" class="search-slot"/>          container where the app places C++ widgets (text_field, virtual_grid, canvas)
+  <slot id="search" class="search-slot"/>          container where the app places C++ widgets (virtual_grid, canvas, ...)
   <rich id="description"><b>Description</b></rich>   rich text (ne/ui/rich_text.h; contents passed as is; &#10; is a newline)
   <image id="coin" image="coin"/>                   image (a name registered with document::set_inline_image)
   <image src="textures/coin.png"/>                  image (path from assets/; loaded by app::ui_images)
@@ -1688,6 +1709,16 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
                                                     enables hit testing; "@key" is translated by document_localizer)
 </panel>
 
+<!-- input widgets (the same as ne/ui/widgets.h; created and connected by ui::markup_widgets, or app::ui_screen::edit() for a game's screen UI) -->
+<checkbox id="shadow" value="true">Cast shadows</checkbox>
+<slider id="volume" min="0" max="100" step="5"/>              key-step can also be written (meanings in slider_options; number-field takes the same four)
+<number-field id="speed" min="0" decimals="1" label="Speed"/>  integer (integers only) can also be written
+<text-field id="name" placeholder="Name" max-length="16"/>    multiline can also be written
+<progress-bar id="loading" value="0.5"/>
+<dropdown id="mode"><option value="window">Window</option><option value="full">Full screen</option></dropdown>
+<radio-group id="quality"><option>Low</option><option>High</option></radio-group>
+<tabs id="pages"><page label="Screen">…</page><page label="Sound">…</page></tabs>
+
 <stylesheet src="inventory.nss"/>                  style sheet to use (top level only; path relative to this .nui; markup::stylesheets();
                                                     the caller reads it and adds it to the document; the editor preview applies the same)
 <template name="card">                             template (top level only; instantiate_template creates any number)
@@ -1695,7 +1726,14 @@ ui::markup: reads a file describing an element tree (.nui) and creates elements 
 </template>
 ```
 
-Attributes are id, class, style, lang, tooltip, image and src (image only), name (template and icon only), src (stylesheet too). Values are "…", '…', or text up to whitespace. Errors log "file:line: reason" and skip only that element (or that attribute). ids are looked up within the unit created (one instantiate / instantiate_template); writing the same id twice in one unit is an error.
+Conventions for widgets:
+
+- value is the initial value (also shown in the editor preview). For option and page, value is the value when selected; if omitted, it is the index (starting from "0")
+- class, style and so on apply to the widget's outermost element (.ne-slider and so on). They can also be written on option and page (no effect on a dropdown's option)
+- text-field has no built-in box look, so write it in a class or style (the others have one)
+- option works only inside dropdown and radio-group, and page only inside tabs (elsewhere they are tags with unknown names)
+
+Attributes are id, class, style, lang, tooltip, image and src (image only), name (template and icon only), src (stylesheet too), and the widget attributes above. Values are "…", '…', or text up to whitespace. Errors log "file:line: reason" and skip only that element (or that attribute). ids are looked up within the unit created (one instantiate / instantiate_template); writing the same id twice in one unit is an error.
 
 ### `ne::ui::markup_kind`(enum)
 
@@ -1711,6 +1749,53 @@ Element kind (box, text, image, ...)
 - `image` — An image element
 - `slot` — Container where the app places widgets (same element as box)
 - `icon` — Line icon (document::create_icon)
+- `widget` — Input widget (markup_element::widget)
+- `option` — Choice of a dropdown or radio-group
+- `page` — Page of tabs
+
+### `ne::ui::widget_type`(enum)
+
+```cpp
+enum class widget_type : u8
+```
+
+Widget kind
+
+- `checkbox`, `slider`, `number_field`, `text_field`, `progress_bar`, `dropdown`, `radio_group`, `tabs`
+
+### `ne::ui::markup_widget`(struct)
+
+```cpp
+struct markup_widget
+```
+
+Widget settings (anything not written keeps the default of the widget's options)
+
+- `widget_type type = widget_type::checkbox` — Kind
+- `std::optional<double> min` — Minimum
+- `std::optional<double> max` — Maximum
+- `std::optional<double> step` — Step
+- `std::optional<double> key_step` — Amount per keyboard or gamepad press
+- `std::optional<int> decimals` — Number of decimal places shown
+- `bool integer = false` — Integers only
+- `bool multiline = false` — Multiple lines
+- `u32 max_length = 0` — Maximum number of characters (0 for none)
+- `std::string placeholder` — Text shown faintly while empty
+
+### `ne::ui::markup_content`(enum)
+
+```cpp
+enum class markup_content : u8
+```
+
+What a tag may contain (the same name can differ by parent: option holds text only inside dropdown and radio-group)
+
+- `elements` — Any elements
+- `text` — Text up to the closing tag
+- `parts` — Only a certain tag (a dropdown's option, and so on)
+- `none` — Nothing
+
+- `markup_content markup_content_of( std::string_view tag, std::string_view parent_tag ) noexcept` — What tag may contain when written inside parent_tag (empty at the top level)
 
 ### `ne::ui::markup_element`(struct)
 
@@ -1725,7 +1810,7 @@ One .nui element
 - `std::string id` — id
 - `std::string classes` — Space-separated classes (for unknown tag names, the name comes first)
 - `style_patch style` — style attribute (applied with document::set_inline_style)
-- `std::string text` — Contents for text / rich (runs of spaces and newlines collapsed to one space)
+- `std::string text` — Contents for text / rich / checkbox / option (runs of spaces and newlines collapsed to one space)
 - `std::string raw_text` — Contents for text / rich as written (used when white-space keeps spaces or newlines)
 - `std::string image` — image name (a name registered with document::set_inline_image)
 - `std::string source` — image src (path from assets/; the loader set_inline_image()s it under the same name)
@@ -1733,6 +1818,9 @@ One .nui element
 - `std::string icon` — Icon name (icon attribute)
 - `std::string language` — Language (lang attribute; BCP 47)
 - `std::string tooltip` — Tooltip text (tooltip attribute)
+- `markup_widget widget` — Settings when kind is widget
+- `std::string label` — Heading of number-field and page (label attribute)
+- `std::optional<std::string> value` — Initial value of a widget, value of option and page (value attribute)
 - `u32 line = 0` — Line in the file
 - `std::vector<u32> children` — Child elements (indices into markup::elements())
 
@@ -1745,7 +1833,7 @@ class markup_instance
 Created elements (one instantiate's worth). The document owns the elements; this holds only the id lookup table
 
 - `node find( std::string_view id ) const noexcept` — The element with id (an invalid handle if none)
-- `node node_of( u32 element ) const noexcept` — Created element from an element index (markup::elements()), and index from a created element (links the editor's element tree and preview)
+- `node node_of( u32 element ) const noexcept` — Created element from an element index (markup::elements()), and index from a created element (links the editor's element tree and preview). For a dropdown's option, returns the dropdown's element
 - `std::optional<u32> element_of( node n ) const noexcept` — Element index (nullopt if not a created element)
 - `std::span<const node> roots() const noexcept` — Root element
 - `node root() const noexcept` — First root element
@@ -1760,8 +1848,8 @@ class markup
 
 A parsed .nui (element tree definition)
 
-- `markup_instance instantiate( document& doc, node parent ) const` — Creates the top-level elements (excluding templates) as children of parent
-- `markup_instance instantiate_template( std::string_view name, document& doc, node parent ) const` — Creates a template's contents as children of parent (logs and returns empty for unknown names)
+- `markup_instance instantiate( document& doc, node parent, markup_widgets* widgets = nullptr ) const` — Creates the top-level elements (excluding templates) as children of parent. Widgets are created in widgets (without it, they are logged and become empty elements)
+- `markup_instance instantiate_template( std::string_view name, document& doc, node parent, markup_widgets* widgets = nullptr ) const` — Creates a template's contents as children of parent (logs and returns empty for unknown names)
 - `bool has_template( std::string_view name ) const noexcept` — The template exists
 - `std::span<const markup_element> elements() const noexcept` — Elements
 - `std::span<const u32> roots() const noexcept` — Root element indices
@@ -1809,6 +1897,67 @@ Whether errors are also logged (always put in messages; not logged when the edit
 
 - `markup_parse_result parse_markup( std::string_view text, std::string_view file_name = "<markup>", markup_log log = markup_log::warnings )` — Reads .nui text
 - `std::string resolve_stylesheet( std::string_view markup_name, std::string_view src )` — File name a <stylesheet src> points to: resolved relative to the .nui name (asset source file name, ...; '/' separators). "ui/main.nui" and "main.nss" give "ui/main.nss"; "../style/a.nss" gives "style/a.nss"
+
+<a id="ne-ui-markup_widgets-h"></a>
+
+## `ne/ui/markup_widgets.h`
+
+ui::markup_widgets: creates and owns the input widgets written in .nui (<slider> and so on; see ne/ui/markup.h for the notation) and connects them to the app's variables.
+
+```cpp
+ui::markup_widgets widgets( doc, input, popups, { .board = &clipboard, .texts = &strings } );
+ui::markup_instance view = file.instantiate( doc, parent, &widgets );
+// every frame (app::ui_screen does this for a game's screen UI)
+input.process( … );
+widgets.process();
+if( widgets.edit( view.find( "volume" ), settings.volume ) ) { … }   // writes the variable and returns true if a person changed it; otherwise shows the variable's value
+doc.update( … );
+```
+
+- Call edit() every frame. A value changed by a person is kept until edit() reads it (it is not lost even if edit() is not called in the frame it changed)
+- Variable types: checkbox takes bool; slider, number-field and progress-bar take numbers (progress-bar only shows it, 0–1); text-field takes std::string; dropdown, radio-group and tabs take the value of option / page (std::string, or a number or enum if the values are numbers; an omitted value is the index). If no choice has the variable's value, none looks selected (tabs stay as they are)
+- To connect an integer variable, write an integer step on slider and integer on number-field (otherwise fractional steps are rounded away in the variable and the value does not advance)
+- If the element is missing or the widget and the variable type do not match, it logs once and returns false
+- Destroying the elements (markup_instance::destroy() and so on) also removes the widgets in the next process()
+- With texts, "@key" in choices is translated and rewritten in process() when the table changes (document_localizer translates text elements)
+
+### `ne::ui::widget_option`(struct)
+
+```cpp
+struct widget_option
+```
+
+A dropdown choice
+
+- `std::string value` — Value when selected
+- `std::string label` — Text shown ("@key" is allowed)
+
+### `ne::ui::markup_widgets_options`(struct)
+
+```cpp
+struct markup_widgets_options
+```
+
+Settings of markup_widgets
+
+- `clipboard* board = nullptr` — Copy and paste for input fields (disabled if nullptr)
+- `const text_lookup* texts = nullptr` — Table that translates "@key" in choices (left as written if nullptr)
+
+### `ne::ui::markup_widgets`(class)
+
+```cpp
+class markup_widgets final : non_copyable
+```
+
+Owns the widgets written in .nui
+
+- `markup_widgets( document& doc, interaction& input, ui_root& popups, const markup_widgets_options& options = {} )` — Everything passed must outlive this
+- `void process()` — Reads input (after interaction::process())
+- `void clear()` — Removes everything (including the created elements)
+- `template <widget_variable T> bool edit( node n, T& variable, std::string_view name = {} )` — Connects a widget and a variable (name is used in the log)
+- `template <class Widget> Widget* find( node n ) const noexcept` — The element's widget (ui::slider and so on; nullptr if there is none or the type differs)
+- `void set_enabled( node n, bool on )` — Whether it can be used (:disabled)
+- `void set_options( node n, std::vector<widget_option> options )` — Replaces a dropdown's choices (for lists only known at run time, such as screen resolutions). Reloading the .nui restores the choices written in it
 
 <a id="ne-ui-menu_bar-h"></a>
 
@@ -2410,6 +2559,7 @@ Cross axis alignment (align_items, align_self)
 - `center` — Center
 - `end` — Pack to end
 - `stretch` — If the cross axis size is auto, stretches to the full line height (width)
+- `baseline` — Aligns the baselines (text bottoms) of the first lines of children in a row. Children without text align at their bottom edge. Only for Flexbox rows (same as start for columns and Grid)
 
 ### `ne::ui::grid_size`(struct)
 
@@ -2725,6 +2875,16 @@ How an image fits its box (CSS object-fit) when their aspect ratios differ
 - `none` — Original size
 - `scale_down` — The smaller of none and contain
 
+### `ne::ui::auto_color`(struct)
+
+```cpp
+struct auto_color
+```
+
+A color or auto (the value of caret-color and selection-color)
+
+- `std::optional<color> fixed` — The color (auto if none)
+
 ### `ne::ui::visual_style`(struct)
 
 ```cpp
@@ -2741,6 +2901,8 @@ Visual style (background, shadow, transform, opacity, cursor, ...)
 - `int z_index = 0` — Draw order (CSS z-index; larger is in front; element order if equal). Compared only among children of the same parent, and hit testing uses the same order. Unlike CSS, every element is a stacking context and position is not required: children never go past their parent's siblings
 - `float opacity = 1.0f` — Also applies to children (multiplied into color opacity per element; overlaps are not composited as a group). An element at 0 is still hit-tested, as in CSS (use visible or hit_testable to exclude it)
 - `std::optional<color> text_color` — Text color. Inherited by descendant text elements (from the nearest ancestor; the text_content color if none)
+- `std::optional<auto_color> caret_color` — Caret color of text fields (CSS caret-color). If none, from the nearest ancestor. The text color if none is found or it is auto
+- `std::optional<auto_color> selection_color` — Selection color of text fields. If none, from the nearest ancestor. The text_field default if none is found or it is auto
 - `bool hit_testable = true` — Can be picked by hit testing (children are still picked even if false)
 - `bool focusable = false` — Selectable with keyboard and gamepad (ui::interaction; pressing moves focus)
 - `bool text_input = false` — Text input field (while focused, arrow keys, Enter and Space are not used for focus movement or confirmation)
@@ -2807,10 +2969,10 @@ Contents of an image element
 
 ui::style_sheet: named style rules (a subset of CSS classes and states).
 
-- Elements get class names (document::add_class(), ...) and states (hovered, pressed, focused, selected, ...). hover / pressed / focus / focus-visible are set by ui::interaction; selected / disabled / checked etc. are set by the game.
-- A rule is a "selector" plus a "style patch" (style_patch; overrides only written fields). Selectors: `.card`, `.card.big:hover`, `.panel:focus-visible`, `:disabled`, `.button:hover .label` (ancestor condition; space-separated), `.list > .row` (direct parent condition; separated by >), `.row:not( .selected )` / `:not( :hover, .a )` (one .class or :state each), `:enabled` (= :not( :disabled )). Types, #id, attributes, siblings (+ ~), pseudo-elements, :first-child etc. are not supported (reported).
+- Elements get class names (document::add_class(), ...) and states (hovered, pressed, focused, selected, ...). hover / pressed / focus / focus-visible / focus-within are set by ui::interaction; selected / disabled / checked etc. are set by the game.
+- A rule is a "selector" plus a "style patch" (style_patch; overrides only written fields). Selectors: `.card`, `.card.big:hover`, `.panel:focus-visible`, `:disabled`, `.button:hover .label` (ancestor condition; space-separated), `.list > .row` (direct parent condition; separated by >), `.row:not( .selected )` / `:not( :hover, .a )` (one .class or :state each), `:enabled` (= :not( :disabled )), position among the parent's children (`:first-child`, `:last-child`, `:only-child`, `:nth-child( 2n + 1 )`, `:nth-last-child( odd )`; as in CSS, hidden elements are counted too). Types, #id, attributes, siblings (+ ~), pseudo-elements etc. are not supported (reported).
 - Element style (same cascade order as CSS): starts from the style written in C++ (document::create / edit_layout / edit_visual / set_text_content; like browser defaults), with inherited text fields taken from the parent (except fields set in C++ to non-default values). Matching rules stack by "layer (style_layer; widget < application) → specificity (count of classes and states) → sheet order → rule order" (later wins), then inline style (markup style="" = document::set_inline_style), then !important declarations with layers reversed (inline !important last).
-- Inherited are the text fields (font-size, line-height, text-align, white-space, font-weight, font-style, letter-spacing, font-family, text-outline, text-glow), text color, cursor and visibility. Text fields can be written on non-text elements and are inherited by descendant text elements. text-decoration is not inherited.
+- Inherited are the text fields (font-size, line-height, text-align, white-space, font-weight, font-style, letter-spacing, font-family, text-outline, text-glow), text color, caret and selection colors, cursor and visibility. Text fields can be written on non-text elements and are inherited by descendant text elements. text-decoration is not inherited.
 
 Files (.nss; parse_style_sheet()). Notation CSS allows is read with CSS meaning wherever possible. Things CSS allows but nss does not support are reported separately from errors as "valid CSS but not supported by nss: …" (unsupported_prefix).
 
@@ -2827,7 +2989,7 @@ and translate. min / max between two values with percentages, and min / max with
 Properties:
 Layout: display (flex / grid / none), position (static / relative / absolute), flex-direction, flex-wrap, flex-flow, flex
 (none / auto / grow [shrink] [basis]; with one number, basis is 0), flex-grow, flex-shrink, flex-basis, justify-content, align-items,
-align-self, align-content, justify-items, justify-self, place-items / place-content / place-self (vertical [horizontal]), overflow, overflow-x, overflow-y
+align-self (these two also take baseline: aligns the text bottoms of children in a row), align-content, justify-items, justify-self, place-items / place-content / place-self (vertical [horizontal]), overflow, overflow-x, overflow-y
 (visible / hidden / scroll / auto; auto is the same as scroll: scrollbars are drawn only when overflowing; overflow takes 1–2 values: horizontal vertical), scrollbar-gutter (auto / stable),
 width, height (auto / 12px / 50% / fit-content / min-content / max-content), min-width, min-height (auto / 12px / 50%), max-width, max-height (none / auto / length),
 aspect-ratio (auto / 16 / 9 / 1.5; width ÷ height; see layout_style::aspect_ratio in style.h),
@@ -2842,13 +3004,14 @@ conic-gradient( [from angle] [at position], … ), and the repeating- forms that
 background-position (same syntax as object-position; top left by default), background-repeat (repeat / repeat-x / repeat-y / no-repeat; 1–2 values),
 border-image (url( path ) slice [fill] [/ width] [repeat]), border-image-source, border-image-slice (1–4 image pixel counts or percentages, and fill),
 border-image-width (1–4 lengths or multiples of border-width), border-image-repeat (stretch / repeat / round; 1–2 values),
-url( path ) is a path from assets/ (loaded by the caller: app::ui_images; names registered in C++ also work), border-radius (1–4 values),
+url( path ) is a path from assets/ (loaded by the caller: app::ui_images; names registered in C++ also work), border-radius (1–4 values; for image elements, also rounds the image),
 border, border-top etc. (width, style and color in any order; any may be omitted; width is a length or thin / medium / thick; style solid,
 none / hidden give width 0, dashed etc. draw as solid; writing a width without a style gives solid (nss only; CSS draws nothing),
 omitting color leaves the color unchanged), border-width, border-color, border-style (1–4 values), border-top-width etc. (per side),
 box-shadow (none / [inset] x y [blur [spread]] color; color may come first or last; list several with commas, earlier ones in front; inset draws inside the border),
 backdrop-filter (none / blur( length ) brightness( factor ) saturate( factor ) grayscale( 0–1 ) separated by spaces; changes what is seen behind; screen UI only; see visual_style::backdrop in style.h),
-opacity (number or percentage), z-index (auto / integer; draw order among siblings; see visual_style::z_index in style.h), visibility (visible / hidden / collapse), color, cursor (default / auto / pointer / text / move / *-resize /
+opacity (number or percentage), z-index (auto / integer; draw order among siblings; see visual_style::z_index in style.h), visibility (visible / hidden / collapse), color,
+caret-color (auto / color; caret of text fields; auto is the text color), selection-color (auto / color; selection of text fields; nss only), cursor (default / auto / pointer / text / move / *-resize /
 not-allowed / none), pointer-events (auto / none), focusable, draggable (true / false; nss only),
 object-fit (fill / contain / cover / none / scale-down), object-position (length, percentage or left / center / right and top / center / bottom;
 1–2 values), transform (none / translate( x[, y] ) translateX( x ) translateY( y ) scale( s[, sy] ) scaleX( s ) scaleY( s ) rotate( angle ), space-separated;
@@ -2981,6 +3144,8 @@ Style property (properties rules can write)
 - `opacity` — opacity
 - `z_index` — z-index
 - `text_color` — color
+- `caret_color` — caret-color
+- `selection_color` — selection-color
 - `hit_testable` — Hit testing (hit-testable)
 - `focusable` — Focusable (focusable)
 - `draggable` — Draggable (draggable)
@@ -3122,7 +3287,7 @@ Style patch (overrides only written fields). Written as a chain like sheet.rule(
 - `const style_property_set& properties() const noexcept` — The set of written properties
 - `bool empty() const noexcept` — Nothing written
 - `style_patch& reset( const style_property_set& which )` — Sets which properties to their defaults (the values when layout_style, visual_style and text_content are constructed) (CSS initial)
-- `style_patch& inherit( const style_property_set& which )` — Sets which properties to the parent's computed value (CSS inherit; copied from style_context's parent when stacking; the default if there is no parent). Text color, cursor and visibility become "none" (use the ancestor's)
+- `style_patch& inherit( const style_property_set& which )` — Sets which properties to the parent's computed value (CSS inherit; copied from style_context's parent when stacking; the default if there is no parent). Text color, caret and selection colors, cursor and visibility become "none" (use the ancestor's)
 - `const style_property_set& inherited_properties() const noexcept` — Properties written as inherit
 - `bool inherits_from_parent() const noexcept` — A non-inherited property was written as inherit (recomputed when the parent's style changes)
 - `void append_images( std::vector<image_name>& out ) const` — Appends the image names written (background-image and border-image-source) to out
@@ -3164,6 +3329,31 @@ One keyframe (position and style)
 - `std::size_t size() const noexcept` — Number of keyframes
 - `const frame& operator[]( std::size_t i ) const noexcept` — The i-th keyframe (in offset order)
 
+### `ne::ui::child_order`(struct)
+
+```cpp
+struct child_order
+```
+
+Condition on the position among the parent's children (:first-child, :nth-child(), ...): the step × n + offset th child (n is 0 or more; numbers start at 1)
+
+#### `origin`(enum)
+
+```cpp
+enum class origin : u8
+```
+
+Where counting starts
+
+- `first` — Counts from the first child
+- `last` — Counts from the last child
+- `only` — The only child (step and offset are not used)
+
+- `origin from = origin::first` — The end counting starts from
+- `int step = 0` — Interval
+- `int offset = 1` — Starting number
+- `bool matches( u32 number, u32 count ) const noexcept` — Whether the position matches. number is 1 for the first child, count is the number of children
+
 ### `ne::ui::selector`(struct)
 
 ```cpp
@@ -3184,10 +3374,13 @@ One part of a selector (classes and states)
 - `state_flags states = 0` — State
 - `std::vector<u32> excluded_classes` — Classes written as :not( .a ) (none of them may be present)
 - `state_flags excluded_states = 0` — States in :not( :hover ) and :enabled (none of them present)
+- `std::vector<child_order> orders` — Position conditions (all must match)
+- `std::vector<child_order> excluded_orders` — Position conditions in :not( :first-child ) etc. (none may match)
+- `bool ordered() const noexcept` — Has position conditions
 - `bool direct = false` — Is the direct parent of the element of the part to the right (separated by >). If false, any ancestor
 
 - `std::vector<part> parts` — Parts (ancestors on the left)
-- `u32 specificity = 0` — Total count of classes and states (:not() counts the one inside, :enabled counts 1)
+- `u32 specificity = 0` — Total count of classes, states and position conditions (:not() counts the one inside, :enabled counts 1)
 
 ### `ne::ui::style_dependencies`(struct)
 
@@ -3202,6 +3395,8 @@ Which states and classes of elements the rule selectors depend on. When states o
 - `state_flags ancestor_states = 0` — States in ancestor conditions further left (descendants' styles change)
 - `std::vector<u32> ancestor_classes` — Classes in ancestor conditions (in index order; descendants' styles change when they change)
 - `bool ancestor_conditions = false` — There are rules with ancestor conditions (matches change when the parent changes)
+- `bool target_orders = false` — The target's conditions include positions (when the order of children changes, the styles of that parent's children change)
+- `bool ancestor_orders = false` — Ancestor conditions include positions (when the order of children changes, the styles of that parent's descendants change)
 - `void add( const selector& s )` — Adds a selector
 - `bool has_ancestor_class( u32 id ) const noexcept` — The class appears in ancestor conditions
 
@@ -3326,7 +3521,8 @@ Style sheet parsed from a string (widgets keep their built-in appearance in a fu
 - `inline constexpr state_flags disabled = 1u << 6` — Paused
 - `inline constexpr state_flags invalid = 1u << 7` — The value is invalid
 - `constexpr state_flags custom( u32 index ) noexcept` — States free for the game to use (:state0 – :state7 in selectors)
-- `std::optional<state_flags> state_from_name( std::string_view name ) noexcept` — Selector state names (hover, pressed / active, focus, focus-visible, selected, checked, disabled, invalid, state0–7)
+- `inline constexpr state_flags focus_within = 1u << 16` — It or a descendant has focus
+- `std::optional<state_flags> state_from_name( std::string_view name ) noexcept` — Selector state names (hover, pressed / active, focus, focus-visible, focus-within, selected, checked, disabled, invalid, state0–7)
 - `u32 class_id( std::string_view name )` — Turns a class name into an index (process-wide; the same name gets the same index; any thread)
 - `std::string class_name( u32 id )` — Looks up a class name from its index
 - `inline constexpr std::size_t style_property_count = static_cast<std::size_t>( style_property::count )` — Number of properties
@@ -3337,7 +3533,7 @@ Style sheet parsed from a string (widgets keep their built-in appearance in a fu
 - `constexpr bool is_animatable_layout( style_property p ) noexcept` — Layout properties transitions can animate (re-laid out every frame while moving)
 - `constexpr bool is_animatable( style_property p ) noexcept` — Whether the property can be animated by transitions. width and height also move to and from auto, content sizes and percentages: the target layout is computed once at the start, the size moves to the size measured there (px), and on arrival becomes the written value (changes to the contents or screen size on the way are caught up on arrival). Other sizes, padding, margins and positions move only between numbers (px and percentages); to and from auto, none, min() etc. they change at once
 - `constexpr bool is_keyframe_animatable( style_property p ) noexcept` — Properties keyframe animations can animate (same as transitions, except those that affect layout, such as border width and sizes)
-- `constexpr bool is_inherited( style_property p ) noexcept` — Properties inherited in CSS (the parent's value if not written). Text properties are copied from the parent's text_content during style computation. For text color, cursor and visibility, "none" (std::nullopt) uses the ancestor's (ancestors are walked when drawing and hit testing)
+- `constexpr bool is_inherited( style_property p ) noexcept` — Properties inherited in CSS (the parent's value if not written). Text properties are copied from the parent's text_content during style computation. For text color, caret and selection colors, cursor and visibility, "none" (std::nullopt) uses the ancestor's (ancestors are walked when drawing and hit testing)
 - `inline constexpr float rem_pixels = 16.0f` — Default size of one rem (logical pixels). The CSS root font size when the root element has no font-size (default of text_content::size)
 - `void inherit_text( const text_content& parent, text_content& text ) noexcept` — Copies inherited text properties (is_inherited) from parent to text (the start of an element's style computation)
 - `bool same_inherited_text( const text_content& a, const text_content& b ) noexcept` — Whether all inherited text properties are equal (if not, children's styles are recomputed)
@@ -3616,10 +3812,16 @@ Text style (draw_list::add_text)
 
 ui::text_field: text input field (a widget built on ui::document elements).
 
-- Creates a frame element (focusable; I-beam cursor on hover) and a text element inside it. Overflow scrolls within the frame (horizontally for single-line, vertically for multi-line; scrolled to keep the caret visible).
+- Creates a frame element (focusable; I-beam cursor on hover) and, inside it, a text element and a placeholder element shown faintly when empty. Overflow scrolls within the frame (horizontally for single-line, vertically for multi-line; scrolled to keep the caret visible).
 - The caret, selection and composition underline are drawn over the tree after document::paint() (document_component; the selection overlays the text translucently). Scrolling to keep the caret visible also happens after document::update() lays out.
 - Input: characters (including strings committed by the IME), ← → ↑ ↓ Home End (Shift selects, Ctrl by word or whole), Backspace / Delete (Ctrl by word), Enter (newline for multi-line, submitted() for single-line), Ctrl+A / C / X / V / Z / Y (Ctrl+Shift+Z also redoes). Pointer: press to place the caret, drag to select, Shift+press to extend the selection, double-click to select a word.
 - IME: the composition string is shown provisionally with an underline at the caret and inserted into the text when committed. For the candidate window position, pass caret_rect() to window::set_text_input().
+- Appearance: the frame is .ne-text-field (plus .empty while empty), the text is .ne-text-field-text and the placeholder is .ne-text-field-placeholder. Text color and size are inherited from the frame or an ancestor. The caret uses caret-color (the text color if none) and the selection uses selection-color. Colors written in text_field_options (*_color, caret, ...) win over styles.
+
+```css
+.form { color: #202020; selection-color: #4c8dff66; }
+.form .ne-text-field-placeholder { color: #00000060; }
+```
 
 Order within a frame: interaction::process() → process() → document::update() → document::paint(). Keep document and interaction alive longer than the text_field (it registers itself with the document on creation and detaches on destruction; input is read from interaction). All positions are UTF-8 bytes (at character boundaries).
 
@@ -3629,7 +3831,7 @@ Order within a frame: interaction::process() → process() → document::update(
 class clipboard
 ```
 
-Clipboard (tests pass a fake; games connect platform::clipboard_text() / set_clipboard_text())
+Clipboard (tests pass a fake; games use the OS one: app::system_clipboard)
 
 - `virtual std::string text() = 0` — Clipboard text
 - `virtual void set_text( std::string_view utf8 ) = 0` — Writes text to the clipboard
@@ -3645,11 +3847,12 @@ Settings of a text input field
 - `bool multiline = false` — Multi-line
 - `u32 max_length = 0` — Maximum number of characters (0 is unlimited)
 - `std::string placeholder` — Faint text shown when empty
-- `text_content text` — Size, line height, color (wrap is used only for multiline)
-- `color placeholder_color = color::rgba( 0xFFFFFF59 )` — Text color when empty
-- `color caret = color::white()` — Caret color
-- `color selection = color::rgba( 0x7F5AF080 )` — Selection color
-- `color composition = color::rgba( 0xFFFFFFCC )` — Underline color of the composition string
+- `text_content text` — Size, line height and so on (wrap is used only for multiline). Fields left at their defaults are inherited from ancestors. Write the color in text_color (text.style.fill is used only when neither the style nor an ancestor has a color)
+- `std::optional<color> text_color` — Text color (color from the style if none)
+- `std::optional<color> placeholder_color` — Placeholder color (the .ne-text-field-placeholder style if none)
+- `std::optional<color> caret` — Caret color (caret-color from the style if none, then the text color)
+- `std::optional<color> selection` — Selection color (selection-color from the style if none, then a translucent purple)
+- `std::optional<color> composition` — Underline color of the composition string (a slightly fainter text color if none)
 - `float caret_width = 1.5f` — Width of the caret (logical pixels)
 - `float blink_interval = 0.53f` — Blink interval of the caret (seconds; 0 means no blinking)
 - `clipboard* board = nullptr` — Copy and paste (disabled if nullptr; must outlive the text_field)
@@ -3666,6 +3869,8 @@ Text input field (a widget built on top of a document element)
 - `node box() const noexcept` — Whole element
 - `node text_node() const noexcept` — Text element
 - `const std::string& text() const noexcept` — Entered text
+- `bool enabled() const noexcept` — Not disabled
+- `void set_enabled( bool on )` — Changes whether it is enabled (nothing can be typed while disabled; text being composed is committed)
 - `void set_text( std::string_view content )` — Replaces the text (the caret moves to the end; the undo history is cleared)
 - `void set_placeholder( std::string_view placeholder )` — Replaces the faint text shown when empty (when the UI language changes)
 - `u32 caret() const noexcept` — Caret position (bytes)
@@ -3776,7 +3981,7 @@ Confirmation dialog: shows a title, a message and buttons in the middle of the s
 
 ```cpp
 ui::confirm_dialog confirm( doc, input );   // with app::ui_screen: screen->doc(), screen->input()
-confirm.open( { .title = "Rebuild the terrain?", .message = "The current city will be lost.", .buttons = { "Rebuild", "Cancel" }, .accept = 0, .cancel = 1 } );
+confirm.open( { .title = "Restore default settings?", .message = "Your changes will be lost.", .buttons = { "Restore", "Cancel" }, .accept = 0, .cancel = 1 } );
 confirm.process();                          // every frame, after interaction::process() and before document::update()
 if( confirm.chosen() == 0u ) { … }          // index of the pressed button (only in that frame; pressing closes it)
 ```
@@ -4318,6 +4523,8 @@ Tabs: pressing a heading shows only its page (.ne-tabs > .ne-tab-bar > .ne-tab >
 - `u32 selected() const noexcept` — Index of the shown page
 - `void set_selected( u32 index )` — Switches the shown page (does not trigger changed(); ignored if out of range)
 - `void set_label( u32 index, std::string_view label )` — Changes the text of a heading
+- `bool enabled() const noexcept` — The whole widget is not disabled
+- `void set_enabled( bool on )` — Whether all headings can be used (page contents stay usable)
 - `bool tab_enabled( u32 index ) const noexcept` — The heading is not disabled
 - `void set_tab_enabled( u32 index, bool on )` — Disables / re-enables a heading (disabled ones cannot be pressed and are skipped by step())
 - `void step( int direction )` — Next page if positive, previous if negative (wraps around). Call after process(). Counts as a person's action and triggers changed()
@@ -4336,6 +4543,7 @@ Settings of a number field
 - `double max = std::numeric_limits<double>::infinity()` — Maximum
 - `double step = 0.01` — Amount per logical pixel dragged left/right (×10 with Shift, ×1/10 with Ctrl)
 - `int decimals = 3` — Number of decimal places shown (typed values are not rounded)
+- `double key_step = 0.0` — Amount per left/right press on keyboard or gamepad (0 uses the larger of step and one unit of the last digit shown; ×10 with Shift)
 - `bool integer = false` — Integers only (rounded)
 - `std::string label` — Short text shown on the left (X, Y, Z, ...; .ne-number-label)
 - `clipboard* board = nullptr` — Copy and paste for the typing field (disabled if nullptr; must outlive the number_field)
@@ -4346,7 +4554,7 @@ Settings of a number field
 class number_field final : non_copyable
 ```
 
-Number field (.ne-number, .ne-number-label, .ne-number-value; .editing while typing). Drag left/right to change (cursor is a left-right arrow), click to type (Enter or clicking outside confirms; Esc cancels). Values are clamped to min..max
+Number field (.ne-number, .ne-number-label, .ne-number-value; .editing while typing). Drag left/right to change (cursor is a left-right arrow), click to type (Enter or clicking outside confirms; Esc cancels). With focus, left/right on the arrow keys, D-pad or stick change the value, and Enter or Space starts typing (focus returns afterwards; the gamepad's confirm button does not start typing). Values are clamped to min..max. Write the text color and size on .ne-number (they also apply to the text while typing)
 
 - `number_field( document& doc, interaction& input, node parent, const number_field_options& options = {}, const layout_style& layout = {} )` — Creates it with a document, input and parent element
 - `node box() const noexcept` — Whole element
@@ -4366,7 +4574,7 @@ Number field (.ne-number, .ne-number-label, .ne-number-value; .editing while typ
 class dropdown final : non_copyable
 ```
 
-Dropdown (.ne-dropdown > .ne-dropdown-label, .ne-dropdown-arrow). Clicking shows choices in a menu (context_menu)
+Dropdown (.ne-dropdown > .ne-dropdown-label, .ne-dropdown-arrow). Clicking shows choices in a menu (context_menu). Opened by keyboard or gamepad, it starts with the current value selected. For a game's screen UI, root is app::ui_screen::popups()
 
 - `dropdown( document& doc, interaction& input, ui_root& root, node parent, std::vector<std::string> entries, const layout_style& layout = {} )` — Creates it with a document, input, ui_root, parent element and choices
 - `node box() const noexcept` — Whole element
@@ -4398,12 +4606,13 @@ Settings of a slider
 class slider final : non_copyable
 ```
 
-Slider (.ne-slider > .ne-slider-track > .ne-slider-fill, .ne-slider-thumb; .dragging while held). Pressing sets the value at that position, and moving while held keeps changing it. With focus, the left/right keys, D-pad and stick change it. Values are clamped to min..max
+Slider (.ne-slider > .ne-slider-track > .ne-slider-fill, .ne-slider-thumb; .dragging while held). Pressing sets the value at that position, and moving while held keeps changing it. With focus, the left/right keys, D-pad and stick change it. Values are clamped to min..max. Write the text color and size on .ne-number (they also apply to the text while typing)
 
 - `slider( document& doc, interaction& input, node parent, const slider_options& options = {}, const layout_style& layout = {} )` — Creates it with a document, input and parent element
 - `node box() const noexcept` — Whole element
 - `double value() const noexcept` — Value
 - `void set_value( double number )` — Sets the value (ignored while held; the person's value wins)
+- `void set_range( double min, double max )` — Replaces the range (the value is clamped again; changed() is not set)
 - `bool enabled() const noexcept` — Not disabled
 - `void set_enabled( bool on )` — Changes whether it is enabled (disabling also lets go of it)
 - `void process()` — Reads input (every frame)

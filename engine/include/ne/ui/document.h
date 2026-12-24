@@ -149,7 +149,7 @@ namespace ne::ui
         node create_image( node parent_node, const image_content& content, const layout_style& box_style = {} );
         // 中身を painter で直接描く要素(グラフなど)。中身の大きさは 0 なので、大きさは layout で決める
         node create_canvas( node parent_node, canvas_painter painter, const layout_style& box_style = {}, const visual_style& paint_style = {} );
-        // 組み込みの線のアイコン(ne/ui/icons.h)を描く canvas の要素。色は文字の色(先祖から)。大きさは layout(かスタイルシート)で決める。
+        // 線のアイコン(ne/ui/icons.h)を描く canvas の要素。色は文字の色(先祖から)。大きさは layout(かスタイルシート)で決める。
         // 当たり判定は無い(囲む要素が選ばれる)
         node create_icon( node parent_node, std::string_view name, const layout_style& box_style = {}, const visual_style& paint_style = {} );
         void destroy( node n );
@@ -174,6 +174,11 @@ namespace ne::ui
         const visual_style& visual( node n ) const noexcept;
         visual_style& edit_visual( node n );
         void set_visual( node n, const visual_style& style );
+        // 要素に効く色(自分か一番近い先祖のもの。アニメーションの値を重ねた、描くときの色)。文字の色はどこにも無ければ、
+        // 文字の要素なら text_content の色、ほかは白。キャレットと選択範囲の色はどこにも無いか auto なら std::nullopt
+        color shown_text_color( node n ) const noexcept;
+        std::optional<color> shown_caret_color( node n ) const noexcept;
+        std::optional<color> shown_selection_color( node n ) const noexcept;
 
         // 直接書く宣言(markup の style=""。CSS のインラインの style と同じく、規則より強く、!important の規則より弱い。
         // patch の !important の宣言は !important の規則よりも強い)。空の patch で消す
@@ -197,7 +202,7 @@ namespace ne::ui
         void toggle_class( node n, std::string_view name, bool on );
         bool has_class( node n, std::string_view name ) const;
 
-        // 状態(ui::state_bit)。hover / pressed / focus / focus_visible は ui::interaction が付ける
+        // 状態(ui::state_bit)。hover / pressed / focus / focus_visible / focus_within は ui::interaction が付ける
         void set_state( node n, state_flags flags, bool on );
         // 使えるか(state_bit::disabled = .nss の :disabled が付いていない)
         bool enabled( node n ) const noexcept { return ( state( n ) & state_bit::disabled ) == 0; }
@@ -322,6 +327,8 @@ namespace ne::ui
         // 木(document.cpp)
         node_data* get( node n ) noexcept;
         const node_data* get( node n ) const noexcept;
+        template <class T>
+        std::optional<T> nearest_visual( node n, std::optional<T> visual_style::* item ) const noexcept;
         node handle( u32 index ) const noexcept;
         node allocate();
         void link( u32 index, u32 parent_node, u32 before );
@@ -360,9 +367,13 @@ namespace ne::ui
         bool apply_text_content( u32 index, const text_content& content );
         void resolve_span_formats( u32 index, const text_content& content );
         bool matches( const selector& s, u32 index ) const noexcept;
-        // classes・states を持つ、parent の子の要素とみなして合わせる(リッチテキストの span)
-        bool matches( const selector& s, std::span<const u32> classes, state_flags states, u32 parent_node ) const noexcept;
+        // classes・states を持つ、parent の子の要素とみなして合わせる。target は順番の条件を調べる要素(リッチテキストの span は
+        // 子の並びに入らないので no_node。順番の条件には合わない)
+        bool matches( const selector& s, std::span<const u32> classes, state_flags states, u32 parent_node, u32 target ) const noexcept;
+        bool order_matches( const selector::part& part, u32 index ) const noexcept;
         bool sheets_have_ancestor_conditions() const noexcept;
+        void children_changed( u32 parent_node );     // 子を足した・外した(順番の条件の規則があれば、次の restyle() で子を計算し直す)
+        void request_restyle_reordered();             // 並びの変わった子を計算し直す
         const keyframes* find_keyframes( std::string_view name ) const noexcept;
 
         void relayout_texts();   // 文字の要素をすべて並べ直す(フォントが変わった)
@@ -400,6 +411,7 @@ namespace ne::ui
         bool m_ancestor_conditions = false;  // どれかのシートに先祖の条件のある規則がある(restyle() で求める)
         u64 m_sheet_version = 0;             // シートのバージョンの和(並びが変わったら 0 に戻して計算し直す)
         std::vector<u32> m_restyle;          // スタイルを計算し直す要素
+        std::vector<u32> m_reordered;       // 子の並びが変わった親(順番の条件の規則があるときだけ)
         std::vector<u32> m_class_scratch;    // set_classes() の作業用(毎回確保しない)
         std::vector<u32> m_restyle_chain;    // restyle_from_top() の作業用
         bool m_viewport_styles = false;      // vw・vh を使った要素がある(画面の大きさが変わったら計算し直す)

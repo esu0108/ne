@@ -328,17 +328,21 @@ namespace ne::ui
         };
         mark( m_hover_marked, m_parts->pointer.hover_path(), state_bit::hover );
 
-        std::vector<node> pressed_path;
+        const auto path_from = [ & ]( node from ) {
+            std::vector<node> path;
+            for( node n = from; n.valid(); n = m_doc.parent( n ) )
+            {
+                path.push_back( n );
+            }
+            return path;
+        };
         const node press = m_parts->pointer.press_target();
         const node pressed_from = press.valid() ? press : ( m_parts->focus.activate_held() ? m_parts->focus.focus() : node{} );
-        for( node n = pressed_from; n.valid(); n = m_doc.parent( n ) )
-        {
-            pressed_path.push_back( n );
-        }
-        mark( m_pressed_marked, std::move( pressed_path ), state_bit::pressed );
+        mark( m_pressed_marked, path_from( pressed_from ), state_bit::pressed );
 
         const node current = m_parts->focus.focus();
         const node focus_node = current.valid() && m_doc.alive( current ) ? current : node{};
+        mark( m_focus_within_marked, path_from( focus_node ), state_bit::focus_within );
         const bool visible = m_parts->focus.visible();
         if( focus_node != m_focus_marked || ( focus_node.valid() && visible != m_focus_visible_marked ) )
         {

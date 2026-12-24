@@ -60,6 +60,17 @@ namespace ne::ui::detail
             return v && *v == std::floor( *v ) && std::abs( *v ) <= 1.0e6f ? std::optional<int>( static_cast<int>( *v ) ) : std::nullopt;
         }
 
+        // caret-color・selection-color: auto か色
+        std::optional<auto_color> parse_auto_color( std::string_view s ) noexcept
+        {
+            if( iequals( trim( s ), "auto" ) )
+            {
+                return auto_color{};
+            }
+            const auto c = parse_color( s );
+            return c ? std::optional( auto_color{ .fixed = c } ) : std::nullopt;
+        }
+
         // border-radius: 1〜4 個
         bool apply_border_radius( style_patch& patch, std::string_view value, style_notes& notes )
         {
@@ -545,6 +556,8 @@ namespace ne::ui::detail
             { "z-index", assign<parse_z_index, &P::z_index>, "auto", K::number },
             { "visibility", assign_keyword<visibility_keywords, &P::visible>, "visible", K::keyword, keyword_names<visibility_keywords> },
             { "color", assign<parse_color, &P::text_color>, "transparent", K::color },
+            { "caret-color", assign<parse_auto_color, &P::caret_color>, "auto", K::color },
+            { "selection-color", assign<parse_auto_color, &P::selection_color>, "auto", K::color },
             { "cursor", assign_keyword<cursor_keywords, &P::cursor>, "auto", K::keyword, keyword_names<cursor_keywords> },
             { "pointer-events", assign_keyword<pointer_events_keywords, &P::hit_testable>, "auto", K::keyword, keyword_names<pointer_events_keywords> },
             { "focusable", assign<parse_bool, &P::focusable>, "false", K::keyword, bool_names },

@@ -316,6 +316,44 @@ namespace ne::ui
         return flex( index, inner_known, inner_available, arrange );
     }
 
+    float document::layout_engine::baseline_of( u32 index, glm::vec2 size )
+    {
+        node_data& n = m_doc.m_nodes[ index ];
+        const node_data::baseline_cache& cached = n.baseline;
+        if( cached.version == n.version && cached.scale == m_scale && cached.size == size )
+        {
+            return cached.value;
+        }
+        const edges inset = inner_edges( n.layout, n.visual, m_scale );
+        const glm::vec2 inner = glm::max( size - inset_size( inset ), glm::vec2( 0.0f ) );
+        float value = undefined;
+        if( n.text )
+        {
+            if( !m_doc.fonts_for( n.text_format, m_doc.effective_language( n ) ).empty() )
+            {
+                const std::span<const text_line> lines = text_at( n, inner.x, false ).lines();
+                value = lines.empty() ? undefined : lines.front().baseline;
+            }
+        }
+        else if( n.layout.display == display::grid )
+        {
+            grid( index, inner, inner, false, &value );
+        }
+        else if( !n.image )
+        {
+            flex( index, inner, inner, false, &value );
+        }
+        value += inset.top;   // undefined(NaN)なら undefined のまま
+        n.baseline = { .size = size, .version = n.version, .scale = m_scale, .value = value };
+        return value;
+    }
+
+    float document::layout_engine::baseline_or_bottom( u32 index, glm::vec2 size )
+    {
+        const float value = baseline_of( index, size );
+        return defined( value ) ? value : size.y;
+    }
+
     document::layout_engine::free_space document::layout_engine::distribute_free_space( justify j, float free, std::size_t n ) noexcept
     {
         const float count = static_cast<float>( n );

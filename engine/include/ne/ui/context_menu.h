@@ -21,7 +21,7 @@
 //   触れても切り替えない(安全な三角形)。三角形の中で止まったら、そこから submenu_close_delay 秒で切り替える。
 // - キーボード(一番奥のメニュー): ↑↓ は区切り線と使えない項目を飛ばして回る、Home / End、→ で子のメニューを開いて先頭へ、
 //   ← で子のメニューを閉じる、Enter / Space で決める(子のメニューなら開く)、Esc で1段戻る(一番外なら閉じる)。
-//   ゲームパッド: 十字キー(押し続けると繰り返す)、A で決める、B で戻る。キーボードで開いた(source が keyboard / gamepad)なら
+//   ゲームパッド: 十字キー・左スティック(押し続けると繰り返す)、A で決める、B で戻る。キーボードで開いた(source が keyboard / gamepad)なら
 //   先頭の項目を選んだ状態で出す。
 // - 閉じる: 選ぶ、外を押す(どの UI の上でも)、Esc。外を押した操作は、そのまま下の UI にも届く(ボタンを押す・別の所で右クリック
 //   して開き直す。context_menu_style::block_outside なら閉じるだけ)。メニューを出した UI のフォーカスは元の要素のまま。
@@ -84,7 +84,7 @@ namespace ne::ui
         float submenu_delay = 0.3f;         // 子のメニューを開くまでの時間(秒)
         float submenu_close_delay = 0.15f;  // 別の行へ動かしてから子のメニューを閉じるまで(秒。Windows と同じく少し残す)
         float open_time = 0.12f;      // 開くときのアニメーションの時間(秒。0 ならすぐ)
-        float repeat_delay = 0.35f;   // ゲームパッドの十字キーを押し続けたとき、繰り返し始めるまでの時間(秒)
+        float repeat_delay = 0.35f;   // ゲームパッドの十字キー・左スティックを押し続けたとき、繰り返し始めるまでの時間(秒)
         float repeat_interval = 0.1f;
         bool block_outside = false;   // 外を押したら閉じるだけで、下の要素には届けない
     };
@@ -99,6 +99,8 @@ namespace ne::ui
         // avoid を渡すと、その四角(メニューバーの項目など)に重ならないよう、入らなければその上に出す
         void open( std::vector<menu_item> items, glm::vec2 position, input_source source = input_source::pointer, const rect& avoid = {} );
         void open( std::vector<menu_item> items, const event& request ) { open( std::move( items ), request.position, request.source ); }
+        // 開いているメニューの、id の項目を選んだ状態にする(キーで開いたドロップダウンを、今の値から始める)。無いか使えない項目なら何もしない
+        void set_active_item( u32 item_id );
         // 開いている間に中身を替える(同じなら何もしない。違えば作り直し、子のメニューは閉じる)
         void set_items( std::vector<menu_item> items );
         void close();
@@ -147,6 +149,7 @@ namespace ne::ui
             glm::vec2 anchor = glm::vec2( 0.0f );   // 一番外: 開いた位置(物理ピクセル)
             glm::vec2 placed_at = glm::vec2( -1e9f );   // 置いた位置(論理ピクセル。layer の中)
             bool placed = false;
+            bool reveal_active = false;   // キーで選んだ行が見えるよう、次に並べた後でずらす
             bool flip_x = false;      // 左へ出した
             bool flip_y = false;      // 上へ出した(一番外だけ)
             float age = 0.0f;         // 置いてからの時間(開く演出)

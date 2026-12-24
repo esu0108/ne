@@ -1,6 +1,5 @@
 #include "editor_ui.h"
 
-#include "ne/platform/clipboard.h"
 #include "ne/platform/platform.h"
 #include "ne/platform/window.h"
 #include "ne/ui/render_feature.h"
@@ -15,9 +14,6 @@ namespace ne::editor
         texts.set_language( effective_language( settings, platform::ui_language() ) );
         return texts;
     }
-
-    std::string editor_ui::system_clipboard::text() { return platform::clipboard_text(); }
-    void editor_ui::system_clipboard::set_text( std::string_view utf8 ) { (void)platform::set_clipboard_text( utf8 ); }
 
     editor_ui::editor_ui( job::scheduler& jobs, user_settings initial )
         : m_settings( std::move( initial ) ),

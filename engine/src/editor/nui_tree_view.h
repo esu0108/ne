@@ -3,7 +3,7 @@
 // UI のファイル(.nui)の要素の木とウィジェットの帯(ui_layout_document の左の列)。見せて、押す・ドラッグを「直し方」(nui_tree_action)にして返す。
 // .nui を書き換えるのは呼ぶ側(返したら rebuild() で作り直す)。
 //
-// - ウィジェットの帯(左の縦の列。見出しは「要素」と「ひな形」): nui_parts の並び。押すと選んだ要素の所(nui_place_for_new())に足す。ドラッグして落とすとそこに足す
+// - ウィジェットの帯(左の縦の列。見出しは「要素」「ウィジェット」「ひな形」): nui_parts の並び。押すと選んだ要素の所(nui_place_for_new())に足す。ドラッグして落とすとそこに足す
 // - 要素の木: タグ・#id・.class(入れ子は字下げ)。押すと選ぶ。右クリックでメニュー。ドラッグで動かす。
 //   一番外の要素の後に、テンプレートごとの見出しとその中の要素
 // - 落とす所: 木の行の上 1/4 は前、下 1/4 は後、真ん中は子の最後(子を持てない要素なら前か後)、行の無い所は一番外の最後。
@@ -31,25 +31,42 @@
 
 namespace ne::editor
 {
-    // ウィジェット(帯とメニューの並び)。snippet の {} に text_key の訳を入れる(文字のあるウィジェット)。preset はひな形(帯の 2 つ目の見出し)
+    // 帯の見出しごとのまとまり
+    enum class nui_part_group : u8
+    {
+        element,
+        widget,   // 入力のウィジェット
+        preset,   // ひな形
+    };
+
+    // 足せるもの(帯とメニューの並び)。snippet の {} に text_key の訳を入れる(文字のあるもの)
     struct nui_part
     {
         std::string_view name;
         std::string_view snippet;
         std::string_view text_key;
         std::string_view icon;   // ne/ui/icons.h
-        bool preset = false;
+        nui_part_group group = nui_part_group::element;
     };
-    inline constexpr std::array<nui_part, 9> nui_parts = { {
+    inline constexpr std::array<nui_part, 17> nui_parts = { {
         { "box", "<box/>", {}, "cube" },
         { "text", "<text>{}</text>", "ui_layout.new_text", "font" },
         { "image", "<image/>", {}, "image" },
         { "icon", "<icon name=\"play\"/>", {}, "sparkles" },
         { "slot", "<slot/>", {}, "grid" },
-        { "button", "<box class=\"button\"><text>{}</text></box>", "ui_layout.new_button", "target", true },
-        { "row", "<box style=\"flex-direction: row\"/>", {}, "layers", true },
-        { "column", "<box style=\"flex-direction: column\"/>", {}, "list", true },
-        { "panel", "<box class=\"panel\"/>", {}, "file", true },
+        { "checkbox", "<checkbox>{}</checkbox>", "ui_layout.new_text", "check", nui_part_group::widget },
+        { "slider", "<slider max=\"100\" step=\"1\" value=\"50\" style=\"width: 160px\"/>", {}, "move", nui_part_group::widget },
+        { "number-field", "<number-field style=\"width: 80px\"/>", {}, "pencil", nui_part_group::widget },
+        { "text-field", "<text-field placeholder=\"{}\" style=\"width: 160px; height: 28px; padding: 0 8px; border: 1px #ffffff40; border-radius: 4px\"/>",
+          "ui_layout.new_text", "font", nui_part_group::widget },
+        { "dropdown", "<dropdown style=\"width: 160px\"><option>{}</option></dropdown>", "ui_layout.new_option", "chevron-down", nui_part_group::widget },
+        { "radio-group", "<radio-group><option>{}</option></radio-group>", "ui_layout.new_option", "target", nui_part_group::widget },
+        { "tabs", "<tabs><page label=\"{}\"/></tabs>", "ui_layout.new_page", "layers", nui_part_group::widget },
+        { "progress-bar", "<progress-bar value=\"0.5\" style=\"width: 160px\"/>", {}, "contrast", nui_part_group::widget },
+        { "button", "<box class=\"button\"><text>{}</text></box>", "ui_layout.new_button", "target", nui_part_group::preset },
+        { "row", "<box style=\"flex-direction: row\"/>", {}, "layers", nui_part_group::preset },
+        { "column", "<box style=\"flex-direction: column\"/>", {}, "list", nui_part_group::preset },
+        { "panel", "<box class=\"panel\"/>", {}, "file", nui_part_group::preset },
     } };
     // 木の行のアイコンと色のマーク(ul-kind-<kind>)
     struct nui_tag_look

@@ -33,6 +33,8 @@ namespace ne::ui
 
     // 文字の要素の文字が訳すもの("@キー"。空白・改行を含まず、"@@" で始まらない)ならキー。エディタがプロジェクトのキーを集めるときも
     std::optional<std::string_view> localized_key( std::string_view text ) noexcept;
+    // 書いた文字("@キー"・"@@…"・ふつうの文字)を、見せる文字にする(表に無いキーは書いたまま)
+    std::string localized_text( const text_lookup& texts, std::string_view written );
 
     class document_localizer final : non_copyable
     {

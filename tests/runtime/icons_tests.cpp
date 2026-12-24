@@ -1,4 +1,4 @@
-// 線のアイコン(ne/ui/icons.h): 表、経路の読み方、描く範囲、.nui の <icon>
+// 線のアイコン(ne/ui/icons.h): 表、アプリが足すもの、経路の読み方、描く範囲、.nui の <icon>
 
 #include "ne/ui/document.h"
 #include "ne/ui/draw_list.h"
@@ -7,6 +7,8 @@
 #include "ne/ui/text.h"
 
 #include <doctest/doctest.h>
+
+#include <string>
 
 using namespace ne;
 using namespace ne::ui;
@@ -108,4 +110,39 @@ TEST_CASE( "icons: .nui の <icon> は線のアイコンの要素(色は文字�
     list.clear();
     doc.paint( list );   // 知らない名前は何も描かない(ログに出す)
     CHECK( doc.alive( unknown ) );
+}
+
+TEST_CASE( "icons: アプリのアイコンを足すと .nui と C++ で使える。もう一度渡すと形を替え、組み込みのものは替えない" )
+{
+    const auto segments = []( std::string_view name ) { return find_icon( name ) != nullptr ? find_icon( name )->segments.size() : 0u; };
+    const std::size_t built_in = icon_names().size();
+    const std::size_t play = segments( "play" );
+    {
+        const std::string name = "test-app-icon";   // 名前と形はコピーする
+        const std::string path = "M4 4 L20 20";
+        const icon_source icons[] = { { name, path }, { "play", "M0 0 L1 1" } };
+        add_icons( icons );
+    }
+    CHECK( icon_names().size() == built_in + 1 );
+    CHECK( icon_names().back() == "test-app-icon" );
+    CHECK( segments( "test-app-icon" ) == 1 );
+    CHECK( segments( "play" ) == play );
+
+    text_system text;
+    document doc( text );
+    const node made = doc.create_icon( doc.root(), "test-app-icon", { .width = length::px( 24.0f ), .height = length::px( 24.0f ) } );
+    doc.update( glm::vec2( 100.0f ), 1.0f );
+    const auto drawn = [ & ] {
+        draw_list list;
+        doc.paint( list );
+        return list.primitives().size();
+    };
+    CHECK( doc.alive( made ) );
+    const std::size_t before = drawn();
+    CHECK( before > 0 );
+    const icon_source replaced[] = { { "test-app-icon", "M4 4 L20 20 M4 20 L20 4" } };
+    add_icons( replaced );
+    CHECK( icon_names().size() == built_in + 1 );
+    CHECK( segments( "test-app-icon" ) == 2 );
+    CHECK( drawn() > before );   // 作ってある要素も新しい形になる
 }

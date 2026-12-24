@@ -1,49 +1,22 @@
 #pragma once
 
-// ui::immediate: 即時型の UI(デバッグ用。Dear ImGui の代わり)。
+// ui::immediate: 即時型の UI(デバッグ用。Dear ImGui の代わり)。ゲームスレッドで使い、描画スレッドへは paint() した draw_list を渡す。
 //
 //   gui.begin_frame( input, dt );
 //   if( gui.begin_window( "統計" ) )
 //   {
-//       gui.text( std::format( "FPS {:.0f}", fps ) );
-//       if( gui.button( "リセット" ) ) { ... }
-//       gui.checkbox( "影", shadows );
+//       gui.text( "FPS {:.0f}", fps );
+//       if( gui.button( "リセット" ) ) { … }
 //       gui.slider( "露出", exposure, -4.0f, 4.0f );
 //   }
-//   gui.end_window();                     // begin_window() が false でも呼ぶ
-//   gui.end_frame( viewport, dpi_scale );   // 呼ばれなかったウィジェットを消し、レイアウトを求める
+//   gui.end_window();                       // begin_window() が false でも呼ぶ
+//   gui.end_frame( viewport, dpi_scale );   // 呼ばれなかったウィジェットを消し、並べる
 //   gui.paint( draw_list );
 //
-// - 中身は保持型の ui::document。呼び出しを ID で要素に対応させ、前のフレームと同じ要素を使い回す(作り直さない)。
-//   文字は変わったときだけ並べ直す。そのフレームに呼ばれなかったウィジェットの要素は end_frame() で消す。
-//   呼ぶ順が変わったら要素の順も並べ替える。
-// - ID: ラベルの文字列と ID の積み重ね(ウィンドウ、push_id)から作る。"保存##2" の ## より後は表示しない区別用。
-//   ラベルの無いウィジェット(text、begin_row など)は、コンテナの中の順番で決める。同じ ID を1フレームに2回使うとログに出す。
-// - 見た目は組み込みのスタイルシート(style() で規則を足せる)。クラス: window、window-title、window-content、button、
-//   checkbox、check-box、slider、slider-track、slider-fill、slider-input、separator、header、field、t(文字)、muted。
-// - 入力の判定は前のフレームのレイアウトで行う(ui::interaction と同じ)。ゲームは wants_pointer() / wants_keyboard() が
-//   true の間、その入力を使わない。キーボード・ゲームパッドでのフォーカスの移動は既定で使わない(ゲームの操作とぶつかるため)。
-// - ウィンドウ: 題名の帯をドラッグして動かす、▾ で折りたたむ、右下をドラッグして大きさを変える、押すと手前に出る。
-//   位置・大きさ・折りたたみは、ウィンドウが消えてもプロセスの間は覚えておく。
-// - スライダー: 押した位置・ドラッグで値を変える。Ctrl を押しながらクリックすると数値を入力できる(Enter で決め、Esc でやめる)。
-// - グラフ(plot_lines / plot_histogram)、進み具合(progress_bar)、文字の入力フィールド(input_text。IME は text_input_area() を
-//   window::set_text_input() に渡す)、選択肢(combo。押すと一覧を ui_root のポップアップのレイヤーに出す。外を押す・コンボボックスをもう一度押す・Esc で閉じる)、表(begin_table / table_row。列の幅は比で決める)、
-//   色の見本(color_swatch)。
-// - 右クリックのメニュー(ui::context_menu):
-//       gui.plot_lines( "フレーム", values );
-//       if( gui.begin_context_menu() )            // 直前のウィジェットを右クリック(Shift+F10)したら開く。開いている間 true
-//       {
-//           if( gui.menu_item( "リセット" ) ) { ... }
-//           gui.menu_item( "一時停止", paused );   // チェック(選ぶと反転)
-//           if( gui.begin_menu( "表示" ) ) { gui.menu_item( "線" ); gui.end_menu(); }
-//           gui.menu_separator();
-//           gui.end_context_menu();
-//       }
-//   メニューは ui_root のポップアップのレイヤーに出し、開いている間のポインタ・キーは ui_root がそこへ渡す(ほかのウィジェットには来ない)。
-//   開いている間は wants_pointer() / wants_keyboard() も true。選んだフレームに、その項目の
-//   menu_item() が true を返す(項目の ID はメニューの ID とラベル・子のメニューのラベルの積み重ね)。
-//
-// スレッド: ゲームスレッドで使う。描画スレッドへは paint() した draw_list を渡す。
+// - 中身は保持型の ui::document。ウィジェットを ID で要素に対応させ、前のフレームの要素を使い回す(変わった所だけ並べ直す)
+// - ID はラベルと、囲むウィンドウ・push_id() から作る。"保存##2" の ## より後は表示しない(同じラベルを区別する)。ラベルの無いものは
+//   コンテナの中の順番で決める。同じ ID を 1 フレームに 2 回使うとログに出す
+// - 入力の判定は前のフレームの並びで行う。ゲームは wants_pointer() / wants_keyboard() が true の間、その入力を使わない
 
 #include "ne/core/types.h"
 #include "ne/platform/input.h"
@@ -114,6 +87,7 @@ namespace ne::ui
 
     struct immediate_settings
     {
+        // キーボード・ゲームパッドでのフォーカスの移動は、ゲームの操作とぶつかるので使わない
         interaction_settings input = { .keyboard_navigation = false, .gamepad_navigation = false };
         ui::clipboard* text_clipboard = nullptr;   // 数値の入力でコピー・貼り付けに使う(nullptr なら使わない)
         // ほかの UI と一緒に使う ui_root(ポインタ・キーボードの振り分けとポップアップのレイヤー)。nullptr なら自分で持つ
@@ -146,7 +120,9 @@ namespace ne::ui
         immediate& operator=( immediate&& ) = delete;
 
         void set_fonts( const font_library& fonts );   // 系統と言語(font_library.h。immediate より長く生かす)
-        // アプリのレイヤーのスタイルシート(組み込みの見た目の後に重なる。同じ詳しさならこちらが勝つ)。規則を足したら style_changed() を呼ぶ
+        // アプリのレイヤーのスタイルシート(組み込みの見た目の後に重なる。同じ詳しさならこちらが勝つ)。規則を足したら style_changed() を呼ぶ。
+        // クラス: window、window-title、window-content、button、checkbox、check-box、slider、slider-track、slider-fill、slider-input、
+        // separator、header、field、t(文字)、muted
         style_sheet& style() noexcept { return m_sheet; }
         void style_changed() noexcept { m_sheet.touch(); }
 
@@ -186,7 +162,9 @@ namespace ne::ui
 
         // --- ウィンドウと並べ方 ---
         // 中身を描くなら true(折りたたんでいれば false)。どちらでも end_window() を呼ぶ。
-        // open を渡すと × を出し、押すと *open を false にする
+        // open を渡すと × を出し、押すと *open を false にする。
+        // 題名の帯をドラッグして動かし、▾ で折りたたみ、右下をドラッグして大きさを変える。押すと手前に出る。
+        // 位置・大きさ・折りたたみは、ウィンドウが消えても、プログラムを終えるまで覚えておく
         bool begin_window( std::string_view title, const window_options& options = {}, bool* open = nullptr );
         void end_window();
         void begin_row();   // ウィジェットを横に並べ始める(end_row() まで)
@@ -209,7 +187,8 @@ namespace ne::ui
         void label_value( std::string_view label, std::string_view value );   // 左に名前、右に値を出す
         bool button( std::string_view label );   // ボタン(押したら true)
         bool checkbox( std::string_view label, bool& value );   // チェックボックス(変えたら true)
-        // 値を変えたら true。decimals は値を表示する小数点以下の桁数
+        // スライダー(変えたら true。decimals は表示する小数点以下の桁数)。押した位置の値になり、ドラッグで変える。
+        // Ctrl を押しながらクリックすると数値を入力できる(Enter で決め、Esc でやめる)
         bool slider( std::string_view label, float& value, float min, float max, int decimals = 3 );
         bool slider( std::string_view label, int& value, int min, int max );
         // 範囲の無い数: 左右にドラッグすると 1 ピクセルあたり speed だけ増減する。Ctrl+クリックで数値を入力する。変えたら true
@@ -221,7 +200,8 @@ namespace ne::ui
         void plot_histogram( std::string_view label, std::span<const float> values, const plot_options& options = {} );
         void progress_bar( float fraction, std::string_view overlay = {} );   // 進み具合のバー(fraction は 0〜1)
         bool input_text( std::string_view label, std::string& value, const input_text_options& options = {} );   // 文字の入力フィールド(変えたら true)
-        bool combo( std::string_view label, int& index, std::span<const std::string_view> items );   // コンボボックス(選んだら true)
+        // コンボボックス(選んだら true)。押すと一覧を出し、外を押す・もう一度押す・Esc で閉じる
+        bool combo( std::string_view label, int& index, std::span<const std::string_view> items );
         // 表: begin_table() の後に table_row() を行の数だけ呼ぶ。列の幅は weights の比(空なら等しく)
         void begin_table( std::string_view id, std::span<const float> weights = {} );
         void table_row( std::span<const std::string_view> cells, bool header = false );
@@ -230,7 +210,16 @@ namespace ne::ui
 
         // --- 右クリックのメニュー ---
         // 直前のウィジェット(last_node())が右クリック・Shift+F10・アプリケーションキーで求められたら開き、開いている間 true。
-        // true なら中身を書いて end_context_menu() を呼ぶ。id は同じウィジェットに2つ付けるときの区別
+        // true なら中身を書いて end_context_menu() を呼ぶ。id は同じウィジェットに2つ付けるときの区別:
+        //   gui.plot_lines( "フレーム", values );
+        //   if( gui.begin_context_menu() )
+        //   {
+        //       if( gui.menu_item( "リセット" ) ) { … }
+        //       gui.menu_item( "一時停止", paused );   // チェック(選ぶと反転)
+        //       if( gui.begin_menu( "表示" ) ) { gui.menu_item( "線" ); gui.end_menu(); }
+        //       gui.end_context_menu();
+        //   }
+        // 開いている間のポインタとキーはメニューだけが使う
         bool begin_context_menu( std::string_view id = {} );
         void end_context_menu();
         bool menu_item( std::string_view label, std::string_view shortcut = {}, bool enabled = true );   // メニューの項目(選んだら true)
@@ -332,14 +321,14 @@ namespace ne::ui
         };
 
         widget* find_or_create( widget_id id, kind type, bool& created );
-        // slider() の段
+        // slider() の中の処理
         void process_slider_edit( float& value, float min, float max );
         void drag_slider( widget_id id, node track, float& value, float min, float max );
         void begin_slider_edit( widget_id id, node track, float value );
         // drag_float() / drag_int() の中身(integer なら整数ずつ動かす)
         bool drag_number( std::string_view label, float& value, float speed, int decimals, bool integer );
         void drag_value( widget& w, widget_id id, float& value, float speed, bool integer );
-        // begin_window() の段
+        // begin_window() の中の処理
         void build_window( widget& w, window_state& st, std::string_view title );
         void handle_window_input( widget& w, window_state& st, const window_options& options, bool* open );
         void apply_window_style( widget& w, window_state& st, const window_options& options, bool closable );

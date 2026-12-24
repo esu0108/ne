@@ -182,6 +182,7 @@ ne_add_test( ne_runtime_tests
     runtime/keyframe_tests.cpp
     runtime/layout_tests.cpp
     runtime/markup_tests.cpp
+    runtime/markup_widgets_tests.cpp
     runtime/ui_screen_tests.cpp
     runtime/ui_choice_widgets_tests.cpp
     runtime/ui_slider_tooltip_tests.cpp

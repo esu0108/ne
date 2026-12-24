@@ -28,8 +28,7 @@ namespace ne::app
         }
         screen->load_sheets();
         screen->request_resources();
-        screen->m_instance = screen->m_markup.instantiate( screen->m_doc, screen->m_doc.root() );
-        screen->localize( screen->m_doc.root() );
+        screen->build();
         return screen;
     }
 
@@ -42,8 +41,11 @@ namespace ne::app
     ui_screen::ui_screen( ui_screen_desc desc, const asset::asset_entry& entry )
         : m_assets( desc.assets ), m_reloader( desc.reloader ), m_source( std::move( desc.source ) ), m_entry( entry ), m_doc( m_text ),
           m_input( m_doc, ui::interaction_settings{ .keyboard_navigation = desc.navigation, .gamepad_navigation = desc.navigation } ),
-          m_tooltip( m_doc, m_input ), m_navigation( desc.navigation )
+          m_popups( m_text ), m_widgets( m_doc, m_input, m_popups, { .board = &m_clipboard, .texts = desc.strings } ), m_tooltip( m_doc, m_input ),
+          m_navigation( desc.navigation )
     {
+        // メニューが開いていなければ、ポインタもキーもそのまま画面の UI に渡す(何も無い所を押したことも interaction が見る)
+        m_popup_owner = m_popups.add_layer( m_doc, m_input, { .hit = []( glm::vec2 ) { return true; }, .default_focus = true } );
         if( desc.strings != nullptr )
         {
             m_localizer.emplace( m_doc, *desc.strings );
@@ -53,10 +55,12 @@ namespace ne::app
             m_font_faces = std::make_unique<ui_font_faces>( m_assets, *desc.jobs, desc.fonts );
             m_font_faces->update();
             m_doc.set_fonts( m_font_faces->library() );
+            m_popups.set_fonts( m_font_faces->library() );
         }
         else if( desc.fonts != nullptr )
         {
             m_doc.set_fonts( *desc.fonts );
+            m_popups.set_fonts( *desc.fonts );
         }
         if( desc.textures != nullptr )
         {
@@ -71,8 +75,27 @@ namespace ne::app
     ui_screen::~ui_screen()
     {
         m_watch.reset();
+        m_widgets.clear();
         m_instance.destroy( m_doc );
         unload_sheets();
+    }
+
+    void ui_screen::build()
+    {
+        m_widgets.clear();
+        m_instance.destroy( m_doc );
+        m_instance = m_markup.instantiate( m_doc, m_doc.root(), &m_widgets );
+        localize( m_doc.root() );
+    }
+
+    ui::markup_instance ui_screen::instantiate_template( std::string_view name, ui::node parent )
+    {
+        ui::markup_instance made = m_markup.instantiate_template( name, m_doc, parent, &m_widgets );
+        for( const ui::node root : made.roots() )
+        {
+            localize( root );
+        }
+        return made;
     }
 
     bool ui_screen::read_markup()
@@ -203,9 +226,7 @@ namespace ne::app
             load_sheets();
         }
         request_resources();
-        m_instance.destroy( m_doc );
-        m_instance = m_markup.instantiate( m_doc, m_doc.root() );
-        localize( m_doc.root() );
+        build();
         if( m_on_rebuild )
         {
             m_on_rebuild();
@@ -218,7 +239,14 @@ namespace ne::app
         ui::draw_list& list = m_lists[ packet_index % frame_packet_count ];
         list.clear();
         m_doc.paint( list );
+        m_popups.paint( list );
         return list;
+    }
+
+    void ui_screen::layout( glm::vec2 viewport, float scale, float delta_time )
+    {
+        m_doc.update( viewport, scale, delta_time );
+        m_popups.end_frame( viewport, scale );
     }
 
     void ui_screen::set_navigation( bool on, std::string_view first )
@@ -252,7 +280,9 @@ namespace ne::app
         {
             m_localizer->refresh();   // 言語・表が変わったら "@キー" を書き直す
         }
-        m_input.process( frame.input, frame.gamepads, frame.delta_time );
+        m_popups.begin_frame( frame.input, frame.gamepads, frame.delta_time );
+        m_input.process( m_popups.input( m_popup_owner ), m_popups.gamepads( m_popup_owner ), frame.delta_time );
+        m_widgets.process();
         m_tooltip.process();
         // 選んでいる間にマウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(キーとゲームパッドをゲームへ返す)
         const bool has_focus = m_input.focus().valid();

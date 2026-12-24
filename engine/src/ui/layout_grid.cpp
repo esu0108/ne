@@ -456,7 +456,7 @@ namespace ne::ui
         return content;
     }
 
-    glm::vec2 document::layout_engine::grid( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange )
+    glm::vec2 document::layout_engine::grid( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange, float* baseline )
     {
         if( m_grid_pools.size() <= m_depth )
         {
@@ -510,6 +510,10 @@ namespace ne::ui
         if( arrange )
         {
             arrange_grid_items( index, w, content );
+        }
+        if( baseline )
+        {
+            *baseline = grid_baseline( w );
         }
 
         --m_depth;
@@ -738,6 +742,35 @@ namespace ne::ui
         return glm::vec2( first.position, std::max( last.position + last.base - first.position, 0.0f ) );
     }
 
+    document::layout_engine::grid_placed document::layout_engine::place_grid_item( const grid_work& w, const grid_item& it )
+    {
+        const glm::vec2 column = grid_area( w.tracks[ 0 ], it, 0 );
+        const glm::vec2 row = grid_area( w.tracks[ 1 ], it, 1 );
+        const glm::vec2 size( it.size.x, grid_item_size( it, 1, row.y, it.size.x ) );
+        const glm::vec2 cell_start( column.x, row.x );
+        const glm::vec2 cell_size( column.y, row.y );
+        glm::vec2 offset;
+        for( int a = 0; a < 2; ++a )
+        {
+            const float free = cell_size[ a ] - size[ a ] - it.margin_start[ a ] - it.margin_end[ a ];
+            float shift = 0.0f;
+            if( it.auto_start[ a ] || it.auto_end[ a ] )
+            {
+                shift = free > 0.0f ? ( it.auto_start[ a ] ? ( it.auto_end[ a ] ? free * 0.5f : free ) : 0.0f ) : 0.0f;
+            }
+            else if( it.alignment[ a ] == align::center )
+            {
+                shift = free * 0.5f;
+            }
+            else if( it.alignment[ a ] == align::end )
+            {
+                shift = free;
+            }
+            offset[ a ] = cell_start[ a ] + it.margin_start[ a ] + shift;
+        }
+        return { offset, size, cell_size };
+    }
+
     // 5. 要素をセルの中に justify / align で置く
     void document::layout_engine::arrange_grid_items( u32 index, grid_work& w, glm::vec2 content )
     {
@@ -745,36 +778,13 @@ namespace ne::ui
         const edges inset = inner_edges( n.layout, n.visual, m_scale );
         const glm::vec2 origin( inset.left, inset.top );
         glm::vec2 extent( 0.0f );
-        for( grid_item& it : w.items )
+        for( const grid_item& it : w.items )
         {
-            const glm::vec2 column = grid_area( w.tracks[ 0 ], it, 0 );
-            const glm::vec2 row = grid_area( w.tracks[ 1 ], it, 1 );
-            const glm::vec2 size( it.size.x, grid_item_size( it, 1, row.y, it.size.x ) );
-            const glm::vec2 cell_start( column.x, row.x );
-            const glm::vec2 cell_size( column.y, row.y );
-            glm::vec2 offset;
-            for( int a = 0; a < 2; ++a )
-            {
-                const float free = cell_size[ a ] - size[ a ] - it.margin_start[ a ] - it.margin_end[ a ];
-                float shift = 0.0f;
-                if( it.auto_start[ a ] || it.auto_end[ a ] )
-                {
-                    shift = free > 0.0f ? ( it.auto_start[ a ] ? ( it.auto_end[ a ] ? free * 0.5f : free ) : 0.0f ) : 0.0f;
-                }
-                else if( it.alignment[ a ] == align::center )
-                {
-                    shift = free * 0.5f;
-                }
-                else if( it.alignment[ a ] == align::end )
-                {
-                    shift = free;
-                }
-                offset[ a ] = cell_start[ a ] + it.margin_start[ a ] + shift;
-            }
-            compute( it.index, { size, cell_size }, true );
+            const grid_placed placed = place_grid_item( w, it );
+            compute( it.index, { placed.size, placed.cell }, true );
             node_data& c = m_doc.m_nodes[ it.index ];
-            c.position = origin + offset + relative_offset( c.layout, cell_size );   // relative は置いた位置からずらす
-            extent = glm::max( extent, c.position + size );
+            c.position = origin + placed.offset + relative_offset( c.layout, placed.cell );   // relative は置いた位置からずらす
+            extent = glm::max( extent, c.position + placed.size );
             if( !c.layout.overflow.clips() )
             {
                 extent = glm::max( extent, c.position + c.content_extent );
@@ -782,5 +792,18 @@ namespace ne::ui
         }
         place_absolute( index, extent );
         m_doc.m_nodes[ index ].content_extent = glm::max( extent, origin + content ) + glm::vec2( inset.right, inset.bottom );
+    }
+
+    // コンテナのベースライン: 一番上の行の、一番左の要素のもの(CSS と同じ)
+    float document::layout_engine::grid_baseline( const grid_work& w )
+    {
+        const auto before = []( const grid_item& a, const grid_item& b ) { return a.start[ 1 ] != b.start[ 1 ] ? a.start[ 1 ] < b.start[ 1 ] : a.start[ 0 ] < b.start[ 0 ]; };
+        const auto first = std::ranges::min_element( w.items, before );
+        if( first == w.items.end() )
+        {
+            return undefined;
+        }
+        const grid_placed placed = place_grid_item( w, *first );
+        return placed.offset.y + baseline_or_bottom( first->index, placed.size );
     }
 }

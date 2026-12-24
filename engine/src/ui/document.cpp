@@ -51,7 +51,7 @@ namespace ne::ui
     bool document::matches( const selector& s, node n, state_flags extra ) const noexcept
     {
         const node_data* d = get( n );
-        return d != nullptr && matches( s, d->classes, d->state | extra, d->parent );
+        return d != nullptr && matches( s, d->classes, d->state | extra, d->parent, n.index );
     }
 
     node document::handle( u32 index ) const noexcept
@@ -96,6 +96,7 @@ namespace ne::ui
         // 描き直す(自分と新しい先祖。自分のマークが今の番号でも、新しい先祖はまだかもしれない)
         n.paint_version = m_paint_cache->clock;
         touch_paint( parent_node );
+        children_changed( parent_node );
         if( before == no_node )
         {
             n.previous = p.last_child;
@@ -135,6 +136,7 @@ namespace ne::ui
             return;
         }
         touch_paint( n.parent );
+        children_changed( n.parent );
         node_data& p = m_nodes[ n.parent ];
         ( n.previous != no_node ? m_nodes[ n.previous ].next : p.first_child ) = n.next;
         ( n.next != no_node ? m_nodes[ n.next ].previous : p.last_child ) = n.previous;
@@ -482,6 +484,20 @@ namespace ne::ui
 
     // --- 表示とウィジェット ---
 
+    // 自分か一番近い先祖が持つ項目の値(どこにも無ければ std::nullopt)
+    template <class T>
+    std::optional<T> document::nearest_visual( node n, std::optional<T> visual_style::* item ) const noexcept
+    {
+        for( const node_data* d = get( n ); d; d = d->parent != no_node ? &m_nodes[ d->parent ] : nullptr )
+        {
+            if( const std::optional<T>& value = d->shown_visual().*item )
+            {
+                return value;
+            }
+        }
+        return std::nullopt;
+    }
+
     bool document::displayed( node n ) const noexcept
     {
         if( !alive( n ) )
@@ -500,18 +516,7 @@ namespace ne::ui
 
     bool document::visible( node n ) const noexcept
     {
-        if( !displayed( n ) )
-        {
-            return false;
-        }
-        for( u32 i = n.index; i != no_node; i = m_nodes[ i ].parent )
-        {
-            if( const std::optional<bool>& v = m_nodes[ i ].visual.visible )
-            {
-                return *v;
-            }
-        }
-        return true;
+        return displayed( n ) && nearest_visual( n, &visual_style::visible ).value_or( true );
     }
 
     void document::add_component( document_component& component )
@@ -668,6 +673,22 @@ namespace ne::ui
     {
         const node_data* d = get( n );
         return d && d->text ? &d->text_format : nullptr;
+    }
+
+    color document::shown_text_color( node n ) const noexcept
+    {
+        const text_content* content = text_settings( n );
+        return nearest_visual( n, &visual_style::text_color ).value_or( content ? content->style.fill : color::white() );
+    }
+
+    std::optional<color> document::shown_caret_color( node n ) const noexcept
+    {
+        return nearest_visual( n, &visual_style::caret_color ).value_or( auto_color{} ).fixed;
+    }
+
+    std::optional<color> document::shown_selection_color( node n ) const noexcept
+    {
+        return nearest_visual( n, &visual_style::selection_color ).value_or( auto_color{} ).fixed;
     }
 
     void document::set_text_content( node n, const text_content& content )

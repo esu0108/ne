@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <mutex>
@@ -66,6 +67,7 @@ namespace ne::ui
         static constexpr entry names[] = {
             { "hover", state_bit::hover },       { "pressed", state_bit::pressed },   { "active", state_bit::pressed },
             { "focus", state_bit::focus },       { "focus-visible", state_bit::focus_visible },
+            { "focus-within", state_bit::focus_within },
             { "selected", state_bit::selected }, { "checked", state_bit::checked },   { "disabled", state_bit::disabled },
             { "invalid", state_bit::invalid },
         };
@@ -210,7 +212,7 @@ namespace ne::ui
             }
             return set;
         }
-        // 「無し」で先祖のものを使う項目(文字の色・カーソル・visibility)
+        // 「無し」で先祖のものを使う項目(文字の色・キャレットと選択範囲の色・カーソル・visibility)
         const style_property_set inherited_optional_properties = properties_where( []( style_property p ) { return is_inherited( p ) && !is_text_property( p ); } );
     }
 
@@ -612,9 +614,9 @@ namespace ne::ui
         bool css_pseudo_class( std::string_view name ) noexcept
         {
             static constexpr std::string_view names[] = {
-                "first-child",   "last-child",    "only-child",   "nth-child",    "nth-last-child", "first-of-type",     "last-of-type",
+                "first-of-type", "last-of-type",
                 "only-of-type",  "nth-of-type",   "nth-last-of-type", "empty",     "root",           "is",                "where",
-                "has",           "focus-within",  "link",         "visited",      "any-link",       "target",            "scope",
+                "has",           "link",         "visited",      "any-link",       "target",            "scope",
                 "placeholder-shown", "read-only", "read-write",   "required",     "optional",       "default",           "indeterminate",
                 "valid",         "in-range",      "out-of-range", "lang",         "dir",            "defined",           "autofill",
                 "fullscreen",    "modal",         "user-invalid", "user-valid",   "popover-open",   "host",              "target-within",
@@ -684,6 +686,86 @@ namespace ne::ui
             return {};
         }
 
+        // :nth-child() の中: 番号・odd・even・an + b(空白はどこに入れてもよい)
+        std::optional<child_order> parse_order( std::string_view text, child_order::origin from )
+        {
+            std::string s;
+            for( const char c : text )
+            {
+                if( c != ' ' && c != '\t' )
+                {
+                    s.push_back( c >= 'A' && c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c );
+                }
+            }
+            if( s == "odd" || s == "even" )
+            {
+                return child_order{ .from = from, .step = 2, .offset = s == "odd" ? 1 : 0 };
+            }
+            // 符号の付いた整数。数字の無い符号だけ("-n" の "-" など)は empty_value
+            const auto integer = []( std::string_view t, std::optional<int> empty_value ) -> std::optional<int> {
+                const bool negative = t.starts_with( '-' );
+                if( negative || t.starts_with( '+' ) )
+                {
+                    t.remove_prefix( 1 );
+                }
+                int value = 0;
+                if( t.empty() )
+                {
+                    if( !empty_value )
+                    {
+                        return std::nullopt;
+                    }
+                    value = *empty_value;
+                }
+                else if( const auto [ end, error ] = std::from_chars( t.data(), t.data() + t.size(), value );
+                         error != std::errc() || end != t.data() + t.size() || value < 0 )
+                {
+                    return std::nullopt;
+                }
+                return negative ? -value : value;
+            };
+            const std::string_view view = s;
+            const std::size_t n = view.find( 'n' );
+            if( n == std::string_view::npos )
+            {
+                const std::optional<int> number = integer( view, std::nullopt );
+                return number ? std::optional( child_order{ .from = from, .step = 0, .offset = *number } ) : std::nullopt;
+            }
+            const std::string_view rest = view.substr( n + 1 );
+            const std::optional<int> step = integer( view.substr( 0, n ), 1 );
+            const std::optional<int> offset = rest.empty() ? 0 : rest.front() == '+' || rest.front() == '-' ? integer( rest, std::nullopt ) : std::nullopt;
+            return step && offset ? std::optional( child_order{ .from = from, .step = *step, .offset = *offset } ) : std::nullopt;
+        }
+
+        // 順番の条件(:first-child など。i は名前の次の位置。括弧があれば読み進める)。順番の条件の名前でなければ空
+        struct read_order
+        {
+            std::optional<child_order> order;
+            bool failed = false;   // 順番の条件だが読めない(why に理由)
+        };
+        read_order parse_child_order( std::string_view name, std::string_view text, std::size_t& i, std::string& why )
+        {
+            using origin = child_order::origin;
+            if( name == "first-child" || name == "last-child" || name == "only-child" )
+            {
+                return { child_order{ .from = name == "first-child" ? origin::first : name == "last-child" ? origin::last : origin::only } };
+            }
+            if( name != "nth-child" && name != "nth-last-child" )
+            {
+                return {};
+            }
+            const std::optional<std::string_view> inside = i < text.size() && text[ i ] == '(' ? read_parentheses( text, i ) : std::nullopt;
+            const std::optional<child_order> order = inside ? parse_order( *inside, name == "nth-child" ? origin::first : origin::last ) : std::nullopt;
+            if( !order )
+            {
+                why = inside && inside->find( " of " ) != std::string_view::npos
+                          ? unsupported( std::format( ":{}() の of(条件に合う子だけを数えること)", name ) )
+                          : std::format( ":{}( … ) は番号・odd・even・2n + 1 の形で書きます", name );
+                return { .failed = true };
+            }
+            return { order };
+        }
+
         // :not( … ) の中(単純なセレクター .クラス か :状態 をカンマで並べたもの)を part の「無いこと」の条件に足す
         bool parse_negation( std::string_view inside, selector::part& part, std::string& why )
         {
@@ -706,6 +788,11 @@ namespace ne::ui
                     }
                     return false;
                 }
+                const read_order read = one.front() == ':' ? parse_child_order( name, one, i, why ) : read_order{};
+                if( read.failed )
+                {
+                    return false;
+                }
                 if( i < one.size() )
                 {
                     why = unsupported( std::format( ":not() の中の複合・複雑なセレクター \"{}\"(.クラス か :状態 を 1 つずつ書く)", one ) );
@@ -714,6 +801,10 @@ namespace ne::ui
                 if( one.front() == '.' )
                 {
                     part.excluded_classes.push_back( class_id( name ) );
+                }
+                else if( read.order )
+                {
+                    part.excluded_orders.push_back( *read.order );
                 }
                 else if( name == "enabled" )
                 {
@@ -770,6 +861,17 @@ namespace ne::ui
                 if( kind == '.' )
                 {
                     part.classes.push_back( class_id( name ) );
+                    ++specificity;
+                    continue;
+                }
+                const read_order read = parse_child_order( name, text, i, why );
+                if( read.failed )
+                {
+                    return std::nullopt;
+                }
+                if( read.order )
+                {
+                    part.orders.push_back( *read.order );
                     ++specificity;
                     continue;
                 }
@@ -877,6 +979,16 @@ namespace ne::ui
         return out;
     }
 
+    bool child_order::matches( u32 number, u32 count ) const noexcept
+    {
+        if( from == origin::only )
+        {
+            return count == 1;
+        }
+        const int distance = static_cast<int>( from == origin::first ? number : count - number + 1 ) - offset;
+        return step == 0 ? distance == 0 : distance % step == 0 && distance / step >= 0;
+    }
+
     // --- 規則が依る状態・クラス ---
 
     void style_dependencies::add( const selector& s )
@@ -888,6 +1000,7 @@ namespace ne::ui
         target_states |= s.parts.back().states | s.parts.back().excluded_states;
         const std::size_t ancestors = s.parts.size() - 1;
         ancestor_conditions = ancestor_conditions || ancestors > 0;
+        target_orders = target_orders || s.parts.back().ordered();
         const auto add_class = [ & ]( u32 c ) {
             const auto at = std::lower_bound( ancestor_classes.begin(), ancestor_classes.end(), c );
             if( at == ancestor_classes.end() || *at != c )
@@ -902,6 +1015,7 @@ namespace ne::ui
             ( k + 1 == ancestors && part.direct ? parent_states : ancestor_states ) |= part.states | part.excluded_states;
             std::ranges::for_each( part.classes, add_class );
             std::ranges::for_each( part.excluded_classes, add_class );
+            ancestor_orders = ancestor_orders || part.ordered();
         }
     }
 

@@ -13,6 +13,7 @@
 // - 書き間違いのあるファイルでは、番号が markup と合わないことがある(呼ぶ側は markup の書き間違いが無いときだけ直す)
 
 #include "ne/core/types.h"
+#include "ne/ui/markup.h"
 
 #include <optional>
 #include <span>
@@ -36,6 +37,7 @@ namespace ne::editor
     {
         std::string tag;           // loose_text なら "text"
         bool loose_text = false;   // box の中に直接書いた文字(begin〜end がその文字。前後の空白を除く)
+        ui::markup_content content = ui::markup_content::elements;   // 中に書けるもの
         std::vector<nui_attribute> attributes;
         u32 begin = 0;         // < の位置
         u32 open_end = 0;      // 開きタグの > の後
@@ -49,8 +51,8 @@ namespace ne::editor
         std::optional<u32> template_index;   // テンプレートの中なら、その番号(nui_source::templates)
 
         const nui_attribute* attribute( std::string_view name ) const noexcept;
-        bool raw_content() const noexcept { return !loose_text && ( tag == "text" || tag == "rich" ); }   // 中身は文字
-        bool container() const noexcept;   // 子の要素を持てる(box・slot・知らない名前のタグ)
+        bool raw_content() const noexcept { return !loose_text && content == ui::markup_content::text; }   // 中身は文字
+        bool container() const noexcept;   // どんな子の要素も持てる(box・slot・page・知らない名前のタグ。dropdown などは決まった子だけなので違う)
     };
 
     // 要素を置く所: parent の子の index 番目。parent が無ければ一番外(in_template があれば、その番号のテンプレートの一番外)

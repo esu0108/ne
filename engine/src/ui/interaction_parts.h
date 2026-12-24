@@ -38,6 +38,10 @@ namespace ne::ui::detail
         scroll_controller( document& doc, const interaction_settings& settings ) : m_doc( doc ), m_settings( settings ) {}
 
         void by_wheel( node target_node, glm::vec2 notches );   // 乗っている要素から先祖へ、まだずらせる要素をずらす
+        // from から先祖へ、まだずらせる要素を amount(論理ピクセル)だけずらす / 見えている大きさの 90% だけ縦にずらす
+        void by_amount( node from, glm::vec2 amount );
+        void by_page( node from, float direction );       // direction: +1 なら下、-1 なら上
+        bool scrollable( node n ) const noexcept;         // スクロールする要素で、ずらせる中身がある
         void into_view( node n );                         // n が見えるよう、スクロールする先祖をずらす
         glm::vec2 target( node n ) const noexcept;        // 滑らかなスクロールの行き先(途中でなければ今の位置)
         void to( node n, glm::vec2 offset );              // 行き先を決める(smooth_scroll_time が 0 ならすぐに)
@@ -54,6 +58,8 @@ namespace ne::ui::detail
             glm::vec2 to = glm::vec2( 0.0f );
             glm::vec2 last = glm::vec2( 0.0f );
         };
+
+        bool shift_target( node n, glm::vec2 amount );    // 行き先を amount だけずらす。もうずらせなければ false
 
         document& m_doc;
         const interaction_settings& m_settings;
@@ -151,10 +157,14 @@ namespace ne::ui::detail
             bool activate_pressed = false;
             bool activate_down = false;
             bool cancel = false;
+            glm::vec2 scroll = glm::vec2( 0.0f );   // 右スティックの倒し具合(右・下が正)
+            int pages = 0;                          // PageDown の回数 - PageUp の回数
             input_source source = input_source::keyboard;
         };
 
         node focusable_ancestor( node n ) const noexcept;
+        template <class F>
+        void visit_displayed( F&& visit ) const;   // フォーカスを動かす範囲の、並べている要素(display: none の部分木を除く)を要素の順に
         void collect_focusable( std::vector<node>& out ) const;
         void move( direction dir, input_source source );
         void move_in_order( bool backward, input_source source );
@@ -164,6 +174,8 @@ namespace ne::ui::detail
         void read_gamepads( std::span<const platform::gamepad_state> gamepads, navigation_intent& intent ) const;
         void step( const navigation_intent& intent, float delta_time );
         void activate( const navigation_intent& intent );
+        void scroll( const navigation_intent& intent, float delta_time );
+        node scroll_start() const;   // ずらし始める要素: フォーカスを囲むずらせる要素。無ければ、見えている一番大きいもの
 
         document& m_doc;
         const interaction_settings& m_settings;

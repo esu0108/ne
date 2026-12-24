@@ -69,6 +69,7 @@ namespace ne::editor
           m_font_faces( sources.assets != nullptr && sources.jobs != nullptr ? std::make_unique<app::ui_font_faces>( *sources.assets, *sources.jobs, host.fonts() )
                                                                              : nullptr ),
           m_preview( std::make_unique<ui::document>( host.text_engine() ) ),
+          m_idle_input( *m_preview ), m_idle_popups( host.text_engine() ), m_widgets( *m_preview, m_idle_input, m_idle_popups, { .texts = &m_strings } ),
           m_images( sources.assets != nullptr && sources.textures != nullptr ? std::make_unique<app::ui_images>( *sources.assets, *sources.textures ) : nullptr ),
           m_languages( sources.languages ), m_strings_folder( sources.strings_folder ), m_drafts( sources.drafts ), m_localizer( *m_preview, m_strings )
     {
@@ -285,20 +286,41 @@ namespace ne::editor
         {
             rebuild();
         }
+        show_selected_page();
+    }
+
+    void ui_preview::show_selected_page()
+    {
+        const std::span<const ui::markup_element> elements = m_markup.elements();
+        for( std::optional<u32> at = m_selected; at && *at < elements.size() && *at < m_source.elements.size(); )
+        {
+            const std::optional<u32> parent = m_source.elements[ *at ].parent;
+            if( parent && *parent < elements.size() && elements[ *at ].kind == ui::markup_kind::page )
+            {
+                if( ui::tabs* pages = m_widgets.find<ui::tabs>( m_instance.node_of( *parent ) ) )
+                {
+                    pages->set_selected( m_source.index_in_parent( *at ) );
+                }
+            }
+            at = parent;
+        }
     }
 
     void ui_preview::rebuild()
     {
         m_forced_node = {};
+        m_widgets.clear();
         m_instance.destroy( *m_preview );
         const nui_template* shown = m_selected ? m_source.template_of( *m_selected ) : nullptr;
         m_template = shown != nullptr && m_markup.has_template( shown->name ) ? shown->name : std::string();
-        m_instance = m_template.empty() ? m_markup.instantiate( *m_preview, m_root ) : m_markup.instantiate_template( m_template, *m_preview, m_root );
+        m_instance = m_template.empty() ? m_markup.instantiate( *m_preview, m_root, &m_widgets )
+                                        : m_markup.instantiate_template( m_template, *m_preview, m_root, &m_widgets );
         m_localizer.apply( m_root );
         if( m_selected && !m_instance.node_of( *m_selected ).valid() )
         {
             m_selected.reset();
         }
+        show_selected_page();
     }
 
     void ui_preview::set_settings( const ui_preview_settings& next )
@@ -326,6 +348,7 @@ namespace ne::editor
             m_font_faces->update();   // 系統が変わるとプレビューが並べ直す
         }
         m_localizer.refresh();   // 言語・表が変わったら "@キー" を書き直す
+        m_widgets.process();     // dropdown の選択肢の "@キー" も(入力は流していないので、値は変わらない)
         // 選んだ要素に付けて見る状態
         constexpr ui::state_flags forceable = ui::state_bit::hover | ui::state_bit::pressed | ui::state_bit::focus | ui::state_bit::focus_visible;
         const ui::node target = m_selected && m_forced != 0 ? m_instance.node_of( *m_selected ) : ui::node{};

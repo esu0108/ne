@@ -1,6 +1,7 @@
 #include "ne/ui/context_menu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace ne::ui
@@ -201,6 +202,16 @@ namespace ne::ui
         m_avoid = {};
     }
 
+    void context_menu::set_active_item( u32 item_id )
+    {
+        const auto it = std::ranges::find_if( m_items, [ & ]( const menu_item& item ) { return item.selectable() && item.id == item_id; } );
+        if( is_open() && it != m_items.end() )
+        {
+            m_keyboard = true;
+            set_active( 0, static_cast<int>( it - m_items.begin() ) );
+        }
+    }
+
     void context_menu::set_items( std::vector<menu_item> items )
     {
         if( !is_open() || items == m_items )
@@ -336,6 +347,7 @@ namespace ne::ui
         if( index >= 0 )
         {
             m_doc.set_state( p.rows[ static_cast<std::size_t>( index ) ], state_bit::selected, true );
+            p.reveal_active = m_keyboard;
         }
     }
 
@@ -553,7 +565,7 @@ namespace ne::ui
         return true;
     }
 
-    // ゲームパッド: 十字キー(繰り返す)、A で決める、B で戻る
+    // ゲームパッド: 十字キー・左スティック(繰り返す)、A で決める、B で戻る
     void context_menu::handle_gamepads( std::span<const platform::gamepad_state> gamepads, float delta_time )
     {
         int held = 0;
@@ -572,6 +584,11 @@ namespace ne::ui
                        : pad.down( gamepad_button::dpad_left )  ? 3
                        : pad.down( gamepad_button::dpad_right ) ? 4
                                                                 : 0;
+            }
+            if( held == 0 && glm::length( pad.left_stick ) >= m_input.settings().stick_threshold )
+            {
+                const glm::vec2 stick = pad.left_stick;   // 左スティックの倒し具合(上が正)
+                held = std::abs( stick.y ) >= std::abs( stick.x ) ? ( stick.y > 0.0f ? 1 : 2 ) : ( stick.x < 0.0f ? 3 : 4 );
             }
             accept |= pad.pressed( gamepad_button::a );
             back |= pad.pressed( gamepad_button::b );
@@ -940,6 +957,16 @@ namespace ne::ui
                 p.placed = true;
                 apply_animation( p );
                 moved = true;   // 見えるようにする(スタイルを計算し直す)
+            }
+            if( std::exchange( p.reveal_active, false ) && p.active >= 0 )
+            {
+                const rect chosen = m_doc.bounds( p.rows[ static_cast<std::size_t>( p.active ) ] );
+                const rect panel_view = m_doc.content_bounds( p.box );
+                const float over = std::max( chosen.max.y - panel_view.max.y, 0.0f ) + std::min( chosen.min.y - panel_view.min.y, 0.0f );
+                if( over != 0.0f )
+                {
+                    m_doc.set_scroll( p.box, m_doc.scroll( p.box ) + glm::vec2( 0.0f, over / scale ) );
+                }
             }
         }
         return moved;

@@ -1,15 +1,19 @@
 // nss を CSS に寄せた書き方: CSS で書ける書き方を CSS と同じ意味で読むこと、対応していない物を書き間違いと分けて知らせること。
 // 枠線の省略形、position の relative・両側の伸び・inset、理由付きの知らせ、transition の順不同、省略形と別名、色、
-// box-shadow とグラデーション、!important・initial・rem・:not()・:enabled・@font-face の url()・セレクターの並び
+// box-shadow とグラデーション、!important・initial・rem・:not()・:enabled・@font-face の url()・セレクターの並び、
+// 子の並びの順番(:nth-child() など)、:focus-within
 
 #include "ne/core/log.h"
 #include "ne/ui/document.h"
+#include "ne/ui/interaction.h"
 #include "ne/ui/style_sheet.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace ne;
@@ -249,7 +253,7 @@ TEST_CASE_FIXTURE( css_fixture, "知らせ: CSS では書けるが nss では対
     check_unsupported( ".a { word-spacing: 2px; }", "word-spacing" );
     check_unsupported( ".a { --gap: 4px; }", "$名前" );
     check_unsupported( ".a::before { opacity: 1; }", "::before" );
-    check_unsupported( ".a:first-child { opacity: 1; }", ":first-child" );
+    check_unsupported( ".a:first-of-type { opacity: 1; }", ":first-of-type" );
     check_unsupported( "div { opacity: 1; }", "型セレクター" );
     check_unsupported( "#main { opacity: 1; }", "#id" );
     check_unsupported( ".a + .b { opacity: 1; }", "+" );
@@ -778,4 +782,169 @@ TEST_CASE_FIXTURE( css_fixture, "割合を書ける項目では、ほかの書�
 {
     CHECK_FALSE( mentions( load( ".a { font-size: 50% wrong; }" ), "の割合" ) );
     CHECK( mentions( load( ".a { padding: 10%; }" ), "の割合" ) );
+}
+
+// --- 子の並びの順番(:first-child・:nth-child() など) ---
+
+namespace
+{
+    // parent の子のうち、不透明度が 0.5 になったもの("x--" の形。x が合った子)
+    std::string matched_children( const document& doc, node parent )
+    {
+        std::string out;
+        for( node c = doc.first_child( parent ); c.valid(); c = doc.next_sibling( c ) )
+        {
+            out += doc.visual( c ).opacity == 0.5f ? 'x' : '-';
+        }
+        return out;
+    }
+}
+
+TEST_CASE_FIXTURE( css_fixture, "順番の条件: :first-child・:last-child・:only-child・:nth-child()・:nth-last-child() と :not()" )
+{
+    const node list = doc.create( doc.root(), "list" );
+    for( int i = 0; i < 7; ++i )
+    {
+        doc.create( list, "row" );
+    }
+    const node single = doc.create( doc.root(), "list" );
+    doc.create( single, "row" );
+    const auto matched = [ & ]( std::string_view condition ) {
+        CHECK( load( std::string( ".row" ) + std::string( condition ) + " { opacity: 0.5; }" ).messages.empty() );
+        update();
+        return matched_children( doc, list ) + " " + matched_children( doc, single );
+    };
+    CHECK( matched( ":first-child" ) == "x------ x" );
+    CHECK( matched( ":last-child" ) == "------x x" );
+    CHECK( matched( ":only-child" ) == "------- x" );
+    CHECK( matched( ":nth-child( 3 )" ) == "--x---- -" );
+    CHECK( matched( ":nth-child( odd )" ) == "x-x-x-x x" );
+    CHECK( matched( ":nth-child(even)" ) == "-x-x-x- -" );
+    CHECK( matched( ":nth-child( 3n + 1 )" ) == "x--x--x x" );
+    CHECK( matched( ":nth-child( 3N-1 )" ) == "-x--x-- -" );
+    CHECK( matched( ":nth-child( -n + 3 )" ) == "xxx---- x" );
+    CHECK( matched( ":nth-child( n + 6 )" ) == "-----xx -" );
+    CHECK( matched( ":nth-child( n )" ) == "xxxxxxx x" );
+    CHECK( matched( ":nth-child( 0 )" ) == "------- -" );
+    CHECK( matched( ":nth-last-child( 2 )" ) == "-----x- -" );
+    CHECK( matched( ":not( :last-child )" ) == "xxxxxx- -" );
+    CHECK( matched( ":not( :first-child, :nth-child( 2n ) )" ) == "--x-x-x -" );
+    CHECK( matched( ":not( :only-child )" ) == "xxxxxxx -" );   // 最初の子でも、1 つだけでなければ合う
+    CHECK( matched( ":nth-child( n + 2 ):nth-child( -n + 4 )" ) == "-xxx--- -" );
+
+    CHECK( parse_selector( ".row:nth-child( 2n ):not( :first-child )" )->specificity == 3 );
+    for( const char* bad : { ".row:nth-child { opacity: 1; }", ".row:nth-child() { opacity: 1; }", ".row:nth-child( 2x ) { opacity: 1; }",
+                             ".row:nth-child( n2 ) { opacity: 1; }", ".row:nth-child( + ) { opacity: 1; }" } )
+    {
+        CAPTURE( bad );
+        const style_parse_result r = load( bad );
+        CHECK( r.errors == 1 );
+        CHECK( r.unsupported == 0 );
+    }
+    CHECK( load( ".row:nth-child( 2 of .a ) { opacity: 1; }" ).unsupported == 1 );
+}
+
+TEST_CASE_FIXTURE( css_fixture, "順番の条件: 子を足す・消す・動かす・別の親へ移すと、同じ親の子が計算し直される。隠した子も数える" )
+{
+    const node list = doc.create( doc.root(), "list" );
+    const node other = doc.create( doc.root(), "list" );
+    load( ".row:nth-child( even ), .row:last-child { opacity: 0.5; } .row:first-child .label { opacity: 0.5; } .hidden { display: none; }" );
+    std::vector<node> rows;
+    for( int i = 0; i < 3; ++i )
+    {
+        rows.push_back( doc.create( list, "row" ) );
+        doc.create( rows.back(), "label" );
+    }
+    const auto label = [ & ]( node row ) { return doc.visual( doc.first_child( row ) ).opacity; };
+    update();
+    CHECK( matched_children( doc, list ) == "-xx" );
+    CHECK( label( rows[ 0 ] ) == 0.5f );
+    CHECK( label( rows[ 1 ] ) == 1.0f );
+
+    rows.push_back( doc.create( list, "row" ) );
+    update();
+    CHECK( matched_children( doc, list ) == "-x-x" );
+
+    doc.move( rows[ 1 ], list, rows[ 0 ] );   // 先頭へ
+    update();
+    CHECK( matched_children( doc, list ) == "-x-x" );
+    CHECK( doc.visual( rows[ 0 ] ).opacity == 0.5f );
+    CHECK( label( rows[ 0 ] ) == 1.0f );   // 先祖の条件の順番
+    CHECK( label( rows[ 1 ] ) == 0.5f );
+
+    doc.add_class( rows[ 1 ], "hidden" );
+    update();
+    CHECK( doc.visual( rows[ 0 ] ).opacity == 0.5f );   // 隠しても番号は変わらない(CSS と同じ)
+
+    doc.destroy( rows[ 1 ] );
+    update();
+    CHECK( matched_children( doc, list ) == "-xx" );
+    CHECK( label( rows[ 0 ] ) == 0.5f );
+
+    doc.move( rows[ 0 ], other );
+    update();
+    CHECK( matched_children( doc, list ) == "-x" );
+    CHECK( matched_children( doc, other ) == "x" );
+
+    // 並びの変わった親ごと消しても、使い回した番号の要素を取り違えない
+    doc.create( list, "row" );
+    doc.destroy( list );
+    doc.create( doc.root(), "row" );
+    update();
+    CHECK( matched_children( doc, other ) == "x" );
+}
+
+TEST_CASE_FIXTURE( css_fixture, "順番の条件: 使わないシートでは子を足しても兄弟を計算し直さない" )
+{
+    const node list = doc.create( doc.root(), "list" );
+    for( int i = 0; i < 1000; ++i )
+    {
+        doc.create( list, "row" );
+    }
+    load( ".row { opacity: 0.5; }" );
+    update();
+    doc.create( list, "row" );
+    update();
+    CHECK( doc.statistics().restyled == 1 );
+
+    load( ".row:nth-child( 2n ) { opacity: 0.5; }" );
+    update();
+    doc.create( list, "row" );
+    update();
+    CHECK( doc.statistics().restyled == 1002 );
+}
+
+// --- :focus-within ---
+
+TEST_CASE_FIXTURE( css_fixture, ":focus-within: 自分か子孫にフォーカスがある間だけ付く" )
+{
+    CHECK( load( ".field:focus-within { opacity: 0.5; } .field:not( :focus-within ) .hint { opacity: 0.25; }" ).messages.empty() );
+    visual_style focusable;
+    focusable.focusable = true;
+    const auto make = [ & ] {
+        const node field = doc.create( doc.root(), "field" );
+        doc.create( field, "hint" );
+        return std::pair( field, doc.create( doc.create( field ), "input", sized( 20.0f, 20.0f ), focusable ) );
+    };
+    const auto [ a, a_input ] = make();
+    const auto [ b, b_input ] = make();
+    interaction input( doc );
+    const auto focus = [ & ]( node n ) {
+        input.set_focus( n, input_source::keyboard );
+        input.process( {}, {}, 0.016f );
+        update();
+    };
+    focus( {} );
+    CHECK( doc.visual( a ).opacity == 1.0f );
+    CHECK( doc.visual( doc.first_child( a ) ).opacity == 0.25f );
+    focus( a_input );
+    CHECK( doc.visual( a ).opacity == 0.5f );
+    CHECK( doc.visual( doc.first_child( a ) ).opacity == 1.0f );
+    CHECK( doc.visual( b ).opacity == 1.0f );
+    CHECK( ( doc.state( a_input ) & state_bit::focus_within ) != 0 );   // 自分にも付く(CSS と同じ)
+    focus( b_input );
+    CHECK( doc.visual( a ).opacity == 1.0f );
+    CHECK( doc.visual( b ).opacity == 0.5f );
+    focus( {} );
+    CHECK( doc.visual( b ).opacity == 1.0f );
 }

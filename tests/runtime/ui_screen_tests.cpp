@@ -6,6 +6,7 @@
 #include "ne/app/ui_screen.h"
 #include "ne/app/ui_strings.h"
 #include "ne/ui/string_table.h"
+#include "ne/ui/widgets.h"
 #include "ne/job/job.h"
 #include "ne/render/gpu_texture.h"
 #include "ne/ui/render_feature.h"
@@ -568,4 +569,130 @@ TEST_CASE( "ui_screen: .nui の tooltip を、乗ってしばらくすると出�
     frame( 0.0f );
     frame( 0.6f );
     CHECK( count() == 1 );
+}
+
+TEST_CASE( "ui_screen: dropdown を popups() に出す。開いている間はゲームにも後ろの画面にも入力を渡さず、Esc はメニューだけを閉じる" )
+{
+    screen_assets a;
+    auto screen = app::ui_screen::create( { .assets = a.database, .source = "ui/main.nui" } );
+    REQUIRE( screen );
+    app::ui_screen& s = *screen.value();
+    ui::dropdown quality( s.doc(), s.input(), s.popups(), s.find( "hud" ), { "低い", "高い" } );
+    app::input_focus focus;
+    app::frame_packet packet;
+    std::size_t drawn = 0;
+    const auto frame = [ & ]( const platform::input_state& input ) {
+        focus.begin_frame( input );
+        app::frame_context f{ .delta_time = 0.016f, .input = input, .focus = focus, .packet = packet, .viewport = glm::vec2( 800.0f, 600.0f ) };
+        s.process( f );
+        quality.process();
+        s.draw( f, 1.0f );
+        drawn = packet.parameters.get<ui::ui_overlay>().list->primitives().size();
+    };
+    const glm::vec2 outside( 700.0f, 500.0f );
+    const auto key = [ & ]( platform::key k ) { return test::with_key( test::at( outside ), k ); };
+    frame( test::at( outside ) );
+    CHECK( focus.pointer_free() );
+    CHECK( focus.keyboard_free() );
+    const std::size_t closed = drawn;
+
+    const auto center = [ & ] {
+        const ui::rect r = s.doc().bounds( quality.box() );
+        return ( r.min + r.max ) * 0.5f;
+    };
+    frame( test::click_at( center() ) );
+    REQUIRE( quality.menu().is_open() );
+    frame( test::at( outside ) );
+    CHECK( drawn > closed );   // 開く動きが始まると、画面の UI の手前に描く
+    CHECK_FALSE( focus.pointer_free() );
+    CHECK_FALSE( focus.keyboard_free() );
+    CHECK_FALSE( focus.gamepad_free() );
+    CHECK_FALSE( s.hovered( "hud" ) );
+
+    // 行を押すと選んで閉じる
+    frame( test::click_at( test::menu_row_center( quality.menu(), quality.menu().row( 0, 1 ) ) ) );
+    CHECK( quality.changed() );
+    CHECK( quality.selected() == 1 );
+    frame( test::at( outside ) );
+    CHECK( focus.pointer_free() );
+    CHECK( focus.keyboard_free() );
+
+    // キーで開き、Esc で閉じても、画面の戻る操作にはならない
+    s.set_navigation( true );
+    s.input().set_focus( quality.box(), ui::input_source::keyboard );
+    frame( test::at( outside ) );
+    frame( key( platform::key::enter ) );
+    REQUIRE( quality.menu().is_open() );
+    CHECK( quality.menu().active( 0 ) == 1 );
+    frame( test::at( outside ) );
+    frame( key( platform::key::escape ) );
+    CHECK_FALSE( quality.menu().is_open() );
+    CHECK_FALSE( s.cancelled() );
+    CHECK( s.input().focused( quality.box() ) );
+    frame( test::at( outside ) );
+    frame( key( platform::key::escape ) );
+    CHECK( s.cancelled() );
+}
+
+TEST_CASE( "ui_screen: .nui に書いたウィジェットを edit で変数とつなぐ。要素を作り直してもつながったままで、テンプレートからも作れる" )
+{
+    screen_assets a;
+    const auto page = []( std::string_view volume ) {
+        return nui( std::format( "<slider id=\"volume\" max=\"100\" step=\"10\" {}/><dropdown id=\"mode\"><option>@off</option><option>@on</option></dropdown>", volume ) ) +
+               "<template name=\"row\"><checkbox id=\"use\">@on</checkbox></template>\n";
+    };
+    write( a.sources.path() / "ui" / "main.nui", page( "" ) );
+    fake_reloader reloader( a.sources.path() );
+    ui::string_table strings;
+    strings.load( "ja", "off = 切\non = 入\n" );
+    strings.load( "en", "off = Off\non = On\n" );
+    strings.set_language( "ja" );
+    auto screen = app::ui_screen::create( { .assets = a.database, .source = "ui/main.nui", .reloader = &reloader, .strings = &strings, .navigation = true } );
+    REQUIRE( screen );
+    app::ui_screen& s = *screen.value();
+    app::input_focus focus;
+    app::frame_packet packet;
+    int volume = 30;
+    bool mode = false;
+    const auto frame = [ & ]( const platform::input_state& input ) {
+        focus.begin_frame( input );
+        app::frame_context f{ .delta_time = 0.016f, .input = input, .focus = focus, .packet = packet, .viewport = glm::vec2( 800.0f, 600.0f ) };
+        s.process( f );
+        const bool changed = s.edit( "volume", volume );
+        s.draw( f, 1.0f );
+        return changed;
+    };
+    const platform::input_state none = test::at( glm::vec2( 700.0f, 500.0f ) );
+    const auto volume_shown = [ & ] { return s.widgets().find<ui::slider>( s.find( "volume" ) )->value(); };
+    CHECK_FALSE( frame( none ) );
+    CHECK( volume_shown() == 30.0 );
+    s.input().set_focus( s.find( "volume" ), ui::input_source::keyboard );
+    CHECK( frame( test::with_key( none, platform::key::right ) ) );
+    CHECK( volume == 40 );
+
+    // 言語を変えると選択肢も
+    const auto items = [ & ] { return s.widgets().find<ui::dropdown>( s.find( "mode" ) )->items(); };
+    CHECK( items() == std::vector<std::string>{ "切", "入" } );
+    strings.set_language( "en" );
+    frame( none );
+    CHECK( items() == std::vector<std::string>{ "Off", "On" } );
+
+    // テンプレートから作ったものは、要素でつなぐ
+    const ui::markup_instance row = s.instantiate_template( "row", s.doc().root() );
+    mode = true;
+    CHECK_FALSE( s.edit( row.find( "use" ), mode ) );
+    CHECK( s.widgets().find<ui::checkbox>( row.find( "use" ) )->checked() );
+    frame( none );
+
+    // 開いたメニューがあるまま作り直しても、値はつながっている
+    const ui::rect box = s.doc().bounds( s.find( "mode" ) );
+    frame( test::click_at( ( box.min + box.max ) * 0.5f ) );
+    CHECK( s.popups().popup_open() );
+    write( a.sources.path() / "ui" / "main.nui", page( "value=\"0\"" ) );
+    reloader.fire( "ui/main.nui" );
+    CHECK_FALSE( frame( none ) );
+    CHECK_FALSE( s.popups().popup_open() );
+    CHECK( volume == 40 );
+    CHECK( volume_shown() == 40.0 );
+    CHECK( items() == std::vector<std::string>{ "Off", "On" } );
 }

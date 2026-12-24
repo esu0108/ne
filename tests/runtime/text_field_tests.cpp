@@ -4,12 +4,16 @@
 #include "ne/ui/font.h"
 #include "ne/ui/font_library.h"
 #include "support/read_file.h"
+#include "ne/ui/style_sheet.h"
 #include "ne/ui/text_field.h"
+#include "ne/ui/widgets.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 
 using namespace ne;
 using namespace ne::ui;
@@ -417,4 +421,235 @@ TEST_CASE_FIXTURE( fixture, "text_field は document を通して IME の位置�
     CHECK_FALSE( field->focused() );
     CHECK_FALSE( ui.text_input_area() );
     CHECK_FALSE( ui.wants_keyboard() );
+}
+
+namespace
+{
+    // 描いた字の色(どの字も同じ色のとき。字が無いか、色が混ざっていれば std::nullopt)
+    std::optional<u32> glyph_color( const document& doc )
+    {
+        draw_list list;
+        doc.paint( list );
+        std::optional<u32> found;
+        for( const auto& p : list.primitives() )
+        {
+            if( p.kind == shader::ui_kind_glyph )
+            {
+                if( found && *found != p.color )
+                {
+                    return std::nullopt;
+                }
+                found = p.color;
+            }
+        }
+        return found;
+    }
+
+    // 描いた四角のうち、キャレット(一番最後の四角)の色と、その手前に重ねた四角(選択範囲か、変換中の下線)の色
+    struct overlay_colors
+    {
+        u32 caret = 0;
+        u32 under = 0;
+    };
+
+    overlay_colors overlay_of( const document& doc )
+    {
+        draw_list list;
+        doc.paint( list );
+        overlay_colors out;
+        for( const auto& p : list.primitives() )
+        {
+            if( p.kind == shader::ui_kind_box )
+            {
+                out = { .caret = p.color, .under = out.caret };
+            }
+        }
+        return out;
+    }
+
+    // 読んだスタイルシート(document より長く生かす)
+    struct test_sheet
+    {
+        style_sheet sheet;
+        explicit test_sheet( std::string_view source ) { CHECK( parse_style_sheet( source, sheet, "test.nss" ).messages.empty() ); }
+    };
+
+    constexpr color red = color::rgb( 0xFF0000 );
+    constexpr color green = color::rgb( 0x00FF00 );
+    constexpr color blue = color::rgb( 0x0000FF );
+}
+
+TEST_CASE( "text_field の色: キャレット・選択範囲・変換中の下線はスタイルに従い、auto のキャレットは文字の色" )
+{
+    const test_sheet sheet( ".form { color: #ff0000; selection-color: #00ff00; }" );
+    const test_sheet carets( ".form { caret-color: #0000ff; }" );
+    const test_sheet automatic( ".ne-text-field { caret-color: auto; selection-color: auto; }" );   // 先祖の色を打ち消す
+    fixture f;
+    f.field->set_text( "abc" );
+    f.field->select_all();
+    f.frame();
+    // どこにも書かなければ、文字とキャレットは白、選択範囲は既定の色
+    CHECK( glyph_color( f.doc ) == color::white().packed() );
+    CHECK( overlay_of( f.doc ).caret == color::white().packed() );
+    CHECK( overlay_of( f.doc ).under == color::rgba( 0x7F5AF080 ).packed() );
+
+    f.doc.add_style_sheet( sheet.sheet );
+    f.doc.add_class( f.doc.root(), "form" );
+    f.frame();
+    CHECK( glyph_color( f.doc ) == red.packed() );
+    CHECK( overlay_of( f.doc ).caret == red.packed() );
+    CHECK( overlay_of( f.doc ).under == green.packed() );
+
+    f.doc.add_style_sheet( carets.sheet );
+    f.frame();
+    CHECK( glyph_color( f.doc ) == red.packed() );
+    CHECK( overlay_of( f.doc ).caret == blue.packed() );
+    f.doc.add_style_sheet( automatic.sheet );
+    f.frame();
+    CHECK( overlay_of( f.doc ).caret == red.packed() );
+    CHECK( overlay_of( f.doc ).under == color::rgba( 0x7F5AF080 ).packed() );
+
+    platform::input_state composing;
+    composing.composition = { .text = "かな", .caret = 6 };
+    f.frame( composing );
+    CHECK( overlay_of( f.doc ).under == red.with_alpha( 0.8f ).packed() );
+}
+
+TEST_CASE( "text_field の色: オプションに書いた色はスタイルより強い" )
+{
+    const test_sheet sheet( ".form { color: #ffffff; caret-color: #ffffff; selection-color: #ffffff; } "
+                            ".ne-text-field-text, .ne-text-field-placeholder { color: #ffffff; }" );
+    fixture f;
+    f.field.emplace( f.doc, f.ui, f.doc.root(),
+                     text_field_options{ .placeholder = "abc", .text_color = red, .placeholder_color = green, .caret = blue, .selection = green } );
+    f.doc.add_style_sheet( sheet.sheet );
+    f.doc.add_class( f.doc.root(), "form" );
+    f.ui.set_focus( f.field->box(), input_source::keyboard );
+    f.frame();
+    CHECK( glyph_color( f.doc ) == green.packed() );
+    CHECK( overlay_of( f.doc ).caret == blue.packed() );
+    f.send( { typed( "x" ) } );
+    f.field->select_all();
+    CHECK( glyph_color( f.doc ) == red.packed() );
+    CHECK( overlay_of( f.doc ).under == green.packed() );
+}
+
+TEST_CASE( "text_field のプレースホルダー: 先祖や文字の要素に color があっても薄い色で出し、クラスで変えられる。キャレットは文字の色のまま" )
+{
+    const test_sheet sheet( ".form { color: #0000ff; } .ne-text-field-text { color: #ff0000; }" );
+    const test_sheet placeholder( ".ne-text-field-placeholder { color: #00ff00; }" );
+    fixture f;
+    f.field->set_placeholder( "abc" );
+    f.doc.add_style_sheet( sheet.sheet );
+    f.doc.add_class( f.doc.root(), "form" );
+    f.frame();
+    CHECK( f.doc.has_class( f.field->box(), "empty" ) );
+    CHECK( glyph_color( f.doc ) == color::rgba( 0xFFFFFF59 ).packed() );
+    CHECK( overlay_of( f.doc ).caret == red.packed() );
+    f.doc.add_style_sheet( placeholder.sheet );
+    f.frame();
+    CHECK( glyph_color( f.doc ) == green.packed() );
+
+    // 変換中も、打った後も、プレースホルダーは出ない
+    platform::input_state composing;
+    composing.composition = { .text = "かな", .caret = 6 };
+    f.frame( composing );
+    CHECK( glyph_color( f.doc ) == red.packed() );
+    f.frame();
+    CHECK( glyph_color( f.doc ) == green.packed() );
+    f.send( { typed( "x" ) } );
+    CHECK_FALSE( f.doc.has_class( f.field->box(), "empty" ) );
+    CHECK( glyph_color( f.doc ) == red.packed() );
+}
+
+TEST_CASE( "text_field のプレースホルダー: 文字と同じ位置から始まり、複数行なら枠の幅で折り返す" )
+{
+    for( const bool multiline : { false, true } )
+    {
+        CAPTURE( multiline );
+        fixture f( multiline, 80.0f );
+        const std::string words = "aaaa bbbb cccc dddd eeee";
+        const auto first_glyph_and_bottom = [ & ] {
+            draw_list list;
+            f.doc.paint( list );
+            glm::vec3 out( -1.0f );
+            for( const auto& p : list.primitives() )
+            {
+                if( p.kind == shader::ui_kind_glyph )
+                {
+                    out = out.x < 0.0f ? glm::vec3( p.rect.x, p.rect.y, p.rect.w ) : glm::vec3( out.x, out.y, std::max( out.z, p.rect.w ) );
+                }
+            }
+            return out;
+        };
+        f.field->set_placeholder( words );
+        f.frame();
+        const rect empty_caret = f.field->caret_rect();
+        const glm::vec3 placeholder = first_glyph_and_bottom();
+        f.field->set_text( words );
+        f.field->select( 0, 0 );
+        f.frame();
+        const glm::vec3 written = first_glyph_and_bottom();
+        REQUIRE( written.x >= 0.0f );
+        CHECK( placeholder.x == doctest::Approx( written.x ) );
+        CHECK( placeholder.y == doctest::Approx( written.y ) );
+        CHECK( placeholder.z == doctest::Approx( written.z ) );   // 同じ行の数
+        CHECK( f.field->caret_rect().min.x == doctest::Approx( empty_caret.min.x ) );
+        CHECK( f.field->caret_rect().min.y == doctest::Approx( empty_caret.min.y ) );
+    }
+}
+
+TEST_CASE( "text_field の空のときのキャレットの高さ: 先祖から受け継いだ字の大きさで決まる" )
+{
+    const test_sheet sheet( ".form { font-size: 40px; line-height: 1.5; }" );
+    fixture f;
+    f.field.emplace( f.doc, f.ui, f.doc.root() );
+    f.doc.add_style_sheet( sheet.sheet );
+    f.doc.add_class( f.doc.root(), "form" );
+    f.frame();
+    CHECK( f.field->caret_rect().height() == doctest::Approx( 60.0f ) );
+}
+
+TEST_CASE( "number_field: .ne-number に書いた文字の色と大きさが、見せている値と打ち込み中の文字の両方に効く" )
+{
+    const test_sheet sheet( ".ne-number { color: #ff0000; font-size: 14px; font-weight: 700; }" );
+    text_system text;
+    font_library fonts;
+    fonts.add( "body", test_font() );
+    document doc{ text };
+    doc.set_fonts( fonts );
+    interaction ui{ doc };
+    doc.add_style_sheet( sheet.sheet );
+    layout_style box;
+    box.width = length::px( 120.0f );
+    number_field number( doc, ui, doc.root(), {}, box );
+    number.set_value( 12.0 );
+    const auto frame = [ & ]( const platform::input_state& input ) {
+        ui.process( input, {}, 0.016f );
+        number.process();
+        doc.update( glm::vec2( 400.0f ), 1.0f );
+    };
+    // 文字の要素のスタイル(値の文字と、打ち込みのフィールドの中の文字)
+    const node value = doc.first_child( number.box() );
+    const node field_text = doc.first_child( doc.first_child( doc.next_sibling( value ) ) );
+    frame( {} );
+    CHECK( glyph_color( doc ) == red.packed() );
+    REQUIRE( doc.text_settings( value ) );
+    REQUIRE( doc.text_settings( field_text ) );
+    for( const node n : { value, field_text } )
+    {
+        CHECK( doc.text_settings( n )->size == 14.0f );
+        CHECK( doc.text_settings( n )->weight == 700.0f );
+    }
+
+    platform::input_state click;
+    click.cursor = glm::vec2( 60.0f, 11.0f );
+    click.cursor_inside = true;
+    click.pointer_events = { { mouse_button::left, true, click.cursor }, { mouse_button::left, false, click.cursor } };
+    frame( click );
+    frame( {} );
+    CHECK( number.editing() );
+    CHECK( glyph_color( doc ) == red.packed() );
+    CHECK( overlay_of( doc ).caret == red.packed() );
+    CHECK( overlay_of( doc ).under == color::rgba( 0x4C8DFF66 ).packed() );   // 組み込みの選択範囲の色
 }

@@ -8,6 +8,7 @@
 // - pick(): エディタの点の下の要素(markup::elements() の番号。作った要素の先祖をたどる)
 // - 選んだ要素の四角を重ねる(枠と、外側に余白・内側に padding の薄い色)。上に大きさの札、乗っている要素は細い枠
 // - 画面は周りに余白と影を付けて置き(外は格子)、下に解像度・倍率・言語の札(見た目は style_text())
+// - 入力のウィジェットは最初の値(value)で見せる(操作はできない)。tabs のページの中の要素を選ぶと、そのページを出す
 // - <slot> の要素は点線の枠と名前を重ねる(アプリが C++ のウィジェットを置く所)
 // - .nui とスタイルシートの文字は手元に持つ(markup_text()・sheets())。set_markup_text()・set_sheet_text() で書き換えると
 //   すぐ見た目に効き、save() で書く。書き換えたものがある間は、外で書き換えられても読み直さない
@@ -28,9 +29,12 @@
 #include "ne/core/types.h"
 #include "ne/ui/document.h"
 #include "ne/ui/localization.h"
+#include "ne/ui/interaction.h"
 #include "ne/ui/markup.h"
+#include "ne/ui/markup_widgets.h"
 #include "ne/ui/string_table.h"
 #include "ne/ui/style_sheet.h"
+#include "ne/ui/ui_root.h"
 
 #include "nss_source.h"
 #include "nui_source.h"
@@ -154,6 +158,7 @@ namespace ne::editor
 
     private:
         void rebuild();   // プレビューの要素を作り直す
+        void show_selected_page();   // 選んだ要素が tabs のページの中なら、そのページを出す
         void place_badges();
         void load_strings();
         std::vector<watched_file> strings_watch_list() const;
@@ -167,6 +172,10 @@ namespace ne::editor
         ui::document& m_host;
         std::unique_ptr<app::ui_font_faces> m_font_faces;   // m_preview が参照する系統(m_preview より後に壊れる)
         std::unique_ptr<ui::document> m_preview;
+        // ウィジェットを作るのに要るもの(入力は流さない)
+        ui::interaction m_idle_input;
+        ui::ui_root m_idle_popups;
+        ui::markup_widgets m_widgets;
         ui::node m_canvas;
         ui::node m_root;   // プレビューの中で、作った要素の親
         std::filesystem::path m_file;

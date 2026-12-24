@@ -141,3 +141,24 @@ TEST_CASE( "nui_source: テンプレートの一番外に足す・動かす・�
     const editor::nui_place target = editor::nui_move_target( src, 0, { .index = 0, .in_template = 0u } );
     CHECK( after.elements[ after.siblings( target )[ target.index ] ].attribute( "id" )->value == "a" );
 }
+
+TEST_CASE( "nui_source: 入力のウィジェットも markup と同じ順に読む。checkbox・option の中は文字で、決まった子だけの dropdown などには足せない" )
+{
+    const std::string text = "<box><checkbox id=\"c\">影 <b></checkbox><dropdown><option value=\"a\">甲</option><option/></dropdown><slider/>"
+                             "<tabs><page label=\"p\"><option>乙</option></page></tabs></box>";
+    const editor::nui_source src = editor::nui_source::parse( text );
+    const ui::markup m = ui::parse_markup( text, "a.nui", ui::markup_log::quiet ).markup;
+    REQUIRE( src.elements.size() == m.elements().size() );
+    for( std::size_t i = 0; i < src.elements.size(); ++i )
+    {
+        CHECK( src.elements[ i ].tag == m.elements()[ i ].tag );
+        CHECK( src.elements[ i ].children == m.elements()[ i ].children );
+    }
+    CHECK( src.elements[ 1 ].raw_content() );
+    CHECK_FALSE( src.elements[ 2 ].container() );   // dropdown
+    CHECK( src.elements[ 3 ].raw_content() );
+    CHECK_FALSE( src.elements[ 5 ].container() );   // slider
+    CHECK( src.elements[ 7 ].container() );         // page
+    CHECK( src.elements[ 8 ].container() );         // page の中の option はふつうのタグ
+    CHECK( editor::nui_set_text( text, src.elements[ 3 ], "丙" ).find( "<option value=\"a\">丙</option>" ) != std::string::npos );
+}

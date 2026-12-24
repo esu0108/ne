@@ -255,6 +255,7 @@ namespace ne::editor
                     }
                     return;
                 }
+                e.content = ui::markup_content_of( e.tag, open.empty() ? std::string_view() : std::string_view( out.elements[ open.back() ].tag ) );
                 if( e.raw_content() && !e.self_closing )
                 {
                     const std::size_t close = text.find( "</" + e.tag, i );
@@ -422,7 +423,7 @@ namespace ne::editor
 
     bool nui_element::container() const noexcept
     {
-        return !loose_text && tag != "text" && tag != "rich" && tag != "image" && tag != "icon";
+        return !loose_text && content == ui::markup_content::elements;
     }
 
     nui_source nui_source::parse( std::string_view text )

@@ -46,6 +46,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/scene_loading.h`](#ne-app-scene_loading-h) — Loads scene files (.nscene)
 - [`ne/app/standard_pipeline.h`](#ne-app-standard_pipeline-h) — The standard render pipeline and the features and modules it uses
 - [`ne/app/sub_windows.h`](#ne-app-sub_windows-h) — Tool windows (sub-windows that draw only UI)
+- [`ne/app/system_clipboard.h`](#ne-app-system_clipboard-h) — The OS clipboard in the form input fields take
 - [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — The terrain module
 - [`ne/app/ui_font_faces.h`](#ne-app-ui_font_faces-h) — Loads fonts from @font-face in .nss
 - [`ne/app/ui_fonts.h`](#ne-app-ui_fonts-h) — Screen UI fonts (from ne's language and font catalog)
@@ -1232,6 +1233,23 @@ Manages sub windows (OS windows that draw only UI)
 - `using window_id = u32` — Sub window id
 - `inline constexpr window_id no_window = 0` — Id meaning no sub window
 
+<a id="ne-app-system_clipboard-h"></a>
+
+## `ne/app/system_clipboard.h`
+
+app::system_clipboard: the OS clipboard in the form input fields take (ui::text_field_options::board and so on).
+
+### `ne::app::system_clipboard`(class)
+
+```cpp
+class system_clipboard final : public ui::clipboard
+```
+
+The OS clipboard
+
+- `std::string text() override` — Clipboard text
+- `void set_text( std::string_view utf8 ) override` — Puts text on the clipboard
+
 <a id="ne-app-terrain_module-h"></a>
 
 ## `ne/app/terrain_module.h`
@@ -1399,7 +1417,9 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. lay out and draw (puts u
 
 - Input: holds a ui::interaction. Hovered and pressed elements get :hover and :pressed (change appearance in .nss), and clicked() tells whether something was clicked. Asking by id means no re-lookup is needed after a reload rebuilds elements. The pointer over UI and keys while typing in an input field do not reach the game (input_focus; game controls read frame.focus.game_input()). Empty space (the root) passes through to the game
 - Keyboard and gamepad selection (set_navigation( true, "start" ) and so on; off by default): arrow keys, the d-pad and the left stick move between focusable elements (focusable: true in .nss; :focus changes their look), and Enter, Space and A press them (delivered to clicked()). While enabled, the UI takes the keyboard and gamepad (they are not passed to the game). Esc and B are reported by cancelled() (the game decides whether to close). If a mouse click on empty space removes the focus, selection stops (navigation() becomes false, and keys and the gamepad go to the game)
+- Write input widgets in the .nui, such as <slider id="volume" max="100" step="5"/> (ne/ui/markup.h), and connect them to variables every frame after process() with if( screen->edit( "volume", settings.volume ) ) { … } (writes the variable and returns true if a person changed it; otherwise shows the variable's value). The connection survives reloads that rebuild the elements. For variable types and replacing choices, see widgets() (ne/ui/markup_widgets.h)
 - For a window that blocks everything else until closed, use ui::confirm_dialog( screen->doc(), screen->input() ) (ne/ui/confirm_dialog.h). While open it can be operated with keyboard and gamepad even if navigation is off, and neither reaches the game
+- ui::dropdown and ui::context_menu are shown in popups() (ui::dropdown( screen->doc(), screen->input(), screen->popups(), parent element, choices )). While open, the menu uses the pointer, keyboard and gamepad, and none of them reach the game or the screen behind. They use the built-in look, not the .nui's sheets (change it with popups().add_style_sheet())
 - Text in the .nui tooltip attribute (document::set_tooltip()) appears shortly after hovering or selecting the element (ui::tooltip; style with .ne-tooltip)
 - To overlay other UI on the same screen, draw into the same target via draw()'s extra (one ui::ui_overlay per packet)
 - <stylesheet src> is relative to the .nui source file name and looked up in the asset list (found by name even after conversion)
@@ -1439,6 +1459,11 @@ Loads one UI file (.nui) and overlays it on screen
 - `static result<std::unique_ptr<ui_screen>> create( runtime& rt, std::string_view source, const ui::font_library* fonts = nullptr, const ui::text_lookup* strings = nullptr )` — Creates a ui_screen from a runtime and a UI file name
 - `ui::document& doc() noexcept` — Element tree
 - `ui::interaction& input() noexcept` — Input
+- `ui::ui_root& popups() noexcept` — Layer where menus are shown (in front of the screen UI)
+- `ui::markup_widgets& widgets() noexcept` — Widgets written in the .nui
+- `template <ui::widget_variable T> bool edit( std::string_view id, T& variable )` — Connects the widget with id and a variable (ui::markup_widgets::edit())
+- `template <ui::widget_variable T> bool edit( ui::node n, T& variable )` — Connects an element's widget and a variable (for elements made from templates, and so on)
+- `ui::markup_instance instantiate_template( std::string_view name, ui::node parent )` — Creates a template's contents as children of parent (also creates widgets and translates "@key")
 - `ui::node find( std::string_view id ) const noexcept` — Element with id (invalid if absent)
 - `bool clicked( std::string_view id ) const noexcept` — The element with id was clicked this frame
 - `bool clicked( ui::node n ) const noexcept` — The element was clicked this frame

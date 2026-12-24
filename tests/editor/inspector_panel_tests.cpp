@@ -190,7 +190,7 @@ TEST_CASE_FIXTURE( panel_fixture, "inspector_panel: 選んだものの見出し�
     CHECK( panel->section_header( "transform" ) );
     CHECK( panel->section_header( "widget_probe" ) );
     CHECK( panel->section_header( "name" ) == ui::node{} );   // 名前は上のフィールド
-    CHECK( shell->doc().text( shell->doc().first_child( panel->name_box() ) ).empty() == false );
+    CHECK( shell->doc().text( shell->doc().first_child( shell->doc().first_child( panel->name_box() ) ) ).empty() == false );
     for( const std::string_view label : { "flag", "speed", "count", "mode", "note", "extra", "choice", "offset", "list", "position", "rotation" } )
     {
         CHECK_MESSAGE( panel->editor_of( label ), label );

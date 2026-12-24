@@ -15,7 +15,7 @@ namespace ne::editor
         constexpr std::string_view texture_type = "texture";
 
         constexpr std::string_view tree_style = R"nss(
-.ul-palette { width: 92px; gap: 2px; padding: 6px 6px 8px; border-right: 1px $border; background: $bar; flex-shrink: 0; }
+.ul-palette { width: 104px; overflow: hidden auto; gap: 2px; padding: 6px 6px 8px; border-right: 1px $border; background: $bar; flex-shrink: 0; }
 .ul-palette-heading { font-size: 10px; color: $text-faint; white-space: nowrap; padding: 6px 4px 2px; }
 .ul-parts { gap: 2px; }
 .ul-part { height: 24px; gap: 7px; padding: 0 6px; border-radius: 5px; border: 1px #00000000; cursor: pointer; draggable: true;
@@ -98,6 +98,14 @@ namespace ne::editor
         case ui::markup_kind::image: return { "image", "image" };
         case ui::markup_kind::icon: return { "sparkles", "icon" };
         case ui::markup_kind::slot: return { "grid", "slot" };
+        case ui::markup_kind::widget:
+        case ui::markup_kind::option:
+        case ui::markup_kind::page:
+        {
+            // 帯と同じアイコン(帯に無い option・page は list)
+            const nui_part* part = find_nui_part( e.tag );
+            return { part != nullptr ? part->icon : std::string_view( "list" ), "slot" };
+        }
         case ui::markup_kind::box: break;
         }
         return e.tag == "box" ? nui_tag_look{ "cube", "box" } : nui_tag_look{ "layers", "custom" };   // 知らない名前のタグ
@@ -143,13 +151,15 @@ namespace ne::editor
         ui::layout_style column_box;
         column_box.direction = ui::flex_direction::column;
         m_palette = m_doc.create( row_node, "ul-palette", column_box );
-        for( const bool preset : { false, true } )
+        for( const auto& [ group, heading ] : { std::pair{ nui_part_group::element, "ui_layout.elements" },
+                                                std::pair{ nui_part_group::widget, "ui_layout.widgets" },
+                                                std::pair{ nui_part_group::preset, "ui_layout.presets" } } )
         {
-            m_doc.set_classes( m_doc.create_text( m_palette, std::string( m_texts( preset ? "ui_layout.presets" : "ui_layout.elements" ) ) ), "ul-palette-heading" );
+            m_doc.set_classes( m_doc.create_text( m_palette, std::string( m_texts( heading ) ) ), "ul-palette-heading" );
             const ui::node grid = m_doc.create( m_palette, "ul-parts", column_box );
             for( const nui_part& part_ref : nui_parts )
             {
-                if( part_ref.preset != preset )
+                if( part_ref.group != group )
                 {
                     continue;
                 }

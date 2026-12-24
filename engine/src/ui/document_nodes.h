@@ -144,6 +144,11 @@ namespace ne::ui
         u32 last_child = no_node;
         u32 previous = no_node;
         u32 next = no_node;
+        // 親の子の中の番号(1 から)と、子の数。順番の条件(child_order)を調べるときに、親ごとに 1 度だけ数える
+        mutable u32 number = 0;
+        mutable u32 child_count = 0;
+        mutable bool children_numbered = false;   // 子の number と child_count が今の並びのもの
+        bool children_reordered = false;          // document::m_reordered に入っている
 
         // スタイル: base_* は直接指定したもの、layout / visual はスタイルシートを重ねたもの(並べる・描くときに使う)
         layout_style base_layout;
@@ -196,6 +201,15 @@ namespace ne::ui
         std::array<cache, 4> measure;   // 大きさだけ(条件を変えて何度か求めるので4つ覚える)
         u32 next_measure = 0;
         cache arrange;
+        // ベースラインの位置(要素の上端から。無ければ undefined)。baseline で揃えるときだけ求める
+        struct baseline_cache
+        {
+            glm::vec2 size = glm::vec2( 0.0f );
+            u64 version = 0;   // 0 は無効
+            float scale = 0.0f;
+            float value = 0.0f;
+        };
+        baseline_cache baseline;
     };
 
     // 描画の命令の使い回し: 前の paint() で作った命令(lists[ current ])と、要素ごとにその部分木の命令の区間を覚える。

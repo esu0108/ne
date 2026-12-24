@@ -426,6 +426,7 @@ add_library( ne_ui STATIC
     src/ui/layout_grid.cpp
     src/ui/markup.cpp
     src/ui/markup_text.cpp
+    src/ui/markup_widgets.cpp
     src/ui/menu_bar.cpp
     src/ui/plot.cpp
     src/ui/rich_text.cpp

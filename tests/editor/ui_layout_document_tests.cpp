@@ -1320,3 +1320,27 @@ TEST_CASE_FIXTURE( layout_fixture, "nss_document: 色の $変数は色を選ぶ�
     frame();
     CHECK( d.text().find( ".header { background-color: $brand; }" ) != std::string::npos );
 }
+
+TEST_CASE_FIXTURE( layout_fixture, "ui_layout_document: ウィジェットを帯から足すとプレビューに出る。tabs のページの中を選ぶと、そのページを見せる" )
+{
+    editor::ui_layout_document& d = open();
+    for( const editor::nui_part& part : editor::nui_parts )
+    {
+        if( part.group == editor::nui_part_group::widget )
+        {
+            REQUIRE( d.add_child( 0, part.name ) );
+            CHECK( d.preview().messages().empty() );
+            CHECK( d.preview().markup().elements()[ *d.selected() ].kind == ui::markup_kind::widget );
+            CHECK( d.preview().node_of( *d.selected() ).valid() );
+        }
+    }
+    frame();
+
+    d.preview().set_markup_text( "<tabs><page label=\"a\"><text>1</text></page><page label=\"b\"><text>2</text></page></tabs>" );
+    const auto shown = [ & ]( u32 page ) { return d.preview().preview().has_class( d.preview().node_of( page ), "selected" ); };
+    d.preview().select( 4u );
+    CHECK( shown( 3 ) );
+    CHECK_FALSE( shown( 1 ) );
+    d.preview().select( 1u );
+    CHECK( shown( 1 ) );
+}

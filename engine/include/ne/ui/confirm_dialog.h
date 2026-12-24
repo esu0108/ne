@@ -3,7 +3,7 @@
 // 確かめる窓: 題・文・ボタンを画面の真ん中に出し、どれかを押すまでほかの UI を操作させない(モーダル)。
 //
 //   ui::confirm_dialog confirm( doc, input );   // app::ui_screen なら screen->doc()、screen->input()
-//   confirm.open( { .title = "地形を作り直しますか?", .message = "今の街は消えます。", .buttons = { "作り直す", "やめる" }, .accept = 0, .cancel = 1 } );
+//   confirm.open( { .title = "設定を既定に戻しますか?", .message = "変えた設定は消えます。", .buttons = { "戻す", "やめる" }, .accept = 0, .cancel = 1 } );
 //   confirm.process();                          // 毎フレーム、interaction::process() の後、document::update() の前に
 //   if( confirm.chosen() == 0u ) { … }          // 押したボタンの番号(押したフレームだけ。押すと閉じる)
 //

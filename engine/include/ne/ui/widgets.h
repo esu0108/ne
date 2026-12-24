@@ -115,6 +115,8 @@ namespace ne::ui
         u32 selected() const noexcept { return m_selected; }
         void set_selected( u32 index );   // 範囲の外なら何もしない
         void set_label( u32 index, std::string_view label );
+        bool enabled() const noexcept { return m_enabled; }
+        void set_enabled( bool on );      // 見出し全体を使えるか(ページの中身はそのまま使える)
         bool tab_enabled( u32 index ) const noexcept;
         void set_tab_enabled( u32 index, bool on );   // 止めた見出しは押せず、step() も飛ばす
         void step( int direction );   // 正なら次、負なら前のページへ(端で反対の端に回る)。process() の後に呼ぶ。人の操作とみなし、changed() になる
@@ -127,12 +129,15 @@ namespace ne::ui
             node tab;
             node label;
             node page;
+            bool enabled = true;   // 見出しごとの設定(全体を止めても覚えておく)
         };
+        void show_enabled( const entry& e );
 
         document& m_doc;
         interaction& m_input;
         node m_box;
         std::vector<entry> m_pages;
+        bool m_enabled = true;
         u32 m_selected = 0;
         bool m_changed = false;
     };
@@ -143,13 +148,16 @@ namespace ne::ui
         double max = std::numeric_limits<double>::infinity();
         double step = 0.01;          // 左右にドラッグした 1 論理ピクセルあたりの量(Shift で 10 倍、Ctrl で 1/10)
         int decimals = 3;            // 見せる小数の桁の数(打ち込んだ値は丸めない)
+        double key_step = 0.0;       // キー・ゲームパッドの左右で 1 回に動く量(0 なら step と、見せる桁の 1 つ分の大きい方。Shift で 10 倍)
         bool integer = false;        // 整数だけにする(丸める)
         std::string label;           // 左に添える短い文字(X・Y・Z など。.ne-number-label)
         clipboard* board = nullptr;  // 打ち込みのフィールドのコピー・貼り付け(nullptr ならしない。number_field より長く生かす)
     };
 
     // 数のフィールド(.ne-number、.ne-number-label、.ne-number-value。打ち込んでいる間は .editing)。左右にドラッグして変え(カーソルは
-    // 左右の矢印)、クリックで打ち込む(Enter か外を押すと決める。Esc でやめる)。値は min〜max に収める
+    // 左右の矢印)、クリックで打ち込む(Enter か外を押すと決める。Esc でやめる)。フォーカスがあれば左右のキー・十字キー・スティックで変え、
+    // Enter・Space で打ち込む(終えるとフォーカスは戻る。ゲームパッドの決定では打ち込みに入らない)。値は min〜max に収める。
+    // 文字の色と大きさは .ne-number に書く(打ち込んでいる間の文字にも効く)
     class number_field final : non_copyable
     {
     public:
@@ -170,8 +178,10 @@ namespace ne::ui
         std::string format( double number ) const;
 
     private:
-        void begin_edit();
+        void begin_edit( bool return_focus );   // return_focus: 終えたらフォーカスを枠に戻す(キーで始めたとき)
         void end_edit( bool commit );
+        void change( double number );
+        double key_step() const noexcept;
         void show();
         double clamp( double number ) const noexcept;
 
@@ -185,11 +195,13 @@ namespace ne::ui
         double m_drag_value = 0.0;   // ドラッグ中の丸める前の値
         bool m_changed = false;
         bool m_editing = false;
+        bool m_return_focus = false;
         bool m_focus_seen = false;   // 打ち込みのフィールドにフォーカスが来た(外れたら決める)
         bool m_dragging = false;
     };
 
-    // ドロップダウン(.ne-dropdown > .ne-dropdown-label、.ne-dropdown-arrow)。押すと選択肢をメニュー(context_menu)で出す
+    // ドロップダウン(.ne-dropdown > .ne-dropdown-label、.ne-dropdown-arrow)。押すと選択肢をメニュー(context_menu)で出す。
+    // キー・ゲームパッドで開くと、今の値を選んだ状態から始まる。root は、ゲームの画面の UI なら app::ui_screen::popups()
     class dropdown final : non_copyable
     {
     public:
@@ -239,6 +251,7 @@ namespace ne::ui
         node box() const noexcept { return m_box; }
         double value() const noexcept { return m_value; }
         void set_value( double number );   // 値を書く(つかんでいる間は人の値を優先して無視する)
+        void set_range( double min, double max );   // 範囲を替える(値は収め直す。changed() にはならない)
         bool enabled() const noexcept;
         void set_enabled( bool on );       // 使えるかを変える(止めるとつかむのもやめる)
         void process();

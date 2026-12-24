@@ -62,15 +62,21 @@ namespace ne::ui
                 .ne-dialog-button-label { font-size: 13px; color: #ffffffee; white-space: nowrap; }
                 @keyframes ne-dialog-back-in { from { opacity: 0; } }
                 @keyframes ne-dialog-in { from { transform: scale( 0.96 ); } }
+                .ne-text-field-placeholder { color: #ffffff59; display: none; }
+                .ne-text-field.empty .ne-text-field-placeholder { display: flex; }
                 .ne-number { flex-direction: row; align-items: center; height: 22px; padding: 0 6px; gap: 4px; border-radius: 4px;
-                             background: #0f1115; border: 1px #2a2e37; cursor: ew-resize; draggable: true; min-width: 0; }
+                             background: #0f1115; border: 1px #2a2e37; cursor: ew-resize; draggable: true; min-width: 0;
+                             font-size: 12px; color: #d4d8e0; selection-color: #4c8dff66; }
                 .ne-number:enabled:hover { border-color: #3a404c; }
+                .ne-number:focus-visible, .ne-dropdown:focus-visible { border-color: #4c8dff; }
+                .ne-checkbox:focus-visible .ne-checkbox-box { box-shadow: 0 0 0 2px #4c8dff80; }
                 .ne-number.editing { border-color: #4c8dff; cursor: text; }
                 .ne-number-label { font-size: 11px; color: #8d93a1; white-space: nowrap; flex-shrink: 0; }
-                .ne-number-value { font-size: 12px; color: #d4d8e0; white-space: nowrap; flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden; }
+                .ne-number-value { white-space: nowrap; flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden; }
                 .ne-number.editing .ne-number-value { display: none; }
-                .ne-number-field { flex-grow: 1; min-width: 0; height: 18px; display: none; }
+                .ne-number-field { flex-grow: 1; min-width: 0; align-self: stretch; display: none; }
                 .ne-number.editing .ne-number-field { display: flex; }
+                .ne-text-field:disabled { opacity: 0.4; }
                 .ne-number:disabled { opacity: 0.4; cursor: default; draggable: false; }
                 .ne-dropdown { flex-direction: row; align-items: center; height: 22px; padding: 0 6px 0 8px; gap: 4px; border-radius: 4px;
                                background: #0f1115; border: 1px #2a2e37; cursor: pointer; min-width: 0; }
@@ -95,6 +101,22 @@ namespace ne::ui
             )nss",
                                                   "<ui::widgets>" );
         return builtin_sheet.sheet;
+    }
+
+    namespace
+    {
+        // このフレームの box(か子孫)のクリック(どの入力で押したかを見る)。無ければ nullptr
+        const event* click_on( const document& doc, const interaction& input, node box ) noexcept
+        {
+            for( const event& e : input.events() )
+            {
+                if( e.type == event_type::click && doc.within( e.target, box ) && !input.handled( e ) )
+                {
+                    return &e;
+                }
+            }
+            return nullptr;
+        }
     }
 
     // --- checkbox ---
@@ -298,8 +320,23 @@ namespace ne::ui
     {
         if( index < m_pages.size() )
         {
-            m_doc.set_enabled( m_pages[ index ].tab, on );
+            m_pages[ index ].enabled = on;
+            show_enabled( m_pages[ index ] );
         }
+    }
+
+    void tabs::set_enabled( bool on )
+    {
+        m_enabled = on;
+        for( const entry& e : m_pages )
+        {
+            show_enabled( e );
+        }
+    }
+
+    void tabs::show_enabled( const entry& e )
+    {
+        m_doc.set_enabled( e.tab, m_enabled && e.enabled );
     }
 
     void tabs::step( int direction )
@@ -338,6 +375,9 @@ namespace ne::ui
     {
         m_doc.add_style_sheet( widgets_style(), style_layer::component );
         m_box = m_doc.create( parent, "ne-number", layout );
+        visual_style& look = m_doc.edit_visual( m_box );
+        look.focusable = true;
+        look.adjustable = true;
         if( !m_options.label.empty() )
         {
             m_doc.set_classes( m_doc.create_text( m_box, m_options.label ), "ne-number-label" );
@@ -345,10 +385,6 @@ namespace ne::ui
         m_value_text = m_doc.create_text( m_box, "" );
         m_doc.set_classes( m_value_text, "ne-number-value" );
         text_field_options field_options;
-        field_options.text.size = 12.0f;
-        field_options.text.style.fill = color::rgb( 0xD4D8E0 );
-        field_options.caret = color::rgb( 0xE6E8EB );
-        field_options.selection = color::rgba( 0x4C8DFF66 );
         field_options.board = m_options.board;
         m_field = std::make_unique<text_field>( m_doc, m_input, m_box, field_options );
         m_doc.add_class( m_field->box(), "ne-number-field" );
@@ -434,11 +470,33 @@ namespace ne::ui
             m_dragging = false;
         }
         m_doc.set_enabled( m_box, on );
+        m_doc.edit_visual( m_box ).adjustable = on;   // 止めている間は、左右の方向でフォーカスを移す
     }
 
-    void number_field::begin_edit()
+    // 人が変えた値にする
+    void number_field::change( double number )
+    {
+        const double next = clamp( number );
+        if( next != m_value )
+        {
+            m_value = next;
+            m_changed = true;
+        }
+    }
+
+    double number_field::key_step() const noexcept
+    {
+        if( m_options.key_step > 0.0 )
+        {
+            return m_options.key_step;
+        }
+        return std::max( m_options.step, m_options.integer ? 1.0 : std::pow( 10.0, -std::max( m_options.decimals, 0 ) ) );
+    }
+
+    void number_field::begin_edit( bool return_focus )
     {
         m_editing = true;
+        m_return_focus = return_focus;
         m_focus_seen = false;
         m_doc.add_class( m_box, "editing" );
         m_field->set_text( format( m_value ) );
@@ -451,7 +509,14 @@ namespace ne::ui
         m_editing = false;
         if( m_input.focus_within( m_field->box() ) )
         {
-            m_input.blur();
+            if( m_return_focus )
+            {
+                m_input.set_focus( m_box, input_source::keyboard );
+            }
+            else
+            {
+                m_input.blur();
+            }
         }
         m_doc.remove_class( m_box, "editing" );
         if( commit )
@@ -471,12 +536,7 @@ namespace ne::ui
             const auto [ end, error ] = std::from_chars( first, last, parsed );
             if( error == std::errc() && end == last )
             {
-                const double next = clamp( parsed );
-                if( next != m_value )
-                {
-                    m_value = next;
-                    m_changed = true;
-                }
+                change( parsed );
             }
         }
         show();
@@ -498,9 +558,16 @@ namespace ne::ui
             {
                 end_edit( true );
             }
-            else if( input.pressed( platform::key::escape ) )
+            else if( input.pressed( platform::key::escape ) || m_input.cancelled() )
             {
                 end_edit( false );
+                for( const event& e : m_input.events() )
+                {
+                    if( e.type == event_type::cancel )
+                    {
+                        m_input.handle( e );   // 打ち込みをやめるだけで、後ろの画面は閉じない
+                    }
+                }
             }
             else if( m_focus_seen && !m_field->focused() )
             {
@@ -508,7 +575,7 @@ namespace ne::ui
             }
             return;
         }
-        // ドラッグで変える
+        // ドラッグと左右のキーで変える
         for( const event& e : m_input.events() )
         {
             if( !m_doc.within( e.target, m_box ) )
@@ -535,16 +602,15 @@ namespace ne::ui
                         step *= 0.1;
                     }
                     m_drag_value = std::clamp( m_drag_value + static_cast<double>( e.delta.x / scale ) * step, m_options.min, m_options.max );
-                    const double next = clamp( m_drag_value );
-                    if( next != m_value )
-                    {
-                        m_value = next;
-                        m_changed = true;
-                        show();
-                    }
+                    change( m_drag_value );
+                    show();
                 }
                 break;
             case event_type::drag_end: m_dragging = false; break;
+            case event_type::adjust:
+                change( m_value + key_step() * ( input.down( platform::key::shift ) ? 10.0 : 1.0 ) * static_cast<double>( e.delta.x ) );
+                show();
+                break;
             default: break;
             }
         }
@@ -552,9 +618,10 @@ namespace ne::ui
         {
             m_dragging = false;   // 取り消した
         }
-        if( m_input.clicked( m_box ) )
+        // ゲームパッドだけでは文字を打てないので、決定のボタンでは打ち込みに入らない
+        if( const event* click = click_on( m_doc, m_input, m_box ); click && click->source != input_source::gamepad )
         {
-            begin_edit();
+            begin_edit( click->source == input_source::keyboard );
         }
     }
 
@@ -632,15 +699,19 @@ namespace ne::ui
             m_changed = *id != m_selected;
             set_selected( *id );
         }
-        if( m_input.clicked( m_box ) && !m_menu.is_open() )
+        if( const event* click = click_on( m_doc, m_input, m_box ); click && !m_menu.is_open() )
         {
             std::vector<menu_item> entries;
             for( std::size_t i = 0; i < m_items.size(); ++i )
             {
                 entries.push_back( menu_item::check( static_cast<u32>( i ), m_items[ i ], i == m_selected ) );
             }
-            const rect r = m_doc.bounds( m_box );
-            m_menu.open( std::move( entries ), glm::vec2( r.min.x, r.max.y ), input_source::pointer );
+            const rect r = m_doc.screen_transform( m_box ).apply( m_doc.bounds( m_box ) );
+            m_menu.open( std::move( entries ), glm::vec2( r.min.x, r.max.y ), click->source, r );   // 下に入らなければ、dropdown の上に出す
+            if( click->source != input_source::pointer )
+            {
+                m_menu.set_active_item( m_selected );
+            }
         }
     }
 
@@ -690,6 +761,14 @@ namespace ne::ui
             m_value = next;
             show();
         }
+    }
+
+    void slider::set_range( double min, double max )
+    {
+        m_options.min = min;
+        m_options.max = std::max( min, max );
+        m_value = std::clamp( m_value, m_options.min, m_options.max );
+        show();
     }
 
     bool slider::enabled() const noexcept

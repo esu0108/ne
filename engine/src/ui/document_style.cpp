@@ -223,6 +223,63 @@ namespace ne::ui
         return std::any_of( m_sheets.begin(), m_sheets.end(), []( const sheet_entry& e ) { return e.sheet->dependencies().ancestor_conditions; } );
     }
 
+    void document::children_changed( u32 parent_node )
+    {
+        node_data& p = m_nodes[ parent_node ];
+        p.children_numbered = false;
+        const auto ordered = []( const sheet_entry& e ) { return e.sheet->dependencies().target_orders || e.sheet->dependencies().ancestor_orders; };
+        if( !p.children_reordered && std::ranges::any_of( m_sheets, ordered ) )
+        {
+            p.children_reordered = true;
+            m_reordered.push_back( parent_node );
+        }
+    }
+
+    void document::request_restyle_reordered()
+    {
+        const bool subtree = std::ranges::any_of( m_sheets, []( const sheet_entry& e ) { return e.sheet->dependencies().ancestor_orders; } );
+        for( const u32 parent_node : m_reordered )
+        {
+            node_data& p = m_nodes[ parent_node ];
+            if( !p.children_reordered )
+            {
+                continue;   // 消えて、番号が別の要素に使い回された
+            }
+            p.children_reordered = false;
+            for( u32 c = p.first_child; c != no_node; c = m_nodes[ c ].next )
+            {
+                request_restyle( c, subtree ? restyle_scope::subtree : restyle_scope::self );
+            }
+        }
+        m_reordered.clear();
+    }
+
+    // 順番の条件に合うか(子の番号は、並びが変わってから初めて調べるときに親ごとにまとめて数える)
+    bool document::order_matches( const selector::part& part, u32 index ) const noexcept
+    {
+        if( !part.ordered() )
+        {
+            return true;
+        }
+        const u32 parent_node = index != no_node ? m_nodes[ index ].parent : no_node;
+        if( parent_node == no_node )
+        {
+            return part.orders.empty();   // 親の無い要素(ルートと、リッチテキストの span)はどの順番にも合わない
+        }
+        const node_data& p = m_nodes[ parent_node ];
+        if( !p.children_numbered )
+        {
+            p.child_count = 0;
+            for( u32 c = p.first_child; c != no_node; c = m_nodes[ c ].next )
+            {
+                m_nodes[ c ].number = ++p.child_count;
+            }
+            p.children_numbered = true;
+        }
+        const auto fits = [ & ]( const child_order& o ) { return o.matches( m_nodes[ index ].number, p.child_count ); };
+        return std::ranges::all_of( part.orders, fits ) && std::ranges::none_of( part.excluded_orders, fits );
+    }
+
     // 状態が変わった要素から、スタイルの変わりうる範囲(規則の対象・> の親・先祖のどの条件にその状態があるか)
     document::restyle_scope document::scope_of_states( state_flags changed ) const noexcept
     {
@@ -428,10 +485,10 @@ namespace ne::ui
     bool document::matches( const selector& s, u32 index ) const noexcept
     {
         const node_data& n = m_nodes[ index ];
-        return matches( s, n.classes, n.state, n.parent );
+        return matches( s, n.classes, n.state, n.parent, index );
     }
 
-    bool document::matches( const selector& s, std::span<const u32> target_classes, state_flags target_states, u32 parent_node ) const noexcept
+    bool document::matches( const selector& s, std::span<const u32> target_classes, state_flags target_states, u32 parent_node, u32 target ) const noexcept
     {
         const auto part_matches_with = []( const selector::part& part, std::span<const u32> classes, state_flags states ) {
             if( ( states & part.states ) != part.states || ( states & part.excluded_states ) != 0 )
@@ -442,9 +499,9 @@ namespace ne::ui
             return std::ranges::all_of( part.classes, has ) && std::ranges::none_of( part.excluded_classes, has );
         };
         const auto part_matches = [ & ]( const selector::part& part, u32 i ) {
-            return part_matches_with( part, m_nodes[ i ].classes, m_nodes[ i ].state );
+            return part_matches_with( part, m_nodes[ i ].classes, m_nodes[ i ].state ) && order_matches( part, i );
         };
-        if( s.parts.empty() || !part_matches_with( s.parts.back(), target_classes, target_states ) )
+        if( s.parts.empty() || !part_matches_with( s.parts.back(), target_classes, target_states ) || !order_matches( s.parts.back(), target ) )
         {
             return false;
         }
@@ -684,7 +741,7 @@ namespace ne::ui
                         {
                             const style_sheet::rule_entry* rule = &sheet.at( r );
                             if( std::find_if( matched, matched + count, [ & ]( const matched_rule& m ) { return m.rule == rule; } ) == matched + count &&
-                                matches( rule->selector, f.classes, n.state, index ) )
+                                matches( rule->selector, f.classes, n.state, index, no_node ) )
                             {
                                 if( count >= std::size( matched ) )
                                 {
@@ -751,6 +808,7 @@ namespace ne::ui
                 }
             }
         }
+        request_restyle_reordered();
         // 計算している間に増える(受け継ぐ値が変わった子)ので、番号で回る
         for( std::size_t k = 0; k < m_restyle.size(); ++k )
         {

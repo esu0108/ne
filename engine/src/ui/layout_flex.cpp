@@ -45,7 +45,7 @@ namespace ne::ui
         return used;
     }
 
-    glm::vec2 document::layout_engine::flex( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange )
+    glm::vec2 document::layout_engine::flex( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange, float* baseline )
     {
         const flex_axes a = flex_axes::of( m_doc.m_nodes[ index ].layout, inner_known, inner_available, m_scale );
         // 作業領域は入れ子の深さごと(子を測る間に、この一覧が動かないように)
@@ -76,9 +76,18 @@ namespace ne::ui
         content[ a.main_axis ] = content_main;
         content[ a.cross_axis ] = content_cross;
 
-        if( arrange )
+        if( arrange || baseline )
         {
-            arrange_flex_items( index, a, items, lines, cross_free, content );
+            const glm::vec2 inner( defined( inner_known.x ) ? inner_known.x : content.x, defined( inner_known.y ) ? inner_known.y : content.y );
+            place_flex_items( a, items, lines, cross_free, inner );
+            if( arrange )
+            {
+                arrange_flex_items( index, a, items, inner );
+            }
+            if( baseline )
+            {
+                *baseline = flex_baseline( a, items, lines.front() );
+            }
         }
 
         --m_depth;
@@ -334,6 +343,8 @@ namespace ne::ui
         for( line& l : lines )
         {
             l.cross = 0.0f;
+            l.baseline = undefined;
+            float below = 0.0f;   // 揃えたベースラインから、それを共有する子の終わりの辺までの一番大きい距離
             for( item& it : items.subspan( l.first, l.count ) )
             {
                 if( !defined( it.cross ) )
@@ -345,6 +356,18 @@ namespace ne::ui
                     it.cross = clamp( compute( it.index, { known, available }, false )[ a.cross_axis ], it.min_cross, it.max_cross );
                 }
                 l.cross = std::max( l.cross, it.cross + it.margin_cross() );
+                if( it.aligns_baseline( a.row ) )
+                {
+                    const float from_top = baseline_or_bottom( it.index, a.size_of( it.main, it.cross ) );
+                    it.baseline = a.cross_reverse ? it.cross - from_top : from_top;
+                    const float above = it.margin_cross_start + it.baseline;
+                    l.baseline = defined( l.baseline ) ? std::max( l.baseline, above ) : above;
+                    below = std::max( below, it.cross - it.baseline + it.margin_cross_end );
+                }
+            }
+            if( defined( l.baseline ) )
+            {
+                l.cross = std::max( l.cross, l.baseline + below );
             }
         }
         free_space distribution;
@@ -389,23 +412,17 @@ namespace ne::ui
         return distribution;
     }
 
-    // 5. 位置を決めて子を並べる(大きさは決まっている)
-    void document::layout_engine::arrange_flex_items( u32 index, const flex_axes& a, std::span<const item> items, std::span<const line> lines,
-                                                    const free_space& cross_free, glm::vec2 content )
+    // 5. 子の位置を決める(大きさは決まっている)
+    void document::layout_engine::place_flex_items( const flex_axes& a, std::span<item> items, std::span<const line> lines, const free_space& cross_free,
+                                                  glm::vec2 inner ) const
     {
         const int main_axis = a.main_axis;
         const int cross_axis = a.cross_axis;
-        node_data& n = m_doc.m_nodes[ index ];
-        const edges inset = inner_edges( a.style, n.visual, m_scale );
-        const glm::vec2 origin( inset.left, inset.top );
-        const float inner_main = defined( a.main_known ) ? a.main_known : content[ main_axis ];
-        const float inner_cross = defined( a.cross_known ) ? a.cross_known : content[ cross_axis ];
-        glm::vec2 extent( 0.0f );
         float cursor_cross = cross_free.lead;
         for( const line& l : lines )
         {
-            const std::span<const item> line_items = items.subspan( l.first, l.count );
-            const float free = inner_main - line_main_used( line_items, a.gap_main );
+            const std::span<item> line_items = items.subspan( l.first, l.count );
+            const float free = inner[ main_axis ] - line_main_used( line_items, a.gap_main );
             // 主軸の margin: auto があれば、余りを等しく分ける(justify_content は効かない。余りが無ければ 0)
             u32 auto_margins = 0;
             for( const item& it : line_items )
@@ -416,7 +433,7 @@ namespace ne::ui
             const free_space main_free = distribute_free_space( auto_margins > 0 ? justify::start : a.style.justify_content, free, l.count );
 
             float cursor_main = main_free.lead;
-            for( const item& it : line_items )
+            for( item& it : line_items )
             {
                 const float room = l.cross - it.cross - it.margin_cross();
                 float offset_cross = it.margin_cross_start;
@@ -433,39 +450,65 @@ namespace ne::ui
                 {
                     offset_cross += room;
                 }
+                else if( it.aligns_baseline( a.row ) )
+                {
+                    offset_cross = l.baseline - it.baseline;
+                }
                 if( it.auto_main_start )
                 {
                     cursor_main += auto_margin;
                 }
-                glm::vec2 position;
-                position[ main_axis ] = cursor_main + it.margin_main_start;
-                position[ cross_axis ] = cursor_cross + offset_cross;
-                glm::vec2 child_size;
-                child_size[ main_axis ] = it.main;
-                child_size[ cross_axis ] = it.cross;
+                it.position[ main_axis ] = cursor_main + it.margin_main_start;
+                it.position[ cross_axis ] = cursor_cross + offset_cross;
                 // 逆向き: 論理の位置で求めてから、内側の大きさの中で裏返す
                 if( a.main_reverse )
                 {
-                    position[ main_axis ] = inner_main - position[ main_axis ] - it.main;
+                    it.position[ main_axis ] = inner[ main_axis ] - it.position[ main_axis ] - it.main;
                 }
                 if( a.cross_reverse )
                 {
-                    position[ cross_axis ] = inner_cross - position[ cross_axis ] - it.cross;
-                }
-                compute( it.index, { child_size, a.reference }, true );
-                node_data& c = m_doc.m_nodes[ it.index ];
-                c.position = origin + position + relative_offset( c.layout, { a.row ? inner_main : inner_cross, a.row ? inner_cross : inner_main } );   // relative は並べた位置からずらす(並びは変えない)
-                extent = glm::max( extent, c.position + child_size );
-                if( !c.layout.overflow.clips() )
-                {
-                    extent = glm::max( extent, c.position + c.content_extent );   // 子からはみ出した中身も(CSS と同じ)
+                    it.position[ cross_axis ] = inner[ cross_axis ] - it.position[ cross_axis ] - it.cross;
                 }
                 cursor_main += it.margin_main_start + it.main + it.margin_main_end + a.gap_main + main_free.between + ( it.auto_main_end ? auto_margin : 0.0f );
             }
             cursor_cross += l.cross + a.gap_cross + cross_free.between;
         }
+    }
+
+    // 6. 決めた位置に子を並べる
+    void document::layout_engine::arrange_flex_items( u32 index, const flex_axes& a, std::span<const item> items, glm::vec2 inner )
+    {
+        node_data& n = m_doc.m_nodes[ index ];
+        const edges inset = inner_edges( a.style, n.visual, m_scale );
+        const glm::vec2 origin( inset.left, inset.top );
+        glm::vec2 extent( 0.0f );
+        for( const item& it : items )
+        {
+            const glm::vec2 child_size = a.size_of( it.main, it.cross );
+            compute( it.index, { child_size, a.reference }, true );
+            node_data& c = m_doc.m_nodes[ it.index ];
+            c.position = origin + it.position + relative_offset( c.layout, inner );   // relative は並べた位置からずらす(並びは変えない)
+            extent = glm::max( extent, c.position + child_size );
+            if( !c.layout.overflow.clips() )
+            {
+                extent = glm::max( extent, c.position + c.content_extent );   // 子からはみ出した中身も(CSS と同じ)
+            }
+        }
 
         place_absolute( index, extent );
         m_doc.m_nodes[ index ].content_extent = extent + glm::vec2( inset.right, inset.bottom );
+    }
+
+    // コンテナのベースライン(CSS と同じ): 最初の行にベースラインで揃えた子があればその位置、無ければ最初の子のもの
+    float document::layout_engine::flex_baseline( const flex_axes& a, std::span<const item> items, const line& first_line )
+    {
+        const std::span<const item> line_items = items.subspan( first_line.first, first_line.count );
+        if( line_items.empty() )
+        {
+            return undefined;
+        }
+        const auto aligned = std::ranges::find_if( line_items, [ & ]( const item& it ) { return it.aligns_baseline( a.row ); } );
+        const item& it = aligned != line_items.end() ? *aligned : line_items.front();
+        return it.position.y + baseline_or_bottom( it.index, a.size_of( it.main, it.cross ) );
     }
 }

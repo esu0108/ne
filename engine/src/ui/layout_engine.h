@@ -56,6 +56,10 @@ namespace ne::ui
         void store_cache( u32 index, const layout_input& input, const result& r, bool arrange );
 
         glm::vec2 measure_content( node_data& n, const layout_input& input, const edges& inset, bool arrange );
+        // 大きさが size のときの、最初の行の文字のベースラインの位置(上端から。文字が無ければ undefined)。入れ子なら最初の子のもの
+        float baseline_of( u32 index, glm::vec2 size );
+        // 子のベースライン(無ければ下端)
+        float baseline_or_bottom( u32 index, glm::vec2 size );
         const text_layout& text_at( node_data& n, float width, bool arrange );
         void place_absolute( u32 index, glm::vec2& extent );
         // position::relative のずれ(物理ピクセル。reference は割合の基準: 親の中身かセルの大きさ)
@@ -103,6 +107,7 @@ namespace ne::ui
             float hypothetical = 0.0f;
             float main = 0.0f;
             float cross = undefined;
+            glm::vec2 position = glm::vec2( 0.0f );   // place_flex_items() の結果
             float min_main = 0.0f;
             float max_main = unbounded;
             float min_cross = 0.0f;
@@ -111,6 +116,7 @@ namespace ne::ui
             float margin_main_end = 0.0f;
             float margin_cross_start = 0.0f;
             float margin_cross_end = 0.0f;
+            float baseline = 0.0f;   // baseline で揃える子の、交差軸の始まりの辺からベースラインまで
             // margin: auto の辺(値は 0。余りを分ける)
             bool auto_main_start = false;
             bool auto_main_end = false;
@@ -120,6 +126,7 @@ namespace ne::ui
             bool stretch = false;   // 交差軸を行の大きさに広げる
             bool automatic_min = false;   // 主軸の min が auto(縮めるときに中身の最小の大きさより小さくしない)
             bool frozen = false;
+            bool aligns_baseline( bool row ) const noexcept { return row && alignment == align::baseline && !auto_cross_start && !auto_cross_end; }
             float margin_main() const noexcept { return margin_main_start + margin_main_end; }
             float margin_cross() const noexcept { return margin_cross_start + margin_cross_end; }
         };
@@ -128,6 +135,7 @@ namespace ne::ui
             std::size_t first = 0;
             std::size_t count = 0;
             float cross = 0.0f;
+            float baseline = undefined;   // 行の交差軸の始まりから、揃えたベースラインまで(揃える子が無ければ undefined)
         };
         // 1 つのコンテナの主軸・交差軸(行か列かで入れ替わる値)
         struct flex_axes
@@ -145,9 +153,11 @@ namespace ne::ui
             float gap_main;
             float gap_cross;
             glm::vec2 reference;   // 子の割合の基準(内側の大きさが決まっていなければ使える大きさ)
+            glm::vec2 size_of( float main, float cross ) const noexcept { return row ? glm::vec2( main, cross ) : glm::vec2( cross, main ); }
             static flex_axes of( const layout_style& s, glm::vec2 inner_known, glm::vec2 inner_available, float scale ) noexcept;
         };
-        glm::vec2 flex( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange );
+        // baseline があれば、最初の行のベースライン(内側の上端から。子が無ければ undefined)も求める
+        glm::vec2 flex( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange, float* baseline = nullptr );
         void collect_flex_items( u32 index, const flex_axes& a, std::vector<item>& items );
         static void break_lines( const flex_axes& a, std::span<const item> items, std::vector<line>& lines );
         static float line_main_used( std::span<const item> line_items, float gap ) noexcept;
@@ -157,8 +167,10 @@ namespace ne::ui
         void freeze_inflexible( std::span<item> line_items, bool grow ) const;
         void resolve_flexible_lengths( std::span<item> line_items, float line_space, bool grow ) const;
         free_space resolve_cross_sizes( const flex_axes& a, std::span<item> items, std::span<line> lines );
-        void arrange_flex_items( u32 index, const flex_axes& a, std::span<const item> items, std::span<const line> lines, const free_space& cross_free,
-                                 glm::vec2 content );
+        // 子の位置(コンテナの内側の始まりから)を求めて item::position に書く
+        void place_flex_items( const flex_axes& a, std::span<item> items, std::span<const line> lines, const free_space& cross_free, glm::vec2 inner ) const;
+        void arrange_flex_items( u32 index, const flex_axes& a, std::span<const item> items, glm::vec2 inner );
+        float flex_baseline( const flex_axes& a, std::span<const item> items, const line& first_line );
 
         // --- Grid(layout_grid.cpp) ---
         struct grid_item
@@ -205,7 +217,7 @@ namespace ne::ui
             bool fits( const grid_item& it, int mj, int mn ) const noexcept;
             void place( grid_item& it, int mj, int mn );
         };
-        glm::vec2 grid( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange );
+        glm::vec2 grid( u32 index, glm::vec2 inner_known, glm::vec2 inner_available, bool arrange, float* baseline = nullptr );
         float track_size( const grid_size& g, float reference ) const noexcept;
         // 繰り返しで足したトラックの範囲 [begin, end)
         struct repeat_range
@@ -219,7 +231,16 @@ namespace ne::ui
         void collect_grid_items( u32 index, grid_work& w );
         int auto_place_grid_items( grid_work& w, int minor );
         void add_implicit_tracks( const layout_style& s, grid_work& w, int minor, int minor_count );
+        // セルの中での要素の位置(コンテナの内側の始まりから)と大きさ
+        struct grid_placed
+        {
+            glm::vec2 offset;
+            glm::vec2 size;
+            glm::vec2 cell;
+        };
+        grid_placed place_grid_item( const grid_work& w, const grid_item& it );
         void arrange_grid_items( u32 index, grid_work& w, glm::vec2 content );
+        float grid_baseline( const grid_work& w );
         static glm::vec2 grid_area( std::span<const grid_track_state> tracks, const grid_item& it, int axis ) noexcept;
         static float track_gaps( std::span<const grid_track_state> tracks, std::size_t first, std::size_t count, float gap ) noexcept;
         static float tracks_total( std::span<const grid_track_state> tracks, float gap ) noexcept;

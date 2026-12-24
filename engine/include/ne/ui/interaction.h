@@ -15,10 +15,12 @@
 //   スクロールバー: つまみをドラッグしてずらし、溝を押すと1画面分ずらす(押し続けると、つまみがカーソルに届くまで繰り返す)。乗っている・ドラッグしている間は太く描く
 //   (スクロールバーを押しても、下の要素には press / click は届かない)。
 // 状態: 乗っている要素と先祖に state_bit::hover、押している要素と先祖に state_bit::pressed、フォーカスの要素に state_bit::focus
-//   (キーボード・ゲームパッドで移したなら state_bit::focus_visible も)を付ける(スタイルシートの :hover などに使う)。
+//   (キーボード・ゲームパッドで移したなら state_bit::focus_visible も)、フォーカスの要素と先祖に state_bit::focus_within を付ける(スタイルシートの :hover などに使う)。
 // フォーカス: visual_style::focusable の要素。Tab / Shift+Tab で要素の順に、矢印キー・十字キー・左スティックで
 //   指した方向の一番近い要素に移る(押し続けると繰り返す)。Enter / Space / A で決定(クリックとして届く)、
 //   Esc / B で戻る(cancelled())。移った先がスクロールの中なら見える位置までずらす。
+// スクロール: 右スティックと PageUp / PageDown で、フォーカスの要素を囲むスクロールする要素をずらす(無ければ、画面で一番大きいもの。
+//   選ぶ物の無い長い文章も読める)。端まで来たら、その外側のスクロールする要素をずらす。
 // 右クリックのメニュー: 右ボタンで押した要素の上で離すか、Shift+F10・アプリケーションキー(フォーカスのある要素)で
 //   event_type::context_menu が届く(context_requested())。メニューは ui::context_menu(ui::ui_root のポップアップのレイヤーに出す)。
 // いくつもの UI の間の振り分け(どの UI にポインタ・キーボードを渡すか、ポップアップ)は ui::ui_root。
@@ -82,7 +84,8 @@ namespace ne::ui
         float repeat_delay = 0.35f;         // 方向やスクロールバーの溝を押し続けたときに繰り返し始めるまで(秒)
         float repeat_interval = 0.1f;       // キーを押し続けたときの繰り返しの間隔(秒)
         float stick_threshold = 0.5f;       // 左スティックを方向の入力とみなす倒し具合(0〜1)
-        bool keyboard_navigation = true;    // 矢印キー・Tab・Enter・Space・Esc を使う(ゲームが使うなら false)
+        float stick_scroll_speed = 1000.0f; // 右スティックを倒し切ったときにずらす速さ(論理ピクセル/秒)
+        bool keyboard_navigation = true;    // 矢印キー・Tab・Enter・Space・Esc・PageUp・PageDown を使う(ゲームが使うなら false)
         bool gamepad_navigation = true;
         bool context_menu_keys = true;      // Shift+F10・アプリケーションキーで右クリックのメニューを出す
     };
@@ -173,7 +176,7 @@ namespace ne::ui
         bool committed_composition() const;
 
     private:
-        void update_states();   // 要素の状態(hover / pressed / focus / focus_visible)をスタイルシートのために付ける
+        void update_states();   // 要素の状態(hover / pressed / focus / focus_visible / focus_within)をスタイルシートのために付ける
 
         document& m_doc;
         interaction_settings m_settings;
@@ -184,6 +187,7 @@ namespace ne::ui
 
         std::vector<node> m_hover_marked;     // state_bit::hover を付けた要素
         std::vector<node> m_pressed_marked;   // state_bit::pressed を付けた要素
+        std::vector<node> m_focus_within_marked;   // state_bit::focus_within を付けた要素
         node m_focus_marked;
         bool m_focus_visible_marked = false;
     };

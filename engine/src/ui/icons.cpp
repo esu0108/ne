@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <deque>
 #include <string>
 #include <utility>
 
@@ -68,27 +69,81 @@ namespace ne::ui
             { "target", "O 12 12 7.5 O 12 12 2.5 M12 2 L12 5 M12 19 L12 22 M2 12 L5 12 M19 12 L22 12" },
             { "bug", "O 12 13.5 5 M12 9 L12 18.5 M7 13.5 L3.5 13.5 M17 13.5 L20.5 13.5 M7.5 10 L5 7.5 M16.5 10 L19 7.5 M7.5 17 L5 19.5 "
                      "M16.5 17 L19 19.5 M9.5 9 Q12 5 14.5 9" },
+            { "mountain", "M2.5 19 L9 7 L13 14 L15.5 10 L21.5 19 Z M7 10.8 L9 12.5 L11 10.6" },
+            { "road", "M8.5 4 L4 20 M15.5 4 L20 20 M12 5 L12 7.5 M12 11 L12 13.5 M12 17 L12 19.5" },
+            { "home", "M3 12 L12 4 L21 12 M5.5 10 L5.5 20 L18.5 20 L18.5 10 M10 20 L10 14 L14 14 L14 20" },
+            { "raise", "M3 20 L7 20 Q12 11 17 20 L21 20 M12 10 L12 3 M9 6 L12 3 L15 6" },
+            { "lower", "M3 11 L7 11 Q12 21 17 11 L21 11 M12 3 L12 11 M9 8.5 L12 11.5 L15 8.5" },
+            { "flatten", "M3 18 L21 18 M12 4 L12 13 M9 10.5 L12 13.5 L15 10.5 M4 13.5 L6.5 13.5 M17.5 13.5 L20 13.5" },
+            { "smooth", "M3 9 Q7.5 3 12 9 Q16.5 15 21 9 M3 17 Q7.5 14.5 12 17 Q16.5 19.5 21 17" },
             { "search", "O 10.5 10.5 6.5 M15.5 15.5 L20.5 20.5" },
             { "code", "M8 7 L3 12 L8 17 M16 7 L21 12 L16 17 M13.5 5 L10.5 19" },
             { "grip", "M9 6 L9.01 6 M15 6 L15.01 6 M9 12 L9.01 12 M15 12 L15.01 12 M9 18 L9.01 18 M15 18 L15.01 18" },
         };
 
-        struct parsed_icon
+        struct named_icon
         {
-            std::string_view name;
+            std::string name;
             icon_shape shape;
         };
 
-        const std::vector<parsed_icon>& parsed_icons()
+        // 組み込みのものと、add_icons() で足したもの(描く関数が形を指すので、足しても場所の変わらない deque に持つ)
+        class icon_library
         {
-            static const std::vector<parsed_icon> icons = [] {
-                std::vector<parsed_icon> out;
+        public:
+            icon_library()
+            {
                 for( const auto& [ name, path ] : icon_table )
                 {
-                    out.push_back( { name, parse_icon_path( path ) } );
+                    m_icons.push_back( { std::string( name ), parse_icon_path( path ) } );
                 }
-                return out;
-            }();
+                m_built_in = m_icons.size();
+                refresh_names();
+            }
+
+            void add( std::span<const icon_source> icons )
+            {
+                for( const icon_source& i : icons )
+                {
+                    const auto found = std::ranges::find( m_icons, i.name, &named_icon::name );
+                    if( found == m_icons.end() )
+                    {
+                        m_icons.push_back( { std::string( i.name ), parse_icon_path( i.path ) } );
+                    }
+                    else if( static_cast<std::size_t>( found - m_icons.begin() ) < m_built_in )
+                    {
+                        log_warning( "組み込みのアイコンと同じ名前は足せません: {}", i.name );
+                    }
+                    else
+                    {
+                        found->shape = parse_icon_path( i.path );
+                    }
+                }
+                refresh_names();
+            }
+
+            const icon_shape* find( std::string_view name ) const noexcept
+            {
+                const auto found = std::ranges::find( m_icons, name, &named_icon::name );
+                return found == m_icons.end() ? nullptr : &found->shape;
+            }
+            std::span<const std::string_view> names() const noexcept { return m_names; }
+
+        private:
+            void refresh_names()
+            {
+                m_names.assign( m_icons.size(), {} );
+                std::ranges::transform( m_icons, m_names.begin(), []( const named_icon& i ) { return std::string_view( i.name ); } );
+            }
+
+            std::deque<named_icon> m_icons;
+            std::vector<std::string_view> m_names;
+            std::size_t m_built_in = 0;   // 初めの方の、組み込みのものの数
+        };
+
+        icon_library& library()
+        {
+            static icon_library icons;
             return icons;
         }
 
@@ -196,25 +251,11 @@ namespace ne::ui
         return shape;
     }
 
-    std::span<const std::string_view> icon_names() noexcept
-    {
-        static const std::vector<std::string_view> names = [] {
-            std::vector<std::string_view> out;
-            for( const auto& entry : icon_table )
-            {
-                out.push_back( entry.first );
-            }
-            return out;
-        }();
-        return names;
-    }
+    void add_icons( std::span<const icon_source> icons ) { library().add( icons ); }
 
-    const icon_shape* find_icon( std::string_view name ) noexcept
-    {
-        const std::vector<parsed_icon>& icons = parsed_icons();
-        const auto found = std::ranges::find( icons, name, &parsed_icon::name );
-        return found == icons.end() ? nullptr : &found->shape;
-    }
+    std::span<const std::string_view> icon_names() noexcept { return library().names(); }
+
+    const icon_shape* find_icon( std::string_view name ) noexcept { return library().find( name ); }
 
     void paint_icon( draw_list& list, const icon_shape& icon, const rect& box, color stroke )
     {

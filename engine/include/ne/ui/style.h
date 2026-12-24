@@ -158,6 +158,8 @@ namespace ne::ui
         center,
         end,
         stretch,     // 交差軸の大きさが auto なら、行の高さ(幅)いっぱいに広げる
+        baseline,    // 横に並べた子の、最初の行の文字の下(ベースライン)を揃える。文字の無い子は下端で揃える。
+                     // Flexbox の横の並びだけ(縦の並びと Grid では start と同じ)
     };
 
     // グリッドのトラックの大きさ(minmax の片側)
@@ -470,6 +472,13 @@ namespace ne::ui
         scale_down,   // none と contain の小さい方
     };
 
+    // 色か auto(caret-color・selection-color の値)
+    struct auto_color
+    {
+        std::optional<color> fixed;   // 決まった色(無ければ auto)
+        friend bool operator==( const auto_color&, const auto_color& ) = default;
+    };
+
     struct visual_style
     {
         box_style background;
@@ -482,6 +491,10 @@ namespace ne::ui
         int z_index = 0;
         float opacity = 1.0f;          // 子にも掛かる(要素ごとに色の不透明度に掛ける。重なりはまとめて合成しない)。0 でも当たり判定には入る(CSS と同じ。外すなら visible か hit_testable)
         std::optional<color> text_color;   // 文字の色。子孫の文字の要素に受け継ぐ(一番近い先祖のもの。無ければ text_content の色)
+        // 文字の入力フィールド(text_field)のキャレットの色(CSS の caret-color)と、選択範囲の色。文字の色と同じく、無ければ一番近い
+        // 先祖のもの。どこにも無いか auto なら、キャレットは文字の色、選択範囲は text_field の既定の色
+        std::optional<auto_color> caret_color;
+        std::optional<auto_color> selection_color;
         bool hit_testable = true;      // 当たり判定で選ばれる(false でも子は選ばれる)
         bool focusable = false;        // キーボード・ゲームパッドで選べる(ui::interaction。押すとフォーカスが移る)
         bool text_input = false;       // 文字の入力フィールド(フォーカスがあるとき、矢印キー・Enter・Space をフォーカスの移動や決定に使わない)

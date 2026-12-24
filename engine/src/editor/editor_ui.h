@@ -14,10 +14,10 @@
 // - 壊れる順: 確認 → 外枠 → 文字 → フォント(UI はフォントを参照する)
 
 #include "ne/app/application.h"
+#include "ne/app/system_clipboard.h"
 #include "ne/editor/editor_fonts.h"
 #include "ne/editor/editor_texts.h"
 #include "ne/editor/user_settings.h"
-#include "ne/ui/text_field.h"
 #include "ne/ui/draw_list.h"
 #include "ne/ui/text.h"
 
@@ -61,21 +61,13 @@ namespace ne::editor
         void finish_frame( app::frame_context& frame, platform::window& window );
 
     private:
-        // OS のクリップボード(入力フィールド)
-        class system_clipboard final : public ui::clipboard
-        {
-        public:
-            std::string text() override;
-            void set_text( std::string_view utf8 ) override;
-        };
-
         user_settings m_settings;   // ランチャーの「設定」(UI の言語と大きさ。開いたときに読む)
         text_catalog m_texts;       // テキスト(ne/editor/editor_texts.h。設定の言語)
         editor_fonts m_fonts;
         ui::text_system m_text;
         editor_shell m_shell;       // 外枠(タイトルバー・ドッキング・ステータスバー。ui_root を持つので確認より先に作る)
         confirm_dialog m_dialog;    // 閉じる前の確認(m_shell の ui_root の一番手前のレイヤー)
-        system_clipboard m_clipboard;
+        app::system_clipboard m_clipboard;
         std::array<ui::draw_list, app::frame_packet_count> m_lists;
         u64 m_ui_hash = 0;   // 前のフレームの画面の UI の中身
     };

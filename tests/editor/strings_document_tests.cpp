@@ -477,6 +477,9 @@ TEST_CASE( "strings_usage: .nui の \"@キー\" と C++ の text( \"キー\" ) /
 {
     CHECK( editor::markup_string_keys( "<panel>\n  <text>@hud.start</text>\n  <text>@@at</text>\n  <text>@two words</text>\n  <text>@hud.quit</text>\n</panel>\n" ) ==
            std::vector<std::pair<std::string, u32>>{ { "hud.start", 2 }, { "hud.quit", 5 } } );
+    // ウィジェットの見出し・プレースホルダー・選択肢のキーも
+    CHECK( editor::markup_string_keys( "<number-field label=\"@speed\"/>\n<text-field placeholder=\"@name\"/>\n<dropdown><option>@low</option></dropdown>\n" ) ==
+           std::vector<std::pair<std::string, u32>>{ { "speed", 1 }, { "name", 2 }, { "low", 3 } } );
     // ツールチップのキーも数える(文字の後)
     CHECK( editor::markup_string_keys( "<box tooltip=\"@hud.hint\"/>\n<text tooltip=\"@hud.more\">@hud.start</text>\n<box tooltip=\"plain\"/>\n" ) ==
            std::vector<std::pair<std::string, u32>>{ { "hud.hint", 1 }, { "hud.start", 2 }, { "hud.more", 2 } } );

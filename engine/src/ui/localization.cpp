@@ -87,6 +87,16 @@ namespace ne::ui
         return text.substr( 1 );
     }
 
+    std::string localized_text( const text_lookup& texts, std::string_view written )
+    {
+        if( written.starts_with( "@@" ) )
+        {
+            return std::string( written.substr( 1 ) );
+        }
+        const std::optional<std::string_view> key = localized_key( written );
+        return std::string( key ? texts.find( *key ).value_or( written ) : written );
+    }
+
     void document_localizer::collect( node n )
     {
         if( m_doc.text_settings( n ) )

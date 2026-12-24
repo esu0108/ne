@@ -19,6 +19,7 @@
 
 #include "ne/app/application.h"
 #include "ne/app/standard_pipeline.h"
+#include "ne/app/system_clipboard.h"
 #include "ne/core/language_catalog.h"
 #include "ne/core/log.h"
 #include "ne/core/utf8.h"
@@ -65,14 +66,6 @@ namespace
 {
     namespace project = ne::project;
     namespace ui = ne::ui;
-
-    // OS のクリップボード(入力フィールドのコピー・貼り付け)
-    class os_clipboard final : public ui::clipboard
-    {
-    public:
-        std::string text() override { return ne::platform::clipboard_text(); }
-        void set_text( std::string_view utf8 ) override { ne::platform::set_clipboard_text( utf8 ); }
-    };
 
     // icon_textures をページに渡す形に
     class texture_icons final : public launcher::icon_source
@@ -443,7 +436,7 @@ namespace
         ui::ui_layer m_buttons_layer = ui::no_layer;
         ne::ui::document_localizer m_localizer;
         ne::ui::document_localizer m_popup_localizer;   // ポップアップのレイヤーの "@キー"
-        os_clipboard m_clipboard;
+        ne::app::system_clipboard m_clipboard;
         ui::markup m_markup;
         std::unique_ptr<launcher::icon_source> m_icons;   // プロジェクトと、新しいプロジェクトで選んだ画像のアイコン
         std::array<ui::draw_list, ne::app::frame_packet_count> m_lists;

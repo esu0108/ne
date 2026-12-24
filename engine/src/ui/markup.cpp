@@ -5,9 +5,11 @@
 #include "ne/core/ascii.h"
 #include "ne/core/log.h"
 #include "ne/core/utf8.h"
+#include "ne/ui/markup_widgets.h"
 #include "ui/markup_text.h"
 
 #include <algorithm>
+#include <charconv>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -49,6 +51,119 @@ namespace ne::ui
             }
             return std::nullopt;
         }
+
+        // value 属性の読み方
+        enum class value_kind : u8
+        {
+            text,
+            number,
+            flag,
+        };
+
+        // ウィジェットのタグの決まり。属性を足すときは read_widget_attribute() にも読み方を、ウィジェットを足すときは
+        // ui::markup_widgets にも作り方と値のつなぎ方を書く
+        struct widget_rule
+        {
+            std::string_view tag;
+            widget_type type;
+            markup_content content;
+            std::string_view child;        // content が parts のとき、中に書くタグ
+            value_kind value;
+            std::string_view attributes;   // どの要素にも書ける属性と value のほか(空白で区切る)
+        };
+        constexpr widget_rule widget_rules[] = {
+            { "checkbox", widget_type::checkbox, markup_content::text, {}, value_kind::flag, {} },
+            { "slider", widget_type::slider, markup_content::none, {}, value_kind::number, "min max step key-step" },
+            { "number-field", widget_type::number_field, markup_content::none, {}, value_kind::number, "min max step key-step decimals integer label" },
+            { "text-field", widget_type::text_field, markup_content::none, {}, value_kind::text, "placeholder multiline max-length" },
+            { "progress-bar", widget_type::progress_bar, markup_content::none, {}, value_kind::number, {} },
+            { "dropdown", widget_type::dropdown, markup_content::parts, "option", value_kind::text, {} },
+            { "radio-group", widget_type::radio_group, markup_content::parts, "option", value_kind::text, {} },
+            { "tabs", widget_type::tabs, markup_content::parts, "page", value_kind::text, {} },
+        };
+
+        // 決まったウィジェットの中でだけ意味のあるタグ
+        struct part_rule
+        {
+            std::string_view tag;
+            markup_kind kind;
+            markup_content content;
+            std::string_view attributes;
+        };
+        constexpr part_rule part_rules[] = {
+            { "option", markup_kind::option, markup_content::text, {} },
+            { "page", markup_kind::page, markup_content::elements, "label" },
+        };
+
+        const widget_rule* find_widget_rule( std::string_view tag ) noexcept
+        {
+            const auto it = std::ranges::find( widget_rules, tag, &widget_rule::tag );
+            return it != std::end( widget_rules ) ? it : nullptr;
+        }
+
+        const part_rule* find_part_rule( std::string_view tag, std::string_view parent_tag ) noexcept
+        {
+            const widget_rule* parent = find_widget_rule( parent_tag );
+            if( parent == nullptr || parent->content != markup_content::parts || parent->child != tag )
+            {
+                return nullptr;
+            }
+            return std::ranges::find( part_rules, tag, &part_rule::tag );
+        }
+
+        bool has_word( std::string_view words, std::string_view word ) noexcept
+        {
+            while( !words.empty() )
+            {
+                const std::size_t space = words.find( ' ' );
+                if( words.substr( 0, space ) == word )
+                {
+                    return true;
+                }
+                words = space == std::string_view::npos ? std::string_view() : words.substr( space + 1 );
+            }
+            return false;
+        }
+
+        // 空白で区切ったクラスを足す
+        void add_classes( document& doc, node n, std::string_view names )
+        {
+            while( !names.empty() )
+            {
+                const std::size_t space = names.find( ' ' );
+                if( const std::string_view name = names.substr( 0, space ); !name.empty() )
+                {
+                    doc.add_class( n, name );
+                }
+                names = space == std::string_view::npos ? std::string_view() : names.substr( space + 1 );
+            }
+        }
+
+        template <class T>
+        std::optional<T> parse_number( std::string_view s ) noexcept
+        {
+            T out{};
+            const auto [ end, error ] = std::from_chars( s.data(), s.data() + s.size(), out );
+            return error == std::errc() && end == s.data() + s.size() ? std::optional( out ) : std::nullopt;
+        }
+    }
+
+    markup_content markup_content_of( std::string_view tag, std::string_view parent_tag ) noexcept
+    {
+        if( tag == "text" || tag == "rich" )
+        {
+            return markup_content::text;
+        }
+        if( tag == "image" || tag == "icon" )
+        {
+            return markup_content::none;
+        }
+        if( const widget_rule* widget = find_widget_rule( tag ) )
+        {
+            return widget->content;
+        }
+        const part_rule* part = find_part_rule( tag, parent_tag );
+        return part != nullptr ? part->content : markup_content::elements;
     }
 
     // --- 読む ---
@@ -144,6 +259,10 @@ namespace ne::ui
                 report( at, "文字は要素の中に書きます" );
                 return;
             }
+            if( const markup_element& parent = tree().m_elements[ open.back() ]; parent.kind == markup_kind::widget )
+            {
+                report( at, misplaced_in( parent ) );
+            }
             markup_element e;
             e.kind = markup_kind::text;
             e.tag = "text";
@@ -151,6 +270,13 @@ namespace ne::ui
             e.raw_text = raw;
             e.line = at;
             add_element( std::move( e ) );
+        }
+
+        // ウィジェットの中に、書けないものを書いたときの理由
+        static std::string misplaced_in( const markup_element& parent )
+        {
+            const std::string_view child = find_widget_rule( parent.tag )->child;
+            return child.empty() ? std::format( "<{}> は中身を持てません", parent.tag ) : std::format( "<{}> の中には <{}> だけを書きます", parent.tag, child );
         }
 
         // 属性 name="value" …(> か /> の前まで)。閉じなら self_closing
@@ -271,8 +397,13 @@ namespace ne::ui
                 return;
             }
 
-            markup_element e = make_element( tag, attributes, at );
-            if( e.kind == markup_kind::text || e.kind == markup_kind::rich )
+            const std::string parent_tag = open.empty() ? std::string() : tree().m_elements[ open.back() ].tag;
+            if( !open.empty() && tree().m_elements[ open.back() ].kind == markup_kind::widget && find_part_rule( tag, parent_tag ) == nullptr )
+            {
+                report( at, misplaced_in( tree().m_elements[ open.back() ] ) );
+            }
+            markup_element e = make_element( tag, attributes, parent_tag, at );
+            if( markup_content_of( tag, parent_tag ) == markup_content::text )
             {
                 // 中身は閉じタグまでそのまま(rich の中のタグはリッチテキストのもの)
                 if( !self_closing && !read_raw_content( e, tag, at ) )
@@ -368,7 +499,7 @@ namespace ne::ui
         }
 
         // タグの名前と属性から要素を作る(知らない名前のタグは box。名前をクラスにする)
-        markup_element make_element( const std::string& tag, const attribute_list& attributes, u32 at )
+        markup_element make_element( const std::string& tag, const attribute_list& attributes, std::string_view parent_tag, u32 at )
         {
             markup_element e;
             e.tag = tag;
@@ -376,6 +507,15 @@ namespace ne::ui
             if( const auto kind = kind_of( tag ) )
             {
                 e.kind = *kind;
+            }
+            else if( const widget_rule* widget = find_widget_rule( tag ) )
+            {
+                e.kind = markup_kind::widget;
+                e.widget.type = widget->type;
+            }
+            else if( const part_rule* part = find_part_rule( tag, parent_tag ) )
+            {
+                e.kind = part->kind;
             }
             else
             {
@@ -422,12 +562,153 @@ namespace ne::ui
                 {
                     e.source = value;
                 }
-                else
+                else if( !read_widget_attribute( e, key, value, at ) )
                 {
                     report( at, std::format( "<{}> に {} は書けません", tag, key ) );
                 }
             }
+            check_range( e, at );
             return e;
+        }
+
+        template <class T>
+        void read_number( std::optional<T>& out, std::string_view tag, std::string_view key, std::string_view value, u32 at )
+        {
+            out = parse_number<T>( value );
+            if( !out )
+            {
+                report( at, std::format( "<{}> の {} を数として読めません(\"{}\")", tag, key, value ) );
+            }
+        }
+
+        // オン・オフの属性の値: 名前だけ(integer)か "true" なら true
+        bool read_flag( std::string_view tag, std::string_view key, std::string_view value, u32 at )
+        {
+            if( !value.empty() && value != "true" && value != "false" )
+            {
+                report( at, std::format( "<{}> の {} は true か false です(\"{}\")", tag, key, value ) );
+            }
+            return value.empty() || value == "true";
+        }
+
+        // slider は範囲が空なら動かないので、min・max の片方だけを書いて既定の 0〜1 と合わないときも書き間違い
+        void check_range( markup_element& e, u32 at )
+        {
+            const bool slides = e.kind == markup_kind::widget && e.widget.type == widget_type::slider;
+            const slider_options defaults;
+            const std::optional<double> min = slides ? e.widget.min.value_or( defaults.min ) : e.widget.min;
+            const std::optional<double> max = slides ? e.widget.max.value_or( defaults.max ) : e.widget.max;
+            if( min && max && ( *min > *max || ( slides && *min == *max ) ) )
+            {
+                report( at, std::format( "<{}> の max({})は min({})より大きくします", e.tag, *max, *min ) );
+                e.widget.min.reset();
+                e.widget.max.reset();
+            }
+        }
+
+        // ウィジェット・option・page の属性。この要素に書けないものなら false
+        bool read_widget_attribute( markup_element& e, std::string_view key, const std::string& value, u32 at )
+        {
+            const widget_rule* widget = e.kind == markup_kind::widget ? find_widget_rule( e.tag ) : nullptr;
+            const auto part = std::ranges::find( part_rules, e.kind, &part_rule::kind );
+            if( widget == nullptr && part == std::end( part_rules ) )
+            {
+                return false;
+            }
+            if( key == "value" )
+            {
+                read_value( e, widget != nullptr ? widget->value : value_kind::text, value, at );
+                return true;
+            }
+            if( !has_word( widget != nullptr ? widget->attributes : part->attributes, key ) )
+            {
+                return false;
+            }
+            constexpr std::pair<std::string_view, std::optional<double> markup_widget::*> numbers[] = {
+                { "min", &markup_widget::min }, { "max", &markup_widget::max }, { "step", &markup_widget::step }, { "key-step", &markup_widget::key_step } };
+            constexpr std::pair<std::string_view, bool markup_widget::*> flags[] = { { "integer", &markup_widget::integer }, { "multiline", &markup_widget::multiline } };
+            for( const auto& [ name, member ] : numbers )
+            {
+                if( key == name )
+                {
+                    read_number( e.widget.*member, e.tag, key, value, at );
+                }
+            }
+            for( const auto& [ name, member ] : flags )
+            {
+                if( key == name )
+                {
+                    e.widget.*member = read_flag( e.tag, key, value, at );
+                }
+            }
+            if( key == "decimals" )
+            {
+                read_number( e.widget.decimals, e.tag, key, value, at );
+            }
+            else if( key == "max-length" )
+            {
+                std::optional<u32> length;
+                read_number( length, e.tag, key, value, at );
+                e.widget.max_length = length.value_or( 0 );
+            }
+            else if( key == "label" )
+            {
+                e.label = value;
+            }
+            else if( key == "placeholder" )
+            {
+                e.widget.placeholder = value;
+            }
+            return true;
+        }
+
+        void read_value( markup_element& e, value_kind kind, const std::string& value, u32 at )
+        {
+            e.value = value;
+            if( kind == value_kind::number )
+            {
+                std::optional<double> number;
+                read_number( number, e.tag, "value", value, at );
+            }
+            else if( kind == value_kind::flag )
+            {
+                e.value = read_flag( e.tag, "value", value, at ) ? "true" : "false";
+            }
+        }
+
+        // 選択肢・ページの値を省いた所に番号を入れ、重なりと、最初の値が選択肢にあるかを調べる
+        void check_choices()
+        {
+            for( const markup_element& e : tree().m_elements )
+            {
+                const widget_rule* rule = e.kind == markup_kind::widget ? find_widget_rule( e.tag ) : nullptr;
+                if( rule == nullptr || rule->content != markup_content::parts )
+                {
+                    continue;
+                }
+                std::vector<std::string_view> values;
+                for( const u32 child : e.children )
+                {
+                    markup_element& choice = tree().m_elements[ child ];
+                    if( choice.kind != markup_kind::option && choice.kind != markup_kind::page )
+                    {
+                        continue;
+                    }
+                    if( !choice.value )
+                    {
+                        choice.value = std::to_string( values.size() );
+                    }
+                    if( std::ranges::find( values, *choice.value ) != values.end() )
+                    {
+                        report( choice.line, std::format( "<{}> の value \"{}\" を2回書いています", e.tag, *choice.value ) );
+                    }
+                    values.push_back( *choice.value );
+                }
+                if( e.value && std::ranges::find( values, *e.value ) == values.end() )
+                {
+                    report( e.line, std::format( "<{}> の value \"{}\" が、中の {} にありません", e.tag, *e.value, rule->child ) );
+                }
+            }
         }
 
         // 閉じタグまでの中身を文字として読む。閉じていなければ false
@@ -551,6 +832,7 @@ namespace ne::ui
             {
                 report( template_line, "<template> が閉じていません" );
             }
+            check_choices();
         }
     };
 
@@ -591,47 +873,54 @@ namespace ne::ui
         return std::any_of( m_templates.begin(), m_templates.end(), [ & ]( const template_entry& t ) { return t.name == name; } );
     }
 
-    node markup::create( u32 index, document& doc, node parent, markup_instance& out ) const
+    node markup::create_node( const markup_element& e, document& doc, node parent ) const
     {
-        const markup_element& e = m_elements[ index ];
         node n;
         switch( e.kind )
         {
-        case markup_kind::box:
-        case markup_kind::slot: n = doc.create( parent, e.classes ); break;
         case markup_kind::text:
         case markup_kind::rich:
-        case markup_kind::image:
-        case markup_kind::icon:
-            if( e.kind == markup_kind::icon )
-            {
-                n = doc.create_icon( parent, e.icon );
-            }
-            else if( e.kind == markup_kind::text )
-            {
-                n = doc.create_text( parent, {} );
-                doc.set_markup_text( n, e.raw_text, false );
-            }
-            else if( e.kind == markup_kind::rich )
-            {
-                n = doc.create_text( parent, {} );
-                doc.set_markup_text( n, e.raw_text, true );
-            }
-            else
-            {
-                image_content picture;
-                if( const document::inline_image* registered = doc.find_inline_image( e.image_name() ) )
-                {
-                    picture.texture = registered->texture;
-                    picture.size = registered->size;
-                }
-                n = doc.create_image( parent, picture );
-            }
-            if( !e.classes.empty() )
-            {
-                doc.set_classes( n, e.classes );
-            }
+            n = doc.create_text( parent, {} );
+            doc.set_markup_text( n, e.raw_text, e.kind == markup_kind::rich );
             break;
+        case markup_kind::icon: n = doc.create_icon( parent, e.icon ); break;
+        case markup_kind::image:
+        {
+            image_content picture;
+            if( const document::inline_image* registered = doc.find_inline_image( e.image_name() ) )
+            {
+                picture.texture = registered->texture;
+                picture.size = registered->size;
+            }
+            n = doc.create_image( parent, picture );
+            break;
+        }
+        case markup_kind::box:
+        case markup_kind::slot:
+        case markup_kind::widget:   // ここに来るのは、ウィジェットを作る markup_widgets が無いとき
+        case markup_kind::option:
+        case markup_kind::page: return doc.create( parent, e.classes );
+        }
+        if( !e.classes.empty() )
+        {
+            doc.set_classes( n, e.classes );
+        }
+        return n;
+    }
+
+    node markup::create( u32 index, document& doc, node parent, markup_widgets* widgets, markup_instance& out, node made ) const
+    {
+        const markup_element& e = m_elements[ index ];
+        const bool as_widget = e.kind == markup_kind::widget && widgets != nullptr;
+        if( e.kind == markup_kind::widget && widgets == nullptr )
+        {
+            log_warning( "UI のファイル: 行 {} の <{}> は、ウィジェットを作る markup_widgets を渡していないので空の要素にします", e.line, e.tag );
+        }
+        std::vector<node> parts;   // ウィジェットが作った選択肢・ページ(e.children と同じ並び)
+        const node n = made.valid() ? made : as_widget ? widgets->create( *this, e, parent, parts ) : create_node( e, doc, parent );
+        if( made.valid() || as_widget )
+        {
+            add_classes( doc, n, e.classes );   // ウィジェットの付けたクラスは残す
         }
         if( !e.tooltip.empty() )
         {
@@ -651,35 +940,46 @@ namespace ne::ui
         {
             out.m_ids.emplace_back( e.id, n );
         }
-        for( const u32 child : e.children )
+        for( std::size_t i = 0; i < e.children.size(); ++i )
         {
-            create( child, doc, n, out );
+            if( !as_widget )
+            {
+                create( e.children[ i ], doc, n, widgets, out );
+            }
+            else if( parts[ i ].valid() )
+            {
+                create( e.children[ i ], doc, n, widgets, out, parts[ i ] );
+            }
+            else
+            {
+                out.m_elements.emplace_back( e.children[ i ], n );   // dropdown の選択肢は開くまで要素が無いので、dropdown の要素にする
+            }
         }
         return n;
     }
 
-    markup_instance markup::create_all( std::span<const u32> root_list, document& doc, node parent ) const
+    markup_instance markup::create_all( std::span<const u32> root_list, document& doc, node parent, markup_widgets* widgets ) const
     {
         markup_instance out;
         for( const u32 index : root_list )
         {
-            out.m_roots.push_back( create( index, doc, parent, out ) );
+            out.m_roots.push_back( create( index, doc, parent, widgets, out ) );
         }
         return out;
     }
 
-    markup_instance markup::instantiate( document& doc, node parent ) const
+    markup_instance markup::instantiate( document& doc, node parent, markup_widgets* widgets ) const
     {
-        return create_all( m_roots, doc, parent );
+        return create_all( m_roots, doc, parent, widgets );
     }
 
-    markup_instance markup::instantiate_template( std::string_view name, document& doc, node parent ) const
+    markup_instance markup::instantiate_template( std::string_view name, document& doc, node parent, markup_widgets* widgets ) const
     {
         for( const template_entry& t : m_templates )
         {
             if( t.name == name )
             {
-                return create_all( t.roots, doc, parent );
+                return create_all( t.roots, doc, parent, widgets );
             }
         }
         log_warning( "UI のファイルにテンプレート \"{}\" がありません", name );

@@ -325,13 +325,20 @@ namespace ne::ui
         }
 
         // 枠線の内側の角の丸み。隣の辺の太い方だけ縮める(シェーダーの枠線と同じ)
-        static corner_radii inner_radius( const node_frame& frame ) noexcept
+        static corner_radii inner_radius( const node_frame& frame ) noexcept { return inner_radius( frame.radius, frame.border ); }
+
+        // 角の半径 radius の四角を、辺ごとに inset だけ内側へ縮めたときの角の半径
+        static corner_radii inner_radius( const corner_radii& radius, const edges& inset ) noexcept
         {
-            const corner_radii& radius = frame.radius;
-            const edges& border = frame.border;
-            return { std::max( radius.top_left - std::max( border.top, border.left ), 0.0f ), std::max( radius.top_right - std::max( border.top, border.right ), 0.0f ),
-                     std::max( radius.bottom_right - std::max( border.bottom, border.right ), 0.0f ),
-                     std::max( radius.bottom_left - std::max( border.bottom, border.left ), 0.0f ) };
+            return { std::max( radius.top_left - std::max( inset.top, inset.left ), 0.0f ), std::max( radius.top_right - std::max( inset.top, inset.right ), 0.0f ),
+                     std::max( radius.bottom_right - std::max( inset.bottom, inset.right ), 0.0f ),
+                     std::max( radius.bottom_left - std::max( inset.bottom, inset.left ), 0.0f ) };
+        }
+
+        static corner_radii larger_radii( const corner_radii& a, const corner_radii& b ) noexcept
+        {
+            return { std::max( a.top_left, b.top_left ), std::max( a.top_right, b.top_right ), std::max( a.bottom_right, b.bottom_right ),
+                     std::max( a.bottom_left, b.bottom_left ) };
         }
 
         // 後ろのぼかし、影、背景(塗り・グラデーション・枠)
@@ -495,8 +502,8 @@ namespace ne::ui
             const edges& border = frame.border;
             const float opacity = frame.opacity;
             const edges& p = n.layout.padding;
-            const rect content = inset_rect( box, { p.left * scale + border.left, p.top * scale + border.top, p.right * scale + border.right,
-                                               p.bottom * scale + border.bottom } );
+            const edges content_inset{ p.left * scale + border.left, p.top * scale + border.top, p.right * scale + border.right, p.bottom * scale + border.bottom };
+            const rect content = inset_rect( box, content_inset );
             if( !frame.visible )
             {
                 return content;
@@ -512,7 +519,24 @@ namespace ne::ui
                 s.uv = placed.uv;
                 if( placed.box.width() > 0.0f && placed.box.height() > 0.0f )
                 {
+                    // border-radius は画像の角も丸める(CSS と同じく、枠線と余白の分だけ小さい丸みで中身の四角を切り抜く)。
+                    // 画像が中身の四角いっぱいなら、図形の角の半径だけで済む
+                    const corner_radii rounded = inner_radius( frame.radius, content_inset );
+                    const bool fills = glm::all( glm::lessThan( glm::abs( placed.box.min - content.min ) + glm::abs( placed.box.max - content.max ), glm::vec2( 0.01f ) ) );
+                    const bool clips = !fills && rounded.any();
+                    if( clips )
+                    {
+                        list.push_clip( content, rounded );
+                    }
+                    else if( fills )
+                    {
+                        s.radius = larger_radii( s.radius, rounded );
+                    }
                     list.add_image( placed.box, n.image->texture, s );
+                    if( clips )
+                    {
+                        list.pop_clip();
+                    }
                 }
             }
             if( n.text )

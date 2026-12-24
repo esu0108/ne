@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 using namespace ne;
@@ -776,4 +777,60 @@ TEST_CASE_FIXTURE( fixture, "interaction を input_focus のレイヤーとし�
     CHECK( ui.wants_keyboard() );
     CHECK_FALSE( ui.text_input_area() );   // text_field が無ければ IME の位置は無い
     CHECK_FALSE( ui.committed_composition() );
+}
+
+TEST_CASE_FIXTURE( fixture, "右スティックと PageUp / PageDown: フォーカスを囲むスクロールする要素をずらす。無ければ見えている一番大きいもの" )
+{
+    const auto make_list = [ & ]( node parent, float w, float h, float content ) {
+        layout_style l = sized( w, h );
+        l.overflow = overflow::scroll;
+        l.direction = flex_direction::column;
+        l.flex_shrink = 0.0f;
+        const node list = doc.create( parent, l );
+        layout_style inside = sized( 20.0f, content );
+        inside.flex_shrink = 0.0f;
+        return std::pair( list, doc.create( list, inside, focusable_visual() ) );
+    };
+    const auto [ small_list, item ] = make_list( doc.root(), 100.0f, 100.0f, 400.0f );
+    const auto [ article, paragraph ] = make_list( doc.root(), 300.0f, 200.0f, 1000.0f );
+    doc.edit_visual( paragraph ).focusable = false;   // 選ぶ物の無い文章
+    const node button = doc.create( doc.root(), sized( 20.0f, 20.0f ), focusable_visual() );
+    update( 2.0f );
+    const auto stick = [ & ]( glm::vec2 tilt, float dt = 0.1f ) {
+        platform::gamepad_state p = pad( 0 );
+        p.right_stick = tilt;
+        process_pad( p, dt );
+        update( 2.0f );
+    };
+    const auto page = [ & ]( key k ) {
+        platform::input_state s = keys( { k } );
+        s.text_events.push_back( { .type = platform::text_event::kind::key, .pressed_key = k } );
+        process( s );
+        update( 2.0f );
+    };
+
+    // フォーカスが無い・囲むものが無い: 一番大きい文章。速さは画面の倍率に依らない(論理ピクセル)
+    stick( glm::vec2( 0.0f, -1.0f ) );
+    CHECK( doc.scroll( article ).y == doctest::Approx( 100.0f ) );
+    ui.set_focus( button, input_source::gamepad );
+    stick( glm::vec2( 0.0f, 0.5f ) );
+    CHECK( doc.scroll( article ).y == doctest::Approx( 50.0f ) );
+    page( key::page_down );
+    CHECK( doc.scroll( article ).y == doctest::Approx( 230.0f ) );   // 見えている 200 の 90%
+    page( key::page_up );
+    CHECK( doc.scroll( article ).y == doctest::Approx( 50.0f ) );
+    CHECK( doc.scroll( small_list ).y == 0.0f );
+    CHECK( ui.focused( button ) );   // フォーカスは動かない
+
+    // フォーカスを囲む一覧をずらす
+    ui.set_focus( item, input_source::pointer );
+    stick( glm::vec2( 0.0f, -1.0f ) );
+    CHECK( doc.scroll( small_list ).y == doctest::Approx( 100.0f ) );
+    CHECK( doc.scroll( article ).y == doctest::Approx( 50.0f ) );
+
+    // 使わない設定なら動かない
+    ui.set_navigation( false, false );
+    stick( glm::vec2( 0.0f, -1.0f ) );
+    page( key::page_down );
+    CHECK( doc.scroll( small_list ).y == doctest::Approx( 100.0f ) );
 }

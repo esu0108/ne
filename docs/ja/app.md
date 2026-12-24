@@ -46,6 +46,7 @@ auto& sky = rt.module<ne::app::environment_module>().assets().load( id );
 - [`ne/app/scene_loading.h`](#ne-app-scene_loading-h) — シーンのファイル(.nscene)を読んで作る
 - [`ne/app/standard_pipeline.h`](#ne-app-standard_pipeline-h) — 標準のレンダーパイプラインと、それが使う機能とモジュール
 - [`ne/app/sub_windows.h`](#ne-app-sub_windows-h) — ツールウィンドウ(UI だけを描くサブウィンドウ)
+- [`ne/app/system_clipboard.h`](#ne-app-system_clipboard-h) — OS のクリップボードを入力フィールドに渡す形にしたもの
 - [`ne/app/terrain_module.h`](#ne-app-terrain_module-h) — 地形のモジュール
 - [`ne/app/ui_font_faces.h`](#ne-app-ui_font_faces-h) — .nss の @font-face のフォントを読む
 - [`ne/app/ui_fonts.h`](#ne-app-ui_fonts-h) — 画面の UI のフォント(ne の言語とフォントの表から)
@@ -1232,6 +1233,23 @@ class sub_windows final : non_copyable
 - `using window_id = u32` — サブウィンドウの番号
 - `inline constexpr window_id no_window = 0` — サブウィンドウが無いことを表す番号
 
+<a id="ne-app-system_clipboard-h"></a>
+
+## `ne/app/system_clipboard.h`
+
+app::system_clipboard: OS のクリップボードを、入力フィールド(ui::text_field_options::board など)に渡す形にしたもの。
+
+### `ne::app::system_clipboard`(クラス)
+
+```cpp
+class system_clipboard final : public ui::clipboard
+```
+
+OS のクリップボード
+
+- `std::string text() override` — クリップボードの文字
+- `void set_text( std::string_view utf8 ) override` — 文字をクリップボードに入れる
+
 <a id="ne-app-terrain_module-h"></a>
 
 ## `ne/app/terrain_module.h`
@@ -1399,7 +1417,9 @@ screen->draw( frame, rt.window().dpi_scale() );   // 3. 並べて描く(frame.pa
 
 - 入力: ui::interaction を持つ。乗っている・押している要素に :hover・:pressed が付き(.nss で見た目を変える)、clicked() で押されたかを聞く。id で聞けば、読み直して要素を作り直しても引き直さなくてよい。UI の上のポインタと、入力フィールドに打っている間のキーはゲームに渡らない(input_focus。ゲームの操作は frame.focus.game_input() で読む)。何も無い所(ルート)はゲームに渡る
 - キーボード・ゲームパッドで選ぶ(set_navigation( true, "start" ) など。既定は切ってある): 矢印キー・十字キー・左スティックで focusable の要素を移り(.nss の focusable: true。:focus で見た目を変える)、Enter・Space・A で押す(clicked() に届く)。有効な間は、キーボードとゲームパッドを UI が取る(ゲームには渡らない)。Esc・B は cancelled() で知らせる(閉じるのはゲームが決める)。マウスで何も無い所を押してフォーカスが外れたら、選ぶのをやめる(navigation() が false になり、キーとゲームパッドはゲームへ)
+- 入力のウィジェットは .nui に <slider id="volume" max="100" step="5"/> のように書き(ne/ui/markup.h)、毎フレーム process() の後に if( screen->edit( "volume", settings.volume ) ) { … } で変数とつなぐ(人が変えていれば書いて true、そうでなければ変数の値を見せる)。読み直して要素を作り直しても、そのままつながる。変数の型・選択肢の替え方は widgets()(ne/ui/markup_widgets.h)
 - 閉じるまでほかを操作させない窓は ui::confirm_dialog( screen->doc(), screen->input() )(ne/ui/confirm_dialog.h)。開いている間は、選ぶのを切っていてもキーボード・ゲームパッドで操作でき、どちらもゲームには渡らない
+- ui::dropdown・ui::context_menu は popups() に出す(ui::dropdown( screen->doc(), screen->input(), screen->popups(), 置く要素, 選択肢 ))。開いている間は、ポインタ・キーボード・ゲームパッドをメニューが使い、ゲームにも後ろの画面にも渡らない。見た目は .nui のシートではなく組み込みのもの(変えるなら popups().add_style_sheet())
 - .nui の tooltip 属性(document::set_tooltip())の文字は、要素に乗るか、選んでしばらくすると出す(ui::tooltip。見た目は .ne-tooltip)
 - ほかの UI を同じ画面に重ねるなら、draw() の extra で同じ描く物に描き足す(ui::ui_overlay はパケットに 1 つ)
 - <stylesheet src> は .nui の元のファイルの名前からの相対で、アセットの一覧から引く(変換しても名前で見つかる)
@@ -1439,6 +1459,11 @@ UI のファイル(.nui)を 1 つ読み、画面に重ねて出す
 - `static result<std::unique_ptr<ui_screen>> create( runtime& rt, std::string_view source, const ui::font_library* fonts = nullptr, const ui::text_lookup* strings = nullptr )` — runtime と UI のファイルの名前から ui_screen を作る
 - `ui::document& doc() noexcept` — 要素の木
 - `ui::interaction& input() noexcept` — 入力
+- `ui::ui_root& popups() noexcept` — メニューを出すレイヤー(画面の UI の手前)
+- `ui::markup_widgets& widgets() noexcept` — .nui に書いたウィジェット
+- `template <ui::widget_variable T> bool edit( std::string_view id, T& variable )` — id のウィジェットと変数をつなぐ(ui::markup_widgets::edit())
+- `template <ui::widget_variable T> bool edit( ui::node n, T& variable )` — 要素のウィジェットと変数をつなぐ(テンプレートから作ったものなど)
+- `ui::markup_instance instantiate_template( std::string_view name, ui::node parent )` — テンプレートの中身を parent の子に作る(ウィジェットも作り、"@キー" も訳す)
 - `ui::node find( std::string_view id ) const noexcept` — id の要素(無ければ無効)
 - `bool clicked( std::string_view id ) const noexcept` — このフレームに id の要素を押した
 - `bool clicked( ui::node n ) const noexcept` — このフレームに要素を押した

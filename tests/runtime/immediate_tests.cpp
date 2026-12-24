@@ -419,7 +419,7 @@ TEST_CASE_FIXTURE( fixture, "入力フィールド: 押して入力すると値�
     frame( body );
     CHECK_FALSE( changed );
     frame( body );
-    CHECK( gui.doc().text( gui.doc().first_child( box ) ) == "xyz" );
+    CHECK( gui.doc().text( gui.doc().first_child( gui.doc().first_child( box ) ) ) == "xyz" );
 }
 
 TEST_CASE_FIXTURE( fixture, "選択肢: 押すと一覧がポップアップのレイヤーに出て、行を押すと選び、外・同じ箱・Esc で閉じる" )
