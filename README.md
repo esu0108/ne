@@ -28,6 +28,7 @@ ne is a game engine built around three ideas:
 - **Sky**: a physically based sky and atmosphere (Hillaire 2020).
 - **Post-processing**: GTAO, TAA, motion blur, depth of field, bloom, automatic exposure and tone mapping, with SDR and HDR10 output.
 - **GPU particles**: spawning, simulation and drawing all on the GPU.
+- **Terrain, water and plants**: heightmap terrain with continuous level of detail (CDLOD), material layers painted by rules (height, slope and shoreline) and a runtime virtual texture. Shallow-water simulation on the GPU for rivers, lakes and waterfalls, with refraction, reflections and caustics. Grass and trees are culled on the GPU. The game builds the terrain in code; it is not stored in scene files.
 
 ### Engine
 
@@ -35,7 +36,7 @@ ne is a game engine built around three ideas:
 - **Physics**: [Jolt Physics](https://github.com/jrouwe/JoltPhysics) rigid bodies, character controllers, sensors, raycasts and shape queries, stepped at a fixed rate and interpolated for drawing.
 - **Navigation**: [Recast & Detour](https://github.com/recastnavigation/recastnavigation) NavMeshes baked from the scene, crowds with local avoidance, and dynamic obstacles that cut the NavMesh.
 - **Audio**: XAudio2 with 3D positional sound, streaming Ogg Vorbis music and crossfades.
-- **UI**: a retained UI with Flexbox and Grid layout, written in markup (`.nui`) and style sheets (`.nss`), with transitions, HarfBuzz text shaping, localization, and UI panels placed in the 3D world. An immediate-mode UI is included for debugging.
+- **UI**: a retained UI with Flexbox and Grid layout, written in markup (`.nui`) and style sheets (`.nss`), with input widgets (sliders, dropdowns, tabs, text fields and more), keyboard and gamepad navigation, transitions, HarfBuzz text shaping, localization, and UI panels placed in the 3D world. An immediate-mode UI is included for debugging.
 - **Jobs**: a job system built on [enkiTS](https://github.com/dougbinks/enkiTS).
 - **Scenes and prefabs**: scenes are saved as JSON; prefab instances keep a link to their prefab and store only their overrides.
 

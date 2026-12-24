@@ -262,7 +262,7 @@ TEST_CASE_FIXTURE( renderer_fixture, "ne.ui: draw_list の表を draw_table の�
         u64 offset = 0;
         for( const std::span<const std::byte> table : list.tables() )
         {
-            same = same && std::memcmp( buffer.data.data() + offset, table.data(), table.size() ) == 0;
+            same = same && std::ranges::equal( std::span( buffer.data ).subspan( offset, table.size() ), table );
             offset = ( offset + table.size() + 15 ) / 16 * 16;
         }
         found |= same;

@@ -521,7 +521,7 @@ if( NE_BUILD_TESTS OR NE_TEST_FRAMEWORK )
                    "0fe0b331fa1513dcce8604ff1fa925f32d1cea17d8aeb1c2471fad40d291adc5" "${NE_DOCTEST_DIR}" "LICENSE.txt" )
     add_library( ne_doctest INTERFACE )
     target_include_directories( ne_doctest SYSTEM INTERFACE "${NE_DOCTEST_DIR}" )
-    # 例外なしで使う(REQUIRE が失敗したらテストの実行ファイルを止める)。
+    # 例外なしで使う(REQUIRE が失敗しても、テストは止まらずに続きが動く)。
     # 標準のヘッダーを読む(std を自前で前方宣言させない。MSVC の string_view の << は ostream の定義が要る)
     target_compile_definitions( ne_doctest INTERFACE DOCTEST_CONFIG_NO_EXCEPTIONS_BUT_WITH_ALL_ASSERTS DOCTEST_CONFIG_USE_STD_HEADERS )
     add_library( ne::doctest ALIAS ne_doctest )
