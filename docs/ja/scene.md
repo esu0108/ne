@@ -338,6 +338,7 @@ struct mesh_renderer
 - `std::vector<asset::asset<render::gpu_material>> materials` — マテリアルのスロットごとのマテリアル(空ならメッシュの既定)
 - `bool cast_shadows = true` — 影を落とす(シャドウマップに描く)
 - `bool static_object = false` — 動かないもの(建物・地形など。GBuffer のフラグとライトマップに使う)
+- `bool ground = false` — 地面として扱うもの(道・土台など。地形に重ねて描くグリッドと範囲の強調を、この上にも描く。terrain::terrain_overlay)
 - `float lightmap_scale = 1.0f` — ライトマップのテクセル密度に掛ける(0 ならライトマップを使わない)。static_object でライトマップの UV のあるメッシュだけ
 
 ### `ne::scene::morph_weights`(構造体)

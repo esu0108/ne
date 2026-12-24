@@ -20,6 +20,7 @@
 // フラグ(8bit)
 static const uint ne_gbuffer_flag_static = 1u << 0;     // 静的なもの(建物・地形など)
 static const uint ne_gbuffer_flag_lightmap = 1u << 1;   // 事前計算の間接光を持つ(GBuffer を書くときに scene_color へ加えた)
+static const uint ne_gbuffer_flag_ground = 1u << 2;     // 地面として扱うもの(ne.terrain が、重ねて描くグリッドと強調をこの上にも描く)
 
 // シェーディングモデル(material_format::shading_model と同じ番号。知らない番号は default_lit として扱う)
 static const uint ne_shading_model_default_lit = 0;   // GGX のスペキュラ + Lambert のディフューズ

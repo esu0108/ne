@@ -13,6 +13,7 @@ namespace ne
         static const uint instance_mesh_bits = 24;
         static const uint instance_flag_cast_shadows = 1u << 0;   // 影を落とす
         static const uint instance_flag_static = 1u << 1;         // 静的なもの(GBuffer のフラグにもなる)
+        static const uint instance_flag_ground = 1u << 2;         // 地面として扱うもの(GBuffer のフラグにもなる)
 
         // instances: 1インスタンス
         struct instance

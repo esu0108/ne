@@ -286,7 +286,7 @@ namespace ne::render
             m_slot_of[ index ] = slot;
         }
         const u32 flags = ( update.cast_shadows ? shader::instance_flag_cast_shadows : 0u ) |
-                          ( update.static_object ? shader::instance_flag_static : 0u );
+                          ( update.static_object ? shader::instance_flag_static : 0u ) | ( update.ground ? shader::instance_flag_ground : 0u );
         if( !added )
         {
             record_change( slot );   // 動く前の場所

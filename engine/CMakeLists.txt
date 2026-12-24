@@ -1187,6 +1187,8 @@ if( NE_FULL_BUILD )
             "shaders/terrain_virtual_texture.hlsl:terrain_vt_victims_cs:cs_6_0:ne.terrain_vt_victims.cs"
             "shaders/terrain_virtual_texture.hlsl:terrain_vt_assign_cs:cs_6_0:ne.terrain_vt_assign.cs"
             "shaders/terrain.hlsl:terrain_shadow_vs:vs_6_0:ne.terrain_shadow.vs"
+            "shaders/terrain_overlay.hlsl:terrain_overlay_vs:vs_6_0:ne.terrain_overlay.vs"
+            "shaders/terrain_overlay.hlsl:terrain_overlay_ps:ps_6_0:ne.terrain_overlay.ps"
             "shaders/terrain_grass.hlsl:terrain_grass_vs:vs_6_0:ne.terrain_grass.vs"
             "shaders/terrain_grass.hlsl:terrain_grass_ps:ps_6_0:ne.terrain_grass.ps"
             "shaders/terrain_grass.hlsl:terrain_grass_cull_cs:cs_6_0:ne.terrain_grass_cull.cs"
@@ -1270,7 +1272,7 @@ if( NE_FULL_BUILD )
         shaders/bake_ray_shading.hlsli shaders/reflections.hlsli shaders/reflections_trace.hlsli shaders/reflections_trace.hlsl shaders/reflections_rays.hlsl shaders/reflections_screen.hlsl
         shaders/reflections_denoise.hlsl shaders/depth_pyramid.hlsl
         shaders/particles_common.hlsli shaders/particles_simulate.hlsl shaders/particles_draw.hlsl shaders/particles_sort.hlsl
-        shaders/terrain.hlsl shaders/terrain_common.hlsli shaders/terrain_ground.hlsli shaders/terrain_rock.hlsli shaders/terrain_ground_texel.hlsli shaders/terrain_virtual_texture.hlsli shaders/terrain_virtual_texture.hlsl shaders/terrain_overlay.hlsli shaders/terrain_material.hlsli shaders/terrain_layer_rules.hlsli shaders/terrain_grass.hlsl shaders/terrain_water.hlsl shaders/terrain_water_reflections.hlsl shaders/terrain_water_copy.hlsl shaders/terrain_caustics.hlsl shaders/terrain_waves.hlsli shaders/terrain_waterfall.hlsl shaders/shallow_water.hlsl shaders/terrain_canopy.hlsl shaders/foliage.hlsl shaders/foliage_cull.hlsl )
+        shaders/terrain.hlsl shaders/terrain_common.hlsli shaders/terrain_ground.hlsli shaders/terrain_rock.hlsli shaders/terrain_ground_texel.hlsli shaders/terrain_virtual_texture.hlsli shaders/terrain_virtual_texture.hlsl shaders/terrain_overlay.hlsli shaders/terrain_overlay.hlsl shaders/terrain_material.hlsli shaders/terrain_layer_rules.hlsli shaders/terrain_grass.hlsl shaders/terrain_water.hlsl shaders/terrain_water_reflections.hlsl shaders/terrain_water_copy.hlsl shaders/terrain_caustics.hlsl shaders/terrain_waves.hlsli shaders/terrain_waterfall.hlsl shaders/shallow_water.hlsl shaders/terrain_canopy.hlsl shaders/foliage.hlsl shaders/foliage_cull.hlsl )
     target_sources( ne PRIVATE ${ne_shader_sources} )
     set_source_files_properties( ${ne_shader_sources} PROPERTIES HEADER_FILE_ONLY TRUE )
 

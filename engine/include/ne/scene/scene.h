@@ -28,6 +28,7 @@ namespace ne::scene
         std::vector<asset::asset<render::gpu_material>> materials;   // サブメッシュごとの差し替え(mesh_renderer::materials)
         bool cast_shadows = true;
         bool static_object = false;
+        bool ground = false;
         std::optional<lightmap_instance> lightmap;   // ライトマップの割り当て(scene::lightmap_instance を持つもの)
     };
 

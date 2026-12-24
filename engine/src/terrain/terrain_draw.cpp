@@ -99,7 +99,7 @@ namespace ne::terrain::detail
                 frame.layers[ i ] = { .albedo = bindless_of( l.albedo ),
                                       .normal = bindless_of( l.normal ),
                                       .orm = bindless_of( l.orm ),
-                                      .flags = l.triplanar ? shader::terrain_layer_triplanar : 0u,
+                                      .flags = ( l.triplanar ? shader::terrain_layer_triplanar : 0u ) | ( l.regular ? shader::terrain_layer_regular : 0u ),
                                       .tint = l.tint,
                                       .inverse_tile = 1.0f / std::max( l.tile_size, 0.01f ),
                                       .height_min = l.height_min,

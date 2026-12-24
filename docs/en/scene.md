@@ -338,6 +338,7 @@ Draws a mesh. materials are the materials per mesh material slot (.nmat; render:
 - `std::vector<asset::asset<render::gpu_material>> materials` — Material per material slot (mesh default if empty)
 - `bool cast_shadows = true` — Casts shadows (drawn into shadow maps)
 - `bool static_object = false` — Does not move (buildings, terrain, ...; used for the GBuffer flag and lightmaps)
+- `bool ground = false` — Treated as ground (roads, foundations, ...; the grid and area highlights drawn over the terrain are drawn on it too; terrain::terrain_overlay)
 - `float lightmap_scale = 1.0f` — Multiplier on lightmap texel density (0 disables lightmaps). Only for static_object meshes with lightmap UVs
 
 ### `ne::scene::morph_weights`(struct)

@@ -52,10 +52,11 @@ namespace ne
         };
         NE_SHADER_SIZE( terrain_draw_constants, 64 );
 
-        static const uint terrain_max_material_layers = 10;
+        static const uint terrain_max_material_layers = 12;
         static const uint terrain_max_covers = 6;    // terrain::max_covers
         static const uint terrain_draw_covers = 2;   // 覆い 0・1 のバッファの番号は terrain_draw_constants(cover・cover1)。その先は terrain_frame::covers
         static const uint terrain_layer_triplanar = 1u << 0;
+        static const uint terrain_layer_regular = 1u << 1;     // 並びのある模様(terrain::material_layer::regular)
 
         // マテリアルのレイヤー(terrain::material_layer。テクスチャはバインドレスの番号、無ければ invalid_index)
         struct terrain_material_layer
@@ -63,7 +64,7 @@ namespace ne
             uint albedo;
             uint normal;
             uint orm;
-            uint flags;           // terrain_layer_triplanar
+            uint flags;           // terrain_layer_triplanar・terrain_layer_regular
             float3 tint;
             float inverse_tile;   // 1 / tile_size
             float height_min;
@@ -113,6 +114,16 @@ namespace ne
             terrain_highlight highlights[ terrain_max_highlights ];
         };
         NE_SHADER_SIZE( terrain_overlay, 256 );
+
+        // terrain_overlay.hlsl の定数(b0。b1 は terrain_overlay)
+        struct terrain_overlay_constants
+        {
+            uint depth;       // scene_depth
+            uint gbuffer_c;   // フラグを読む
+            uint width;
+            uint height;
+        };
+        NE_SHADER_SIZE( terrain_overlay_constants, 16 );
 
         // 急な所(岩肌)の大きな模様(terrain::rock_look。64 バイト)。岩のテクスチャの繰り返しより大きい、山の大きさの模様
         struct terrain_rock_look
@@ -298,7 +309,7 @@ namespace ne
             float2 inner_origin;
             terrain_vt::frame vt;     // 見た目をためたページ(本体の地形の GBuffer だけ。ほかは vt.table が invalid_index)
         };
-        NE_SHADER_SIZE( terrain_frame, 1328 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 32 + 48 + 16 + 32 + 32 + 16 + 32 + 80 + 48 + 176 );   // 末尾の 48: 覆い 5 の cover_far と covers
+        NE_SHADER_SIZE( terrain_frame, 1328 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 32 + 48 + 16 + 32 + 32 + 16 + 32 + 80 + 48 + 176 + 160 );
 
         // 滝(ne.terrain_waterfalls)。1 つの滝 = 落ちる水の幕(列 × 行の四角を 1〜2 枚)、滝つぼの泡(四角 1 つ)、しぶき(カメラに向けた板)。
         // 頂点のバッファは無く、SV_VertexID から作る。滝は SV_InstanceID + first。細かさ(列・行・枚数・しぶきの数)はドローごと
@@ -414,7 +425,7 @@ namespace ne
             uint caustics_use;               // このフレームに光の網を作ったか(terrain_caustics_use のバッファ。g_buffers の番号。invalid_index ならいつも作る)
             terrain_wave waves[ terrain_max_waves ];   // 水面の波の表(terrain::water_waves()。前から wave_count 個。長い順)
         };
-        NE_SHADER_SIZE( terrain_water_frame, 1600 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 32 + 16 + 32 + 32 - 48 + 48 + 16 + 64 + 16 + 32 * 48 + 16 + 32 + 80 + 48 + 32 + 176 );   // 48: 覆い 5、32: 波の育ち(吹送距離・流れのさざ波)、176: terrain_frame::vt
+        NE_SHADER_SIZE( terrain_water_frame, 1600 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 32 + 16 + 32 + 32 - 48 + 48 + 16 + 64 + 16 + 32 * 48 + 16 + 32 + 80 + 48 + 32 + 176 + 160 );   // 48: 覆い 5、32: 波の育ち(吹送距離・流れのさざ波)、176: terrain_frame::vt
 
         // 水底の光の網のテクスチャ(terrain_caustics.hlsl)。色の i 番目の成分 = 水深 terrain_caustics_first_depth × 2^i での明るさ(平均 1)
         static const uint terrain_caustics_slices = 4;
@@ -511,7 +522,7 @@ namespace ne
             uint pyramid;               // 隠れているかを調べる深度のピラミッド(セルの一番奥。バインドレス。カリングが読む。無ければ invalid_index)
             uint3 padding;
         };
-        NE_SHADER_SIZE( terrain_grass_frame, 1328 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 64 + 32 + 48 + 16 + 64 + 16 + 32 + 16 + 80 + 48 + 16 + 176 );   // 48: 覆い 5 の cover_far と covers、16: カリング、176: terrain_frame::vt
+        NE_SHADER_SIZE( terrain_grass_frame, 1328 + 144 + 64 + 80 + 160 + 32 + 16 + 32 + 64 + 32 + 48 + 16 + 64 + 16 + 32 + 16 + 80 + 48 + 16 + 176 + 160 );   // 48: 覆い 5 の cover_far と covers、16: カリング、176: terrain_frame::vt
 
         // カリング(terrain_grass_cull_cs)が選んだ株 1 つ。頂点シェーダーは株を判定し直さず、これを読んで葉を作る
         struct terrain_grass_clump

@@ -351,7 +351,7 @@ namespace ne::terrain
                         jobs.push_back( { .first = first, .count = std::min<u32>( end - first, shader::foliage_group_size ), .view = v, .padding = 0 } );
                     }
                 };
-                // 毎フレーム塊の数 × 視点の数だけ回る(街で約 3 万塊 × 5)。最適化しないビルドでも重くならないよう、関数を呼ばずに書く
+                // 毎フレーム塊の数 × 視点の数だけ回る(広い場面では約 3 万塊 × 5)。最適化しないビルドでも重くならないよう、関数を呼ばずに書く
                 const glm::vec3 eye = frame.lod_camera;
                 for( const gpu_foliage::chunk& c : chunks )
                 {

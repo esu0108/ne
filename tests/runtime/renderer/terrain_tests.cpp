@@ -791,6 +791,11 @@ output       output          ne.output
         }
     }
     CHECK( found_layers );
+    // 地面として扱うメッシュに重ねるパスは、重ねるものがあるときだけ
+    const auto overlay_passes = [ & ] {
+        return std::ranges::count_if( fake.last_constant_buffers, []( const auto& entry ) { return entry.second.size() == sizeof( shader::terrain_overlay ); } );
+    };
+    CHECK( overlay_passes() == 0 );
 
     // 重ねて描くもの(グリッドと範囲の強調)は定数に入る。長方形の角は小さい順にそろえる
     overlay = { .grid = { .visible = true, .cell_size = 8.0f, .opacity = 0.4f, .radius = 120.0f },
@@ -812,6 +817,7 @@ output       output          ne.output
         }
     }
     CHECK( found_overlay );
+    CHECK( overlay_passes() == 1 );
 }
 
 TEST_CASE_FIXTURE( renderer_fixture, "ne.terrain・ne.terrain_water: 遠景の層を、穴と LOD の倍率を入れて本体の地形の後に描く。影には描かない" )

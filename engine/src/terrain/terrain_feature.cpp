@@ -33,8 +33,9 @@ namespace ne::terrain
         {
         public:
             terrain_gbuffer_feature( rhi::unique_pipeline depth, rhi::unique_pipeline gbuffer, rhi::unique_pipeline gbuffer_equal, rhi::unique_pipeline bake,
-                                     virtual_texture vt )
+                                     rhi::unique_pipeline overlay, virtual_texture vt )
                 : m_depth( std::move( depth ) ), m_gbuffer( std::move( gbuffer ) ), m_gbuffer_equal( std::move( gbuffer_equal ) ), m_bake( std::move( bake ) ),
+                  m_overlay( std::move( overlay ) ),
                   m_vt( std::move( vt ) )
             {
             }
@@ -132,10 +133,41 @@ namespace ne::terrain
                     vt.requests = drawn.vt_requests;
                     add_bake( graph, p, vt, m_vt.add_update( graph, vt, m_dirty ) );
                 }
+                add_overlay( graph, targets, p.frame.overlay );
                 publish_targets( blackboard, targets );
             }
 
         private:
+            // 地面として扱うメッシュ(scene::mesh_renderer::ground)の色に、重ねて描くものを混ぜる(terrain_overlay.hlsl)
+            void add_overlay( render_graph& graph, const slot_targets& targets, const shader::terrain_overlay& overlay ) const
+            {
+                if( overlay.grid_opacity <= 0.0f && overlay.highlight_count == 0 )
+                {
+                    return;
+                }
+                struct overlay_data
+                {
+                    rg_texture depth;
+                    rg_texture gbuffer_c;
+                };
+                const rg_texture_desc& size = graph.desc( targets.depth );
+                graph.add_pass<overlay_data>(
+                    "gpu.overlay", queue_type::graphics,
+                    [ & ]( rg_builder& builder, overlay_data& d ) {
+                        d.depth = builder.read( targets.depth );
+                        d.gbuffer_c = builder.read( targets.colors[ 2 ] );
+                        builder.color_target( targets.colors[ 0 ], rhi::load_op::load );
+                    },
+                    [ pipeline = m_overlay.get(), overlay, width = size.width, height = size.height ]( const overlay_data& d, rg_context& context ) {
+                        rhi::command_context& commands = context.commands();
+                        commands.set_pipeline( pipeline );
+                        commands.set_constants( shader::terrain_overlay_constants{
+                            .depth = context.bindless( d.depth ), .gbuffer_c = context.bindless( d.gbuffer_c ), .width = width, .height = height } );
+                        commands.set_constant_buffer( overlay );
+                        commands.draw( 3 );
+                    } );
+            }
+
             // 選んだノードと取り込んだバッファ(build_depth() と build() で同じものを描く)
             struct prepared_draws
             {
@@ -379,6 +411,7 @@ namespace ne::terrain
             rhi::unique_pipeline m_gbuffer;         // プリパスなし(深度も書く)
             rhi::unique_pipeline m_gbuffer_equal;   // プリパスの後(深度が等しいピクセルだけ。深度は書かない。ためたページを読む)
             rhi::unique_pipeline m_bake;            // ためるページを作る(terrain_vt.bake)
+            rhi::unique_pipeline m_overlay;         // 地面として扱うメッシュに重ねて描く
             virtual_texture m_vt;
             virtual_texture_settings m_vt_settings;
             u32 m_vt_slots = 0;                     // 0 なら画面の大きさから(vt_slots_for())
@@ -558,13 +591,22 @@ namespace ne::terrain
             {
                 return bake.error();
             }
+            auto overlay = context.create_graphics_pipeline( "ne.terrain_overlay.vs", "ne.terrain_overlay.ps",
+                                                             { .render_target_formats = { gbuffer_formats[ 0 ] },
+                                                               .cull = rhi::cull_mode::none,
+                                                               .blend = rhi::blend_mode::premultiplied_alpha,
+                                                               .debug_name = "ne.terrain_overlay" } );
+            if( !overlay )
+            {
+                return overlay.error();
+            }
             auto vt = virtual_texture::create( context );
             if( !vt )
             {
                 return vt.error();
             }
             return std::make_unique<terrain_gbuffer_feature>( std::move( depth ).value(), std::move( gbuffer ).value(), std::move( gbuffer_equal ).value(),
-                                                              std::move( bake ).value(), std::move( vt ).value() );
+                                                              std::move( bake ).value(), std::move( overlay ).value(), std::move( vt ).value() );
         }
 
         result<std::unique_ptr<render_feature>> create_terrain_shadows( const feature_context& context )

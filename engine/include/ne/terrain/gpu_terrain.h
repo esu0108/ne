@@ -242,7 +242,7 @@ namespace ne::terrain
         glm::vec2 wind_direction = { 0.8f, 0.6f };
     };
 
-    // 地形に重ねて描くもの(ne.terrain が地面の色に、ne.terrain_grass が草の色に混ぜる。水の中には描かない。線は点の x, z で決まり、長い草の上にも見える)。グリッドと、長方形の範囲の強調(カーソルのマス・敷地など。4 つまで)
+    // 地形に重ねて描くもの(ne.terrain が地面と、地面として扱うメッシュ(scene::mesh_renderer::ground)の色に、ne.terrain_grass が草の色に混ぜる。水の中には描かない。線は点の x, z で決まり、長い草の上にも見える)。グリッドと、長方形の範囲の強調(カーソルのマス・敷地など。4 つまで)
     struct terrain_overlay
     {
         struct grid

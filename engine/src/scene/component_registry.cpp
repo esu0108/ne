@@ -41,6 +41,7 @@ namespace ne::scene
             .editor( field_editors::material_slots )
             .field<&mesh_renderer::cast_shadows>( "cast_shadows" )
             .field<&mesh_renderer::static_object>( "static_object" )
+            .field<&mesh_renderer::ground>( "ground" )
             .field<&mesh_renderer::lightmap_scale>( "lightmap_scale" );
         components.component<morph_weights>( "morph_weights" ).field<&morph_weights::weights>( "weights" );
         components.component<directional_light>( "directional_light", { .marker = true } )

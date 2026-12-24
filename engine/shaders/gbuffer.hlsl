@@ -102,6 +102,10 @@ ps_output gbuffer_ps( vs_output input, bool front_face : SV_IsFrontFace )
     {
         s.flags |= ne_gbuffer_flag_static;
     }
+    if( input.instance_flags & ne::shader::instance_flag_ground )
+    {
+        s.flags |= ne_gbuffer_flag_ground;
+    }
     if( input.lightmap_page != ne::shader::invalid_index && s.shading_model != ne_shading_model_unlit )
     {
         s.emissive += ne_surface_diffuse( s ) * lightmap_irradiance( input.lightmap_page, input.lightmap_uv, s.normal ) * s.ao;

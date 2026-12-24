@@ -33,7 +33,8 @@ terrain_surface terrain_apply_wet( terrain_surface s, float3 world, float water,
     return s;
 }
 
-// 1 つの投影(uv と、その画面の x・y の向きの変化)で読む。繰り返しが目立たないよう、4 分の 1 強の大きさの模様と混ぜる(ne/triplanar.hlsli)。
+// 1 つの投影(uv と、その画面の x・y の向きの変化)で読む。繰り返しが目立たないよう、4 分の 1 強の大きさの模様と混ぜる(ne/triplanar.hlsli。
+// 並びのある模様(terrain_layer_regular)は混ぜない)。
 // どのレイヤーを読むかはピクセルごとに違う(分岐の中)ので、ミップは変化を渡して決める(SampleGrad)
 void terrain_read_at( ne::shader::terrain_material_layer layer, float2 uv, float2 duv_dx, float2 duv_dy, out float3 albedo, out float2 tangent_normal,
                       out float2 rough_ao )
@@ -44,10 +45,15 @@ void terrain_read_at( ne::shader::terrain_material_layer layer, float2 uv, float
     if( layer.albedo != ne::shader::invalid_index )
     {
         const float3 near = g_textures[ NonUniformResourceIndex( layer.albedo ) ].SampleGrad( g_anisotropic_wrap, uv, duv_dx, duv_dy ).rgb;
-        const float3 far = g_textures[ NonUniformResourceIndex( layer.albedo ) ]
-                               .SampleGrad( g_anisotropic_wrap, ne_triplanar_far_uv( uv ), duv_dx * ne_triplanar_far_scale, duv_dy * ne_triplanar_far_scale )
-                               .rgb;
-        albedo = layer.tint * lerp( near, far, ne_triplanar_far_amount );
+        albedo = layer.tint * near;
+        if( ( layer.flags & ne::shader::terrain_layer_regular ) == 0u )
+        {
+            const float3 far =
+                g_textures[ NonUniformResourceIndex( layer.albedo ) ]
+                    .SampleGrad( g_anisotropic_wrap, ne_triplanar_far_uv( uv ), duv_dx * ne_triplanar_far_scale, duv_dy * ne_triplanar_far_scale )
+                    .rgb;
+            albedo = layer.tint * lerp( near, far, ne_triplanar_far_amount );
+        }
     }
     if( layer.normal != ne::shader::invalid_index )
     {
@@ -61,10 +67,15 @@ void terrain_read_at( ne::shader::terrain_material_layer layer, float2 uv, float
     }
 }
 
-// terrain_read_at を、六角形ごとに uv をずらした読み方(ne/texture_untile.hlsli)で混ぜる(繰り返しを崩す)
+// terrain_read_at を、六角形ごとに uv をずらした読み方(ne/texture_untile.hlsli)で混ぜる(繰り返しを崩す。並びのある模様はそのまま読む)
 void terrain_read( ne::shader::terrain_material_layer layer, float2 uv, float2 duv_dx, float2 duv_dy, out float3 albedo, out float2 tangent_normal,
                    out float2 rough_ao )
 {
+    if( ( layer.flags & ne::shader::terrain_layer_regular ) != 0u )
+    {
+        terrain_read_at( layer, uv, duv_dx, duv_dy, albedo, tangent_normal, rough_ao );
+        return;
+    }
     const ne_untile_taps taps = ne_untile( uv );
     const float sum = ne_untile_used_sum( taps );
     albedo = float3( 0.0f, 0.0f, 0.0f );

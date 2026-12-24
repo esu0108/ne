@@ -1,6 +1,6 @@
 #pragma once
 
-// 水の計算(gpu_shallow_water)の水深のスナップショット(CPU)。ゲームの判定(建物を置けるか、橋など)が読む。
+// 水の計算(gpu_shallow_water)の水深のスナップショット(CPU)。ゲームの判定(物を置けるか、歩いて渡れるかなど)が読む。
 // - 作った後は変えない(新しいスナップショットは別のオブジェクト。water_snapshot_builder で作る)。描画スレッドで作り、
 //   terrain_module がゲームスレッドへ渡す。
 // - タイル(water_tiles::tile × tile)ごとに水深を持つ。水の無いタイル(持っていない・全部 wet_depth より浅い)は持たない。

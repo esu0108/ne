@@ -147,7 +147,7 @@ namespace ne::scene
                 continue;
             }
             const auto* lightmap = m_registry.try_get<lightmap_instance>( entity );
-            delta.updated.push_back( { entity, w->matrix(), r->mesh, r->materials, r->cast_shadows, r->static_object,
+            delta.updated.push_back( { entity, w->matrix(), r->mesh, r->materials, r->cast_shadows, r->static_object, r->ground,
                                        lightmap ? std::optional( *lightmap ) : std::nullopt } );
         }
         m_dirty.clear();

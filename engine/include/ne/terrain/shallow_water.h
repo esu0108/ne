@@ -24,7 +24,7 @@
 //     water.set_sources( sources );
 //     water.fill_from( field );                  // 書いた水面から始める
 //     water.advance( field, delta_time, &jobs ); // ゲームの時間を進める
-//     water.write_water( field );                // 水面を field に書く(建物・道の判定と描画)
+//     water.write_water( field );                // 水面を field に書く(ゲームの判定と描画)
 
 #include "ne/core/math.h"
 #include "ne/core/types.h"

@@ -23,7 +23,7 @@
 
 namespace ne::terrain
 {
-    inline constexpr u32 max_material_layers = 10;
+    inline constexpr u32 max_material_layers = 12;
 
     struct material_layer
     {
@@ -47,6 +47,9 @@ namespace ne::terrain
         float strength = 1.0f;               // 重みに掛ける
         float patches = 0.0f;                // 0〜1。重みを 9 m の模様のまだらにする割合(1 なら半分ほどの所だけに出る。斜面を取り巻く帯にしない)
         bool triplanar = false;
+        // 並びのある模様(石畳・板など)。ふつうは繰り返しを隠すために、場所ごとにずらして読み、大きさの違う模様と混ぜるが、並びが崩れるので
+        // そのまま 1 回だけ読む
+        bool regular = false;
     };
 
     inline constexpr u32 max_covers = 6;   // マスごとの覆いの数(app::terrain_module::cover())

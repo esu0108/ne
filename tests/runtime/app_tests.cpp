@@ -2044,7 +2044,7 @@ TEST_CASE( "app::terrain_module: 地形を作ると描画スレッドへ全部�
     CHECK( module.tree().nodes_x( 0 ) == 4 );
     CHECK( module.tree().height_range( 0, 0, 0 ).y == 0.0f );
 
-    // 街づくりのカメラの地面: 地面と水面の高いほう。重ねて描くものはビューへ渡る
+    // 見下ろすカメラの地面: 地面と水面の高いほう。重ねて描くものはビューへ渡る
     const scene::strategy_camera_ground ground = module.camera_ground();
     CHECK( ground( { 10.0f, 10.0f } ) == doctest::Approx( 0.0f ) );
     module.field().modify_water( { 0, 0, 20, 20 }, []( u32, u32, float& w ) { w = 2.5f; } );
